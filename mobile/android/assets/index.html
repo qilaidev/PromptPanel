@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="system">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>PromptPanel</title>
 <style>
   :root, html[data-theme="light"] {
@@ -185,8 +185,8 @@
     background: var(--surface);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 12px;
-    line-height: 1.4;
+    font-size: 15px;
+    line-height: 1.45;
     user-select: none;
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
@@ -204,8 +204,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: calc(44px + var(--safe-top));
-    padding: var(--safe-top) 12px 0;
+    height: calc(56px + var(--safe-top));
+    padding: var(--safe-top) 16px 0;
     background: var(--surface);
     border-bottom: 0.5px solid var(--divider);
     flex-shrink: 0;
@@ -216,22 +216,22 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 8px;
-    border-radius: 6px;
+    gap: 6px;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 10px;
     background: var(--tint-subtle);
-    border: 0.5px solid var(--border);
-    color: var(--text-sub);
-    font-size: 11px;
+    color: var(--text);
+    font-size: 14px;
     font-weight: 500;
-    max-width: 46%;
+    max-width: 50%;
     overflow: hidden;
+    min-width: 0;
   }
 
   .scope-pill svg.scope-icon {
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
     color: var(--accent);
     flex-shrink: 0;
   }
@@ -243,8 +243,8 @@
   }
 
   .scope-pill svg.chev-icon {
-    width: 10px;
-    height: 10px;
+    width: 14px;
+    height: 14px;
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -262,22 +262,22 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 2px;
-    border-radius: 7px;
+    padding: 3px;
+    border-radius: 10px;
     background: var(--input-fill);
     border: 0.5px solid var(--border);
     flex-shrink: 0;
   }
 
   .segment-btn {
-    height: 22px;
-    padding: 0 10px;
-    border-radius: 5px;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 8px;
     border: 0.5px solid transparent;
     background: transparent;
     color: var(--text-muted);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     cursor: pointer;
     transition: background-color 140ms var(--ease), color 140ms var(--ease);
@@ -292,30 +292,31 @@
   .topbar-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-shrink: 0;
   }
 
   .quiet-btn {
-    height: 26px;
-    padding: 0 8px;
-    border-radius: 6px;
-    border: 0.5px solid var(--border);
-    background: var(--tint-medium);
+    height: 38px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     cursor: pointer;
     transition: background-color 140ms var(--ease), transform 120ms var(--ease);
+    white-space: nowrap;
   }
 
   .quiet-btn svg {
-    width: 13px;
-    height: 13px;
+    width: 18px;
+    height: 18px;
     color: var(--text-sub);
     flex-shrink: 0;
   }
@@ -326,7 +327,7 @@
   }
 
   .quiet-icon-btn {
-    width: 26px;
+    width: 40px;
     padding: 0;
     justify-content: center;
   }
@@ -335,14 +336,14 @@
   .banner-strip {
     display: none;
     align-items: center;
-    gap: 8px;
-    margin: 8px 12px 0;
-    padding: 6px 10px;
-    border-radius: 8px;
+    gap: 10px;
+    margin: 10px 16px 0;
+    padding: 10px 8px 10px 14px;
+    border-radius: 12px;
     background: var(--banner-fill);
     border: 0.5px solid var(--banner-border);
     color: var(--text-sub);
-    font-size: 11px;
+    font-size: 14px;
     flex-shrink: 0;
   }
 
@@ -351,8 +352,8 @@
   }
 
   .banner-strip svg {
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     color: var(--accent);
     flex-shrink: 0;
   }
@@ -367,19 +368,18 @@
 
   /* Search Bar — mirrors LibraryView.searchBar */
   .search-wrap {
-    padding: 8px 12px;
+    padding: 8px 16px;
     background: var(--surface);
-    border-bottom: 0.5px solid var(--divider);
     flex-shrink: 0;
   }
 
   .search-box {
     display: flex;
     align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 6px;
+    gap: 8px;
+    height: 44px;
+    padding: 0 6px 0 12px;
+    border-radius: 12px;
     background: var(--input-fill);
     border: 0.5px solid var(--border);
     transition: border-color 140ms var(--ease);
@@ -390,8 +390,8 @@
   }
 
   .search-box svg.search-icon {
-    width: 13px;
-    height: 13px;
+    width: 18px;
+    height: 18px;
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -403,7 +403,7 @@
     background: transparent;
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 16px;
     outline: none;
     padding: 0;
   }
@@ -413,15 +413,14 @@
   }
 
   .kbd-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-weight: 500;
     color: var(--text-sub);
     background: var(--tint-subtle);
-    border: 0.5px solid var(--border);
-    border-radius: 4px;
-    padding: 0 5px;
-    height: 18px;
+    border-radius: 6px;
+    padding: 0 8px;
+    height: 24px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -429,8 +428,8 @@
   }
 
   .clear-btn {
-    width: 18px;
-    height: 18px;
+    width: 36px;
+    height: 36px;
     border: none;
     background: transparent;
     color: var(--text-muted);
@@ -442,8 +441,8 @@
   }
 
   .clear-btn svg {
-    width: 13px;
-    height: 13px;
+    width: 18px;
+    height: 18px;
   }
 
   /* Group & Filter Strips — mirrors DesignComponents.FilterChip */
@@ -452,7 +451,7 @@
     align-items: center;
     gap: 4px;
     overflow-x: auto;
-    padding: 6px 12px;
+    padding: 8px 16px;
     background: var(--surface);
     border-bottom: 0.5px solid var(--divider);
     scrollbar-width: none;
@@ -465,31 +464,32 @@
 
   .chip {
     flex-shrink: 0;
-    height: 22px;
-    padding: 0 6px;
-    border-radius: 4px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
     border: 0.5px solid transparent;
     background: transparent;
-    color: var(--text-muted);
+    color: var(--text-sub);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     cursor: pointer;
     transition: background-color 140ms var(--ease), color 140ms var(--ease);
+    white-space: nowrap;
   }
 
   .chip svg {
-    width: 11px;
-    height: 11px;
+    width: 15px;
+    height: 15px;
     flex-shrink: 0;
   }
 
   .chip-count {
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
   }
@@ -501,9 +501,9 @@
 
   .chip-divider {
     width: 0.5px;
-    height: 12px;
+    height: 16px;
     background: var(--divider);
-    margin: 0 2px;
+    margin: 0 4px;
     flex-shrink: 0;
   }
 
@@ -512,36 +512,35 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 34px;
-    padding: 0 12px;
+    height: 48px;
+    padding: 0 16px;
     background: var(--surface);
     border-bottom: 0.5px solid var(--divider);
     flex-shrink: 0;
   }
 
   .entry-count-label {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
-    color: var(--text-sub);
+    color: var(--text-muted);
   }
 
   .toolbar-controls {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 8px;
   }
 
   .sort-pill-wrap {
     position: relative;
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 5px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
     background: var(--tint-subtle);
-    border: 0.5px solid var(--border);
     color: var(--text-sub);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
@@ -549,8 +548,8 @@
   }
 
   .sort-pill-wrap svg {
-    width: 10px;
-    height: 10px;
+    width: 14px;
+    height: 14px;
   }
 
   .sort-native-select {
@@ -563,15 +562,15 @@
   }
 
   .new-entry-btn {
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 5px;
-    background: var(--accent-dim);
-    border: 0.5px solid var(--accent-border);
-    color: var(--accent);
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: var(--accent-solid);
+    border: none;
+    color: #FFFFFF;
     font-family: var(--font-sans);
-    font-size: 11px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 600;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -579,17 +578,17 @@
   }
 
   .new-entry-btn svg {
-    width: 10px;
-    height: 10px;
+    width: 14px;
+    height: 14px;
   }
 
   .clip-quick-btn {
-    width: 24px;
-    height: 22px;
+    width: 38px;
+    height: 34px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: 8px;
     background: var(--tint-subtle);
-    border: 0.5px solid var(--border);
+    border: none;
     color: var(--text-sub);
     display: inline-flex;
     align-items: center;
@@ -598,8 +597,8 @@
   }
 
   .clip-quick-btn svg {
-    width: 11px;
-    height: 11px;
+    width: 17px;
+    height: 17px;
   }
 
   /* Flat High-Density List — mirrors LibraryView.EntryListRow */
@@ -618,7 +617,7 @@
     background: var(--surface);
     touch-action: pan-y;
     content-visibility: auto;
-    contain-intrinsic-size: 0 62px;
+    contain-intrinsic-size: 0 92px;
   }
 
   .swipe-bg {
@@ -627,8 +626,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 16px;
-    font-size: 11px;
+    padding: 0 20px;
+    font-size: 14px;
     font-weight: 600;
     pointer-events: none;
     opacity: 0;
@@ -653,8 +652,8 @@
     position: relative;
     display: flex;
     align-items: flex-start;
-    gap: 8px;
-    padding: 8px 12px;
+    gap: 12px;
+    padding: 12px 16px;
     background: var(--surface);
     cursor: pointer;
     transition: background-color 140ms var(--ease), transform 160ms var(--ease);
@@ -665,7 +664,7 @@
   }
 
   .quick-jot-wrap {
-    padding: 6px 12px 8px;
+    padding: 0 16px 10px;
     background: var(--surface);
     border-bottom: 0.5px solid var(--divider);
     flex-shrink: 0;
@@ -675,9 +674,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 32px;
-    padding: 3px 4px 3px 8px;
-    border-radius: 6px;
+    min-height: 44px;
+    padding: 4px 5px 4px 12px;
+    border-radius: 12px;
     background: var(--input-fill);
     border: 0.5px solid var(--border);
   }
@@ -693,7 +692,7 @@
     background: transparent;
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 15px;
     outline: none;
     padding: 0;
   }
@@ -703,13 +702,13 @@
   }
 
   .jot-action-btn {
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 5px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 600;
-    border: 0.5px solid var(--border);
+    border: none;
     background: var(--tint-subtle);
     color: var(--text-sub);
     display: inline-flex;
@@ -717,17 +716,16 @@
     gap: 3px;
     cursor: pointer;
     flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .jot-action-btn.todo {
     background: var(--warn-dim);
-    border-color: rgba(212, 163, 90, 0.35);
     color: var(--warn);
   }
 
   .jot-action-btn.note {
     background: var(--accent-dim);
-    border-color: var(--accent-border);
     color: var(--accent);
   }
 
@@ -739,6 +737,31 @@
     flex-shrink: 0;
   }
 
+  #topbarSyncBtn .sync-dot {
+    position: absolute;
+    top: 8px;
+    left: 23px;
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid var(--surface);
+    box-sizing: content-box;
+  }
+
+  @media (max-width: 420px) {
+    #topbarSyncBtn span:not(.sync-dot) {
+      display: none;
+    }
+
+    #modalCloneBtn span,
+    #modalShareBtn span {
+      display: none;
+    }
+
+    .scope-pill {
+      max-width: none;
+    }
+  }
+
   .sync-dot.ok {
     background: var(--success);
   }
@@ -748,14 +771,14 @@
   }
 
   .banner-undo-btn {
-    height: 20px;
-    padding: 0 8px;
-    border-radius: 4px;
-    border: 0.5px solid var(--accent-border);
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: none;
     background: var(--accent-dim);
     color: var(--accent);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 600;
     display: none;
     align-items: center;
@@ -771,26 +794,16 @@
     background: var(--accent-dim);
   }
 
-  .entry-row.selected-row::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 2.5px;
-    background: var(--accent);
-  }
-
   .row-divider {
     height: 0.5px;
     background: var(--divider);
-    margin-left: 38px;
+    margin-left: 50px;
   }
 
   .entry-leading {
-    width: 18px;
-    height: 18px;
-    margin-top: 2px;
+    width: 22px;
+    height: 22px;
+    margin-top: 1px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -799,13 +812,13 @@
   }
 
   .entry-leading svg {
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
   }
 
   .todo-check-btn {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
     margin: 0 -2px;
     padding: 0;
     border: none;
@@ -822,8 +835,8 @@
   }
 
   .todo-check-btn svg {
-    width: 15px;
-    height: 15px;
+    width: 20px;
+    height: 20px;
   }
 
   .entry-main {
@@ -831,7 +844,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
   }
 
   .entry-header {
@@ -842,7 +855,7 @@
   }
 
   .entry-title {
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 500;
     color: var(--text);
     white-space: nowrap;
@@ -858,16 +871,16 @@
   }
 
   .pin-glyph {
-    width: 10px;
-    height: 10px;
+    width: 13px;
+    height: 13px;
     color: var(--warn);
     flex-shrink: 0;
   }
 
   .level-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 500;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     flex-shrink: 0;
@@ -875,18 +888,27 @@
   }
 
   .type-badge {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 400;
-    color: var(--text-sub);
-    background: var(--tint-subtle);
-    padding: 1px 4px;
+    color: var(--text-muted);
+    padding: 0;
     border-radius: 3px;
     flex-shrink: 0;
     line-height: 1.3;
   }
 
+  /* 左侧已有带颜色的类型图标，文字只留给读屏，把宽度让给标题 */
+  .entry-leading + .entry-main .type-badge {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .entry-preview {
-    font-size: 12px;
+    font-size: 14px;
     color: var(--text-sub);
     white-space: nowrap;
     overflow: hidden;
@@ -901,14 +923,17 @@
   .entry-meta {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: 10px;
+    gap: 5px;
+    font-size: 12px;
     color: var(--text-muted);
     min-width: 0;
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
   }
 
   .meta-mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
   }
@@ -917,37 +942,46 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 120px;
+    max-width: 132px;
+    flex-shrink: 1;
   }
 
-  .meta-sep {
+  .meta-sep,
+  .meta-last-used {
     flex-shrink: 0;
   }
 
   .meta-spacer {
-    flex: 1;
+    flex: 0;
   }
 
   .tag-chips {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    flex-shrink: 0;
+    gap: 6px;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    height: 1.45em;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .tag-chip {
-    font-size: 10px;
-    font-weight: 500;
-    color: var(--text-sub);
-    background: var(--tint-subtle);
-    padding: 1px 4px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+    padding: 0;
     border-radius: 3px;
-    line-height: 1.3;
+    line-height: 1.45;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tag-overflow {
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
@@ -955,18 +989,19 @@
   .row-actions {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 0;
     flex-shrink: 0;
-    margin-top: 2px;
+    margin-top: 1px;
+    margin-right: -8px;
   }
 
   .row-copy-btn {
-    width: 26px;
-    height: 26px;
-    border-radius: 5px;
-    border: 0.5px solid var(--border);
-    background: var(--tint-subtle);
-    color: var(--text-sub);
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border: 0.5px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -976,8 +1011,8 @@
   }
 
   .row-copy-btn svg {
-    width: 12px;
-    height: 12px;
+    width: 18px;
+    height: 18px;
   }
 
   .row-copy-btn:active {
@@ -998,32 +1033,34 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    min-height: 210px;
-    padding: 24px;
-    color: var(--text-sub);
-    font-size: 12px;
+    gap: 10px;
+    min-height: 280px;
+    padding: 32px 24px;
+    color: var(--text);
+    font-size: 16px;
     text-align: center;
+    font-weight: 500;
   }
 
   .empty-state svg {
-    width: 18px;
-    height: 18px;
-    color: var(--text-muted);
+    width: 32px;
+    height: 32px;
+    color: var(--text-faint);
   }
 
   .empty-state-sub {
-    font-size: 11px;
+    font-size: 14px;
     color: var(--text-muted);
-    max-width: 240px;
+    max-width: 280px;
     line-height: 1.45;
+    font-weight: 400;
   }
 
   .empty-state-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-top: 4px;
+    gap: 8px;
+    margin-top: 8px;
   }
 
   /* Bottom Navigation — mirrors Sidebar 4-Section Architecture */
@@ -1033,31 +1070,36 @@
     gap: 4px;
     background: var(--sidebar);
     border-top: 0.5px solid var(--divider);
-    padding: 6px 8px calc(6px + var(--safe-bottom));
+    padding: 4px 8px calc(4px + var(--safe-bottom));
     flex-shrink: 0;
   }
 
   .nav-item {
+    border: none;
+    background: transparent;
+    font: inherit;
     flex: 1;
-    height: 34px;
-    padding: 0 6px;
-    border-radius: 6px;
+    height: 52px;
+    padding: 0 2px;
+    border-radius: 12px;
     border: 0.5px solid transparent;
-    color: var(--text-sub);
-    font-size: 11px;
+    color: var(--text-muted);
+    font-size: 12px;
     font-weight: 400;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3px;
     cursor: pointer;
     transition: background-color 140ms var(--ease), color 140ms var(--ease);
     min-width: 0;
+    flex-direction: column;
+    position: relative;
   }
 
   .nav-item svg {
-    width: 13px;
-    height: 13px;
+    width: 22px;
+    height: 22px;
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -1066,20 +1108,24 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
   }
 
   .nav-item .nav-count {
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     flex-shrink: 0;
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 14px);
+    line-height: 1.2;
   }
 
   .nav-item.active {
-    background: var(--accent-dim);
-    border-color: var(--accent-border);
-    color: var(--text);
+    background: transparent;
+    color: var(--accent);
     font-weight: 600;
   }
 
@@ -1093,7 +1139,7 @@
     flex: 1;
     overflow-y: auto;
     background: var(--bg);
-    padding: 12px;
+    padding: 16px;
     display: none;
   }
 
@@ -1101,28 +1147,29 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    margin-bottom: 16px;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .settings-area-picker {
     display: inline-flex;
     gap: 2px;
-    padding: 2px;
-    border-radius: 8px;
-    background: var(--surface-raised);
-    border: 0.5px solid var(--border);
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--tint-medium);
+    border: none;
   }
 
   .area-btn {
-    height: 24px;
-    padding: 0 10px;
-    border-radius: 6px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 8px;
     border: 0.5px solid transparent;
     background: transparent;
     color: var(--text-muted);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
@@ -1131,19 +1178,19 @@
   }
 
   .area-btn svg {
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
   }
 
   .area-btn.active {
-    background: var(--accent-dim);
-    border-color: var(--accent-border);
+    background: var(--segment-active);
+    border-color: var(--border);
     color: var(--text);
   }
 
   .health-inline {
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     display: inline-flex;
@@ -1161,32 +1208,32 @@
   .settings-card {
     background: var(--surface-raised);
     border: 0.5px solid var(--border);
-    border-radius: 10px;
-    padding: 14px;
-    margin-bottom: 12px;
+    border-radius: 14px;
+    padding: 16px;
+    margin-bottom: 16px;
   }
 
   .settings-card-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
+    gap: 8px;
   }
 
   .settings-card-title {
-    font-size: 11px;
+    font-size: 15px;
     font-weight: 600;
-    color: var(--text-muted);
-    letter-spacing: 0.2px;
+    color: var(--text);
   }
 
   .settings-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 0;
+    padding: 12px 0;
     border-top: 0.5px solid var(--divider);
-    gap: 10px;
+    gap: 16px;
   }
 
   .settings-row:first-of-type {
@@ -1199,15 +1246,15 @@
   }
 
   .settings-row-label {
-    font-size: 12px;
-    font-weight: 500;
+    font-size: 15px;
+    font-weight: 400;
     color: var(--text);
   }
 
   .settings-row-desc {
-    font-size: 11px;
+    font-size: 13px;
     color: var(--text-muted);
-    margin-top: 2px;
+    margin-top: 3px;
   }
 
   /* Modal / Sheet — mirrors PreviewPane, ReferenceLibraryWindowView */
@@ -1215,6 +1262,7 @@
     position: fixed;
     inset: 0;
     background: rgba(0, 0, 0, 0.44);
+    padding-bottom: var(--ime-bottom);
     display: none;
     align-items: flex-end;
     justify-content: center;
@@ -1225,6 +1273,23 @@
     display: flex;
   }
 
+  /* 触屏最小点击区约 44px：看得见的尺寸做到 32–38px，剩下的用伪元素向外扩 */
+  .chip, .todo-check-btn, .row-copy-btn, .quiet-btn, .mini-pill-btn, .pill-toggle {
+    position: relative;
+  }
+
+  .chip::after, .todo-check-btn::after, .row-copy-btn::after,
+  .quiet-btn::after, .mini-pill-btn::after, .pill-toggle::after {
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
+  }
+
+  button:focus-visible, [role="button"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .sheet {
     width: 100%;
     max-width: 640px;
@@ -1232,7 +1297,7 @@
     padding-bottom: var(--safe-bottom);
     background: var(--surface);
     border-top: 0.5px solid var(--border-strong);
-    border-radius: 12px 12px 0 0;
+    border-radius: 16px 16px 0 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -1241,14 +1306,14 @@
   .sheet-grabber-bar {
     display: flex;
     justify-content: center;
-    padding: 6px 0 2px;
+    padding: 8px 0 2px;
     background: var(--surface);
     flex-shrink: 0;
   }
 
   .sheet-grabber {
-    width: 32px;
-    height: 4px;
+    width: 36px;
+    height: 5px;
     border-radius: 999px;
     background: var(--border-strong);
   }
@@ -1257,59 +1322,57 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 38px;
-    padding: 0 14px;
+    height: 52px;
+    padding: 0 16px;
     border-bottom: 0.5px solid var(--divider);
     flex-shrink: 0;
+    gap: 8px;
   }
 
   .sheet-title {
-    font-size: 13px;
+    font-size: 17px;
     font-weight: 600;
     color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .sheet-body {
     flex: 1;
     overflow-y: auto;
-    padding: 12px 14px 20px;
+    padding: 16px 16px 24px;
   }
 
   /* PreviewPane-style pill bar inside editor */
   .meta-pill-bar {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
-    margin-bottom: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .meta-pill-bar::-webkit-scrollbar {
-    display: none;
+    gap: 8px;
+    margin-bottom: 12px;
   }
 
   .pill-select-wrap {
     position: relative;
     display: inline-flex;
     align-items: center;
-    height: 24px;
-    background: var(--surface-raised);
-    border: 0.5px solid var(--border);
-    border-radius: 6px;
-    padding: 0 7px;
-    gap: 4px;
+    height: 36px;
+    background: var(--tint-medium);
+    border-radius: 8px;
+    padding: 0 10px;
+    gap: 6px;
     color: var(--text);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     flex-shrink: 0;
-    max-width: 132px;
+    max-width: 168px;
   }
 
   .pill-select-wrap svg.pill-lead-icon {
-    width: 11px;
-    height: 11px;
+    width: 15px;
+    height: 15px;
     color: var(--accent);
     flex-shrink: 0;
   }
@@ -1321,8 +1384,8 @@
   }
 
   .pill-select-wrap svg.pill-chev-icon {
-    width: 9px;
-    height: 9px;
+    width: 13px;
+    height: 13px;
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -1337,25 +1400,26 @@
   }
 
   .pill-toggle {
-    height: 24px;
-    padding: 0 7px;
-    border-radius: 6px;
-    border: 0.5px solid var(--border);
-    background: var(--surface-raised);
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 0.5px solid transparent;
+    background: var(--tint-medium);
     color: var(--text-sub);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     cursor: pointer;
     flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .pill-toggle svg {
-    width: 11px;
-    height: 11px;
+    width: 15px;
+    height: 15px;
   }
 
   .pill-toggle.active-success {
@@ -1379,12 +1443,12 @@
   }
 
   .detail-meta-line {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-sans);
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
-    margin-bottom: 10px;
-    padding-bottom: 8px;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
     border-bottom: 0.5px solid var(--divider);
   }
 
@@ -1394,11 +1458,11 @@
     background: transparent;
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 18px;
+    font-size: 22px;
     font-weight: 600;
     outline: none;
     padding: 0;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
 
   .inline-title-input::placeholder {
@@ -1408,15 +1472,15 @@
   .inline-tag-row {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding-bottom: 8px;
-    margin-bottom: 10px;
+    gap: 8px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
     border-bottom: 0.5px solid var(--divider);
   }
 
   .inline-tag-row svg {
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -1427,14 +1491,15 @@
     background: transparent;
     color: var(--text-sub);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 15px;
     outline: none;
     padding: 0;
+    min-width: 0;
   }
 
   .char-counter {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-sans);
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     flex-shrink: 0;
@@ -1442,15 +1507,15 @@
 
   .inline-content-editor {
     width: 100%;
-    min-height: 156px;
-    padding: 10px;
-    border-radius: 6px;
+    min-height: 220px;
+    padding: 14px;
+    border-radius: 12px;
     border: 0.5px solid var(--border);
     background: var(--input-fill);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 13px;
-    line-height: 1.55;
+    font-size: 16px;
+    line-height: 1.6;
     resize: none;
     outline: none;
   }
@@ -1463,10 +1528,10 @@
   .dirty-save-bar {
     display: none;
     align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-    padding: 8px 10px;
-    border-radius: 6px;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 10px 10px 10px 14px;
+    border-radius: 12px;
     background: var(--tint-subtle);
     border: 0.5px solid var(--border);
   }
@@ -1484,45 +1549,45 @@
   }
 
   .dirty-label {
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     color: var(--text-sub);
     flex: 1;
   }
 
   .form-group {
-    margin-bottom: 10px;
+    margin-bottom: 14px;
   }
 
   .form-label {
     display: block;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-sub);
+    margin-bottom: 6px;
   }
 
   .form-input, .form-select {
     width: 100%;
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 6px;
+    height: 46px;
+    padding: 0 12px;
+    border-radius: 10px;
     border: 0.5px solid var(--border);
     background: var(--input-fill);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 16px;
     outline: none;
   }
 
   .form-select {
     appearance: none;
     -webkit-appearance: none;
-    padding-right: 24px;
+    padding-right: 32px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238A919E' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
-    background-position: right 7px center;
-    background-size: 11px 11px;
+    background-position: right 10px center;
+    background-size: 16px 16px;
   }
 
   .form-input:focus, .form-select:focus {
@@ -1531,8 +1596,8 @@
 
   .switch-toggle {
     position: relative;
-    width: 36px;
-    height: 20px;
+    width: 50px;
+    height: 30px;
     border-radius: 999px;
     border: 0.5px solid var(--border-strong);
     background: var(--input-fill);
@@ -1545,8 +1610,8 @@
   .switch-toggle::after {
     content: "";
     display: block;
-    width: 14px;
-    height: 14px;
+    width: 25px;
+    height: 25px;
     border-radius: 999px;
     background: var(--text-muted);
     transition: transform 140ms var(--ease), background-color 140ms var(--ease);
@@ -1558,71 +1623,74 @@
   }
 
   .switch-toggle.checked::after {
-    transform: translateX(16px);
+    transform: translateX(20px);
     background: #FFFFFF;
   }
 
   .btn-row {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-top: 10px;
+    gap: 8px;
+    margin-top: 12px;
   }
 
   .btn-primary {
-    height: 28px;
-    padding: 0 12px;
-    border-radius: 6px;
+    height: 44px;
+    padding: 0 18px;
+    border-radius: 10px;
     border: none;
     background: var(--accent-solid);
     color: #FFFFFF;
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 600;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     cursor: pointer;
+    white-space: nowrap;
   }
 
   .btn-secondary {
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 6px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 10px;
     border: 0.5px solid var(--border);
     background: var(--tint-medium);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     cursor: pointer;
+    white-space: nowrap;
   }
 
   .btn-danger {
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 6px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 10px;
     border: 0.5px solid rgba(191, 44, 44, 0.3);
     background: var(--danger-dim);
     color: var(--danger);
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    white-space: nowrap;
   }
 
   /* Version History Cards — mirrors VersionHistoryPopover */
   .version-section {
-    margin-top: 14px;
-    padding-top: 12px;
+    margin-top: 20px;
+    padding-top: 16px;
     border-top: 0.5px solid var(--divider);
   }
 
@@ -1630,56 +1698,63 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
+    margin-bottom: 12px;
   }
 
   .version-card {
-    padding: 10px;
-    border-radius: 8px;
+    padding: 14px;
+    border-radius: 12px;
     background: var(--surface-raised);
     border: 0.5px solid var(--border);
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
 
   .version-card-top {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
-    font-size: 11px;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 13px;
     color: var(--text-sub);
+    white-space: nowrap;
   }
 
   .version-num {
-    font-family: var(--font-mono);
-    font-size: 12px;
+    font-family: var(--font-sans);
+    font-size: 15px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--accent);
   }
 
   .version-time {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-sans);
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
     color: var(--text-sub);
   }
 
+  .version-note {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .version-chars {
     margin-left: auto;
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 
   .version-snippet {
-    font-size: 11px;
+    font-size: 14px;
     color: var(--text-sub);
     background: var(--input-fill);
-    padding: 6px 8px;
-    border-radius: 5px;
-    margin-bottom: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    margin-bottom: 10px;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
@@ -1691,25 +1766,25 @@
     display: flex;
     justify-content: flex-end;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
   }
 
   .mini-pill-btn {
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 5px;
-    border: 0.5px solid var(--border);
-    background: var(--tint-subtle);
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 0.5px solid transparent;
+    background: var(--tint-medium);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     cursor: pointer;
+    white-space: nowrap;
   }
 
   .mini-pill-btn.primary {
     background: var(--accent-dim);
-    border-color: var(--accent-border);
     color: var(--accent);
   }
 
@@ -1717,22 +1792,30 @@
   .clip-strip {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
+    gap: 8px;
+    padding: 12px 16px;
     background: var(--surface);
     border-bottom: 0.5px solid var(--divider);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .clip-strip-label {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    flex-shrink: 0;
   }
 
   .clip-preview-box {
-    flex: 1;
+    flex: 1 1 calc(100% - 64px);
     min-width: 0;
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-sans);
+    font-size: 14px;
     color: var(--text-sub);
     background: var(--input-fill);
-    border: 0.5px solid var(--border);
-    border-radius: 5px;
-    padding: 4px 8px;
+    border-radius: 8px;
+    padding: 8px 12px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1742,32 +1825,38 @@
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
-    padding: 10px 14px;
+    gap: 12px;
+    padding: 14px 16px;
     border-bottom: 0.5px solid var(--divider);
   }
 
-  .ref-source-badge {
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--accent);
-    background: var(--accent-dim);
-    padding: 1px 5px;
-    border-radius: 4px;
-    flex-shrink: 0;
+  .ref-content {
+    margin-top: 3px;
+    font-size: 14px;
+    color: var(--text-sub);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .ref-source {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
   }
 
   .toast {
     position: fixed;
     left: 50%;
-    bottom: calc(56px + var(--safe-bottom));
+    bottom: calc(76px + var(--safe-bottom));
     transform: translateX(-50%);
     background: var(--surface-raised);
     color: var(--text);
     border: 0.5px solid var(--border-strong);
-    padding: 6px 12px;
-    border-radius: 6px;
-    font-size: 11px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 14px;
     font-weight: 500;
     display: none;
     z-index: 100;
@@ -1786,7 +1875,7 @@
     </div>
 
     <div class="topbar-actions">
-      <button id="topbarSyncBtn" class="quiet-btn" onclick="onTapTopbarSync()" title="一键双向云同步（未配置时跳转设置）">
+      <button id="topbarSyncBtn" class="quiet-btn" onclick="onTapTopbarSync()" title="一键双向云同步（未配置时跳转设置）" aria-label="同步">
         <span id="topbarSyncDot" class="sync-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
         <span>同步</span>
@@ -1825,7 +1914,7 @@
     <!-- Inline Quick Capture for Todo & Note (Zero-modal 1-tap capture) -->
     <div id="mobileQuickJotWrap" class="quick-jot-wrap">
       <div class="quick-jot-box">
-        <input id="mobileQuickJotInput" class="quick-jot-input" type="text" placeholder="快速输入待办或随手记（支持 #标签，回车即存待办）…" onkeydown="if(event.key==='Enter'){event.preventDefault();submitMobileQuickJot('todo');}" />
+        <input id="mobileQuickJotInput" class="quick-jot-input" type="text" placeholder="记一条待办或便签…" title="支持 #标签，回车直接存为待办" onkeydown="if(event.key==='Enter'){event.preventDefault();submitMobileQuickJot('todo');}" />
         <button type="button" class="jot-action-btn todo" onclick="submitMobileQuickJot('todo')">+ 待办</button>
         <button type="button" class="jot-action-btn note" onclick="submitMobileQuickJot('note')">+ 便签</button>
       </div>
@@ -1882,7 +1971,7 @@
       </div>
       <div class="health-inline">
         <span class="status-dot"></span>
-        <span id="healthInlineText">SQLite WAL · KeyStore AES-256 · v1.8.0 (18)</span>
+        <span id="healthInlineText">本机加密存储 · v1.8.0 (18)</span>
       </div>
     </div>
 
@@ -1895,9 +1984,9 @@
         <div class="settings-row">
           <div>
             <div class="settings-row-label">界面主题</div>
-            <div class="settings-row-desc">与 macOS 端一致的石墨暗色与浅色模式</div>
+            <div class="settings-row-desc">深色、浅色或跟随系统</div>
           </div>
-          <select id="themeSelect" class="form-select" style="width:116px;" onchange="onChangeThemeMode(this.value)">
+          <select id="themeSelect" class="form-select" style="width:132px;flex-shrink:0;" onchange="onChangeThemeMode(this.value)">
             <option value="system">跟随系统</option>
             <option value="dark">深色</option>
             <option value="light">浅色</option>
@@ -1908,7 +1997,7 @@
             <div class="settings-row-label">默认排序方式</div>
             <div class="settings-row-desc">列表词条的默认排序策略</div>
           </div>
-          <select id="prefSortSelect" class="form-select" style="width:116px;" onchange="onChangeSortMode(this.value)">
+          <select id="prefSortSelect" class="form-select" style="width:132px;flex-shrink:0;" onchange="onChangeSortMode(this.value)">
             <option value="uses">按使用</option>
             <option value="by_level">按等级</option>
             <option value="recent">按最近</option>
@@ -1922,10 +2011,10 @@
           <span class="settings-card-title">版本与一键更新</span>
           <span id="updateVersionBadge" class="kbd-badge">v1.8.0 (18)</span>
         </div>
-        <div class="settings-row" style="padding:4px 0 10px;">
+        <div class="settings-row" style="padding:12px 0 4px;">
           <div>
             <div class="settings-row-label">自动检查并预下载更新</div>
-            <div class="settings-row-desc">优先走已配置的同步节点镜像极速校验下载，就绪后一键安装免卸载</div>
+            <div class="settings-row-desc">有新版时提前下载好，点一下即可安装，数据保留</div>
           </div>
           <button id="autoUpdateSwitch" type="button" role="switch" aria-checked="false" class="switch-toggle" onclick="toggleAutoUpdateSwitch()" aria-label="自动检查并预下载更新"></button>
         </div>
@@ -1933,20 +2022,20 @@
           <button id="checkUpdatePrimaryBtn" class="btn-primary" style="flex:1;" onclick="onTapCheckOrInstallUpdate()">检查并一键更新</button>
           <button class="btn-secondary" onclick="copyDirectAndroidDownloadLink()">复制安装包直链</button>
         </div>
-        <div id="appUpdateStatusText" style="margin-top:8px;font-family:var(--font-mono);font-size:11px;color:var(--text-sub);line-height:1.45;">当前版本 · 默认关闭后台自动预下载</div>
+        <div id="appUpdateStatusText" style="margin-top:8px;font-size:13px;color:var(--text-sub);line-height:1.45;">当前版本 · 默认关闭后台自动预下载</div>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-header">
-          <span class="settings-card-title">云端同步 (CloudSyncService v2)</span>
+          <span class="settings-card-title">云端同步</span>
           <span id="syncBadgeText" class="kbd-badge">未检测</span>
         </div>
-        <div id="syncModeBanner" style="margin-bottom:10px;padding:7px 10px;border-radius:7px;background:var(--input-fill);border:0.5px solid var(--border);font-size:11px;color:var(--text-sub);line-height:1.45;">
+        <div id="syncModeBanner" style="margin-bottom:10px;padding:7px 10px;border-radius:7px;background:var(--input-fill);border:0.5px solid var(--border);font-size:13px;color:var(--text-sub);line-height:1.45;">
           <div style="display:flex;justify-content:space-between;gap:8px;">
             <span id="syncModeSummary">当前模式：手动同步</span>
-            <span id="syncRevisionSummary" style="font-family:var(--font-mono);color:var(--text-muted);">版本 --</span>
+            <span id="syncRevisionSummary" style="color:var(--text-muted);">版本 --</span>
           </div>
-          <div id="syncTelemetrySubline" style="margin-top:3px;font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);">点击「立即双向同步」将先拉取云端新变更与本地合并，再仅在本地有修改时推送上传。</div>
+          <div id="syncTelemetrySubline" style="margin-top:3px;font-size:12px;color:var(--text-muted);">点击「立即双向同步」将先拉取云端新变更与本地合并，再仅在本地有修改时推送上传。</div>
         </div>
         <div class="btn-row" style="margin-bottom:10px;">
           <button class="btn-secondary" style="flex:1;" onclick="pasteSyncConfigFromClipboard()">粘贴剪贴板配置</button>
@@ -1954,14 +2043,14 @@
           <input id="qrFileInput" type="file" accept="image/*" capture="environment" style="display:none;" onchange="onSelectQrImage(this)" />
         </div>
         <div class="form-group">
-          <label class="form-label">自托管同步服务地址（支持直接粘贴电脑端配对 JSON）</label>
+          <label class="form-label">同步服务地址（可直接粘贴电脑端的配对信息）</label>
           <input id="syncEndpoint" class="form-input" type="url" placeholder="https://your-server.example.com/v1/sync" onpaste="handleSyncInputPaste(event)" onchange="saveSyncSettings(true)" />
         </div>
         <div class="form-group">
-          <label class="form-label">访问令牌 (Bearer Token，不少于 12 位)</label>
-          <input id="syncToken" class="form-input" type="password" placeholder="与 macOS 端一致的访问令牌" onpaste="handleSyncInputPaste(event)" onchange="saveSyncSettings(true)" />
+          <label class="form-label">访问令牌（不少于 12 位）</label>
+          <input id="syncToken" class="form-input" type="password" placeholder="和电脑端填的一样" onpaste="handleSyncInputPaste(event)" onchange="saveSyncSettings(true)" />
         </div>
-        <div class="settings-row" style="padding:6px 0 10px;">
+        <div class="settings-row" style="padding:12px 0 4px;">
           <div>
             <div class="settings-row-label">修改后自动同步</div>
             <div class="settings-row-desc">开启：编辑、切回前台及每 45 秒自动先拉取合并再推送；关闭：仅手动触发</div>
@@ -1976,7 +2065,7 @@
           <button class="btn-secondary" style="flex:1;" onclick="testCloudConnection()">测试连接</button>
           <button class="btn-secondary" style="flex:1;" onclick="saveSyncSettings()">保存配置</button>
         </div>
-        <div id="syncStatusText" style="margin-top:10px;font-family:var(--font-mono);font-size:11px;color:var(--text-sub);line-height:1.5;word-break:break-word;">尚未执行云端同步</div>
+        <div id="syncStatusText" style="margin-top:10px;font-size:13px;color:var(--text-sub);line-height:1.5;word-break:break-word;">尚未执行云端同步</div>
       </div>
     </div>
 
@@ -1984,7 +2073,7 @@
     <div id="settingsAreaMaint" style="display:none;">
       <div class="settings-card">
         <div class="settings-card-header">
-          <span class="settings-card-title">分组管理（常用类型 & 项目）</span>
+          <span class="settings-card-title">分组管理</span>
           <button class="mini-pill-btn primary" onclick="openGroupManagerModal(null)">+ 新建分组</button>
         </div>
         <div id="settingsGroupList"></div>
@@ -1992,12 +2081,13 @@
 
       <div class="settings-card">
         <div class="settings-card-header">
-          <span class="settings-card-title">词库导入与导出 (CloudSyncEnvelope JSON)</span>
+          <span class="settings-card-title">词库导入与导出</span>
         </div>
-        <div id="storageStatsLine" style="font-family:var(--font-mono);font-size:11px;color:var(--text-sub);margin-bottom:10px;"></div>
+        <div id="storageStatsLine" style="font-size:13px;color:var(--text-sub);margin-bottom:10px;"></div>
         <div class="btn-row">
-          <button class="btn-secondary" style="flex:1;" onclick="copyExportedJson()">复制词库 JSON 到剪贴板</button>
-          <button class="btn-secondary" style="flex:1;" onclick="openImportJsonModal()">从 JSON 导入合并</button>
+          <button class="btn-secondary" style="flex:1;" onclick="exportLibraryFile()">导出文件</button>
+          <button class="btn-secondary" style="flex:1;" onclick="copyExportedJson()">复制 JSON</button>
+          <button class="btn-secondary" style="flex:1;" onclick="openImportJsonModal()">导入合并</button>
         </div>
         <div class="btn-row" style="margin-top:8px;">
           <button class="btn-danger" style="flex:1;" onclick="clearCompletedTodos()">清理已完成待办（同步删除）</button>
@@ -2008,53 +2098,53 @@
 
   <!-- Unified 5-Tab Bottom Bar (Thumb-friendly Mobile Ergonomics) -->
   <nav class="bottom-nav">
-    <div class="nav-item" id="nav-0" onclick="switchTab(0)">
+    <button type="button" class="nav-item" id="nav-0" onclick="switchTab(0)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
       <span class="nav-label">全部</span>
       <span id="navCount0" class="nav-count">0</span>
-    </div>
-    <div class="nav-item active" id="nav-1" onclick="switchTab(1)">
+    </button>
+    <button type="button" class="nav-item active" id="nav-1" onclick="switchTab(1)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
       <span class="nav-label">速记</span>
       <span id="navCount1" class="nav-count">0</span>
-    </div>
-    <div class="nav-item" id="nav-2" onclick="switchTab(2)">
+    </button>
+    <button type="button" class="nav-item" id="nav-2" onclick="switchTab(2)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
       <span class="nav-label">类型</span>
       <span id="navCount2" class="nav-count">0</span>
-    </div>
-    <div class="nav-item" id="nav-3" onclick="switchTab(3)">
+    </button>
+    <button type="button" class="nav-item" id="nav-3" onclick="switchTab(3)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       <span class="nav-label">项目</span>
       <span id="navCount3" class="nav-count">0</span>
-    </div>
-    <div class="nav-item" id="nav-4" onclick="switchMainSegment('settings')">
+    </button>
+    <button type="button" class="nav-item" id="nav-4" onclick="switchMainSegment('settings')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       <span class="nav-label">设置</span>
-    </div>
+    </button>
   </nav>
 </div>
 
 <!-- 词条详情与内联编辑面板 (Mirrors PreviewPane + VersionHistoryPopover) -->
-<div id="editorModal" class="modal-backdrop" onclick="if(event.target===this)closeModals()">
+<div id="editorModal" class="modal-backdrop" onclick="if(event.target===this)requestCloseTopModal()">
   <div class="sheet">
     <div class="sheet-grabber-bar"><div class="sheet-grabber"></div></div>
     <div class="sheet-header">
       <span id="editorTitle" class="sheet-title">词条详情</span>
       <div style="display:flex;gap:5px;">
-        <button id="modalCloneBtn" class="quiet-btn" style="display:none;" onclick="openCloneCurrentEntryModal()">
+        <button id="modalCloneBtn" class="quiet-btn" title="克隆到其他分组" aria-label="克隆" style="display:none;" onclick="openCloneCurrentEntryModal()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           <span>克隆</span>
         </button>
-        <button id="modalShareBtn" class="quiet-btn" style="display:none;" onclick="shareEditingEntry()">
+        <button id="modalShareBtn" class="quiet-btn" title="分享" aria-label="分享" style="display:none;" onclick="shareEditingEntry()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
           <span>分享</span>
         </button>
-        <button id="modalCopyBtn" class="btn-primary" style="height:26px;padding:0 10px;font-size:11px;display:none;" onclick="copyEditingEntry()">复制</button>
+        <button id="modalCopyBtn" class="btn-primary" style="height:36px;padding:0 14px;font-size:14px;display:none;" onclick="copyEditingEntry()">复制</button>
         <button id="deleteBtn" class="quiet-btn quiet-icon-btn" style="display:none;" onclick="deleteCurrentEntry()" title="删除此词条">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
-        <button class="quiet-btn" onclick="closeModals()">关闭</button>
+        <button class="quiet-btn" onclick="requestCloseTopModal()">关闭</button>
       </div>
     </div>
     <div class="sheet-body">
@@ -2109,7 +2199,7 @@
         <span class="dirty-dot"></span>
         <span id="dirtySaveText" class="dirty-label">未保存修改</span>
         <button class="mini-pill-btn" onclick="discardInlineDraft()">放弃</button>
-        <button class="btn-primary" style="height:24px;padding:0 10px;font-size:11px;" onclick="saveCurrentEntry()">保存</button>
+        <button class="btn-primary" style="height:36px;padding:0 14px;font-size:14px;" onclick="saveCurrentEntry()">保存</button>
       </div>
 
       <div id="newEntryActionRow" class="btn-row" style="display:none;">
@@ -2128,27 +2218,27 @@
 </div>
 
 <!-- 双窗对照与剪贴板装配台 (Mirrors ReferenceLibraryWindowView) -->
-<div id="referenceModal" class="modal-backdrop" onclick="if(event.target===this)closeModals()">
+<div id="referenceModal" class="modal-backdrop" onclick="if(event.target===this)requestCloseTopModal()">
   <div class="sheet" style="height:88dvh;">
     <div class="sheet-grabber-bar"><div class="sheet-grabber"></div></div>
     <div class="sheet-header">
-      <span class="sheet-title">参考窗口与剪贴板装配台</span>
-      <button class="quiet-btn" onclick="closeModals()">关闭</button>
+      <span class="sheet-title">参考窗口</span>
+      <button class="quiet-btn" onclick="requestCloseTopModal()">关闭</button>
     </div>
-    <div style="display:flex;flex-direction:column;gap:6px;padding:8px 14px;border-bottom:0.5px solid var(--divider);background:var(--surface);">
-      <div style="display:flex;align-items:center;gap:6px;">
-        <span style="font-size:11px;color:var(--text-muted);flex-shrink:0;">来源</span>
-        <select id="refSourceSelect" class="form-select" style="flex:1;height:26px;font-size:11px;" onchange="renderReferenceWindow()"></select>
-        <span style="font-size:11px;color:var(--text-muted);flex-shrink:0;">目标</span>
-        <select id="refTargetSelect" class="form-select" style="flex:1;height:26px;font-size:11px;" onchange="renderReferenceWindow()"></select>
+    <div style="display:flex;flex-direction:column;gap:10px;padding:12px 16px;border-bottom:0.5px solid var(--divider);background:var(--surface);">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:13px;color:var(--text-muted);flex-shrink:0;">来源</span>
+        <select id="refSourceSelect" class="form-select" style="flex:1;min-width:0;height:40px;font-size:15px;" onchange="renderReferenceWindow()"></select>
+        <span style="font-size:13px;color:var(--text-muted);flex-shrink:0;">目标</span>
+        <select id="refTargetSelect" class="form-select" style="flex:1;min-width:0;height:40px;font-size:15px;" onchange="renderReferenceWindow()"></select>
       </div>
-      <div class="search-box" style="height:28px;">
+      <div class="search-box">
         <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input id="refSearchInput" class="search-input" type="search" placeholder="搜索参考词条标题或正文…" oninput="onRefSearchInput()" />
       </div>
     </div>
     <div class="clip-strip">
-      <span style="font-size:11px;font-weight:600;color:var(--text);flex-shrink:0;">剪贴板</span>
+      <span class="clip-strip-label">剪贴板</span>
       <div id="refClipboardPreview" class="clip-preview-box">剪贴板为空</div>
       <button class="mini-pill-btn" onclick="refreshClipboardPreview()">刷新</button>
       <button class="mini-pill-btn" onclick="importClipboardToInboxTodo()">记入待办</button>
@@ -2159,12 +2249,12 @@
 </div>
 
 <!-- 剪贴板快速新建弹窗 (Mirrors countSortRow Clipboard Menu) -->
-<div id="clipboardMenuModal" class="modal-backdrop" onclick="if(event.target===this)closeModals()">
+<div id="clipboardMenuModal" class="modal-backdrop" onclick="if(event.target===this)requestCloseTopModal()">
   <div class="sheet">
     <div class="sheet-grabber-bar"><div class="sheet-grabber"></div></div>
     <div class="sheet-header">
       <span class="sheet-title">从剪贴板快速新建</span>
-      <button class="quiet-btn" onclick="closeModals()">关闭</button>
+      <button class="quiet-btn" onclick="requestCloseTopModal()">关闭</button>
     </div>
     <div class="sheet-body">
       <div class="form-group">
@@ -2181,12 +2271,12 @@
 </div>
 
 <!-- 分组新建/编辑/迁移弹窗 (Mirrors ProjectEditorSheet & ProjectMigrationSheet) -->
-<div id="groupModal" class="modal-backdrop" onclick="if(event.target===this)closeModals()">
+<div id="groupModal" class="modal-backdrop" onclick="if(event.target===this)requestCloseTopModal()">
   <div class="sheet">
     <div class="sheet-grabber-bar"><div class="sheet-grabber"></div></div>
     <div class="sheet-header">
       <span id="groupModalTitle" class="sheet-title">新建分组</span>
-      <button class="quiet-btn" onclick="closeModals()">关闭</button>
+      <button class="quiet-btn" onclick="requestCloseTopModal()">关闭</button>
     </div>
     <div class="sheet-body">
       <div class="form-group">
@@ -2210,12 +2300,12 @@
 </div>
 
 <!-- 克隆词条目标选择弹窗 -->
-<div id="cloneModal" class="modal-backdrop" onclick="if(event.target===this)closeModals()">
+<div id="cloneModal" class="modal-backdrop" onclick="if(event.target===this)requestCloseTopModal()">
   <div class="sheet">
     <div class="sheet-grabber-bar"><div class="sheet-grabber"></div></div>
     <div class="sheet-header">
       <span class="sheet-title">克隆到其他分组</span>
-      <button class="quiet-btn" onclick="closeModals()">关闭</button>
+      <button class="quiet-btn" onclick="requestCloseTopModal()">关闭</button>
     </div>
     <div class="sheet-body">
       <div id="cloneTargetList"></div>
@@ -2224,12 +2314,12 @@
 </div>
 
 <!-- JSON 导入弹窗 -->
-<div id="importJsonModal" class="modal-backdrop" onclick="if(event.target===this)closeModals()">
+<div id="importJsonModal" class="modal-backdrop" onclick="if(event.target===this)requestCloseTopModal()">
   <div class="sheet">
     <div class="sheet-grabber-bar"><div class="sheet-grabber"></div></div>
     <div class="sheet-header">
       <span class="sheet-title">导入合并词库 JSON</span>
-      <button class="quiet-btn" onclick="closeModals()">关闭</button>
+      <button class="quiet-btn" onclick="requestCloseTopModal()">关闭</button>
     </div>
     <div class="sheet-body">
       <textarea id="importJsonTextarea" class="inline-content-editor" placeholder="粘贴 CloudSyncEnvelope v2 JSON 内容…"></textarea>
@@ -2310,6 +2400,9 @@ let store = {
   versions: []
 };
 
+// Built-in samples carry an ancient updatedAt so that they always lose against anything already in the cloud.
+const SEED_UPDATED_AT = '2000-01-01T00:00:00.000Z';
+
 function defaultSeedStore() {
   const now = new Date().toISOString();
   return {
@@ -2326,7 +2419,7 @@ function defaultSeedStore() {
         iconName: 'checklist',
         sortOrder: -10,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null
       },
       {
@@ -2338,7 +2431,7 @@ function defaultSeedStore() {
         iconName: 'square.grid.2x2',
         sortOrder: 0,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null
       },
       {
@@ -2350,7 +2443,7 @@ function defaultSeedStore() {
         iconName: 'hammer',
         sortOrder: 1,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null
       },
       {
@@ -2362,7 +2455,7 @@ function defaultSeedStore() {
         iconName: 'folder',
         sortOrder: 10,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null
       }
     ],
@@ -2379,7 +2472,7 @@ function defaultSeedStore() {
         useCount: 1,
         lastUsedAt: now,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null,
         sourceEntryId: null,
         tags: ['同步', '入门']
@@ -2396,7 +2489,7 @@ function defaultSeedStore() {
         useCount: 3,
         lastUsedAt: now,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null,
         sourceEntryId: null,
         tags: ['快捷键', '桌面协同']
@@ -2413,7 +2506,7 @@ function defaultSeedStore() {
         useCount: 18,
         lastUsedAt: now,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null,
         sourceEntryId: null,
         tags: ['代码审查', '开发']
@@ -2430,7 +2523,7 @@ function defaultSeedStore() {
         useCount: 5,
         lastUsedAt: now,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null,
         sourceEntryId: null,
         tags: ['发布', '模板']
@@ -2447,7 +2540,7 @@ function defaultSeedStore() {
         useCount: 7,
         lastUsedAt: now,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null,
         sourceEntryId: null,
         tags: ['运维', 'API']
@@ -2464,7 +2557,7 @@ function defaultSeedStore() {
         useCount: 11,
         lastUsedAt: now,
         createdAt: now,
-        updatedAt: now,
+        updatedAt: SEED_UPDATED_AT,
         deletedAt: null,
         sourceEntryId: 'seed-prompt-1',
         tags: ['协议', '跨端']
@@ -2538,10 +2631,25 @@ function defaultSeedStore() {
   };
 }
 
+// Used when existing data could not be read: only the two system groups, no samples.
+function emptyBaseStore() {
+  const seed = defaultSeedStore();
+  seed.projects = seed.projects.filter(p => p.id === BUILTIN_INBOX_ID || p.isDefault);
+  seed.entries = [];
+  seed.versions = [];
+  return seed;
+}
+
 function parseIsoEpochMs(iso) {
   if (!iso) return 0;
   const ms = Date.parse(String(iso));
   return Number.isFinite(ms) ? ms : 0;
+}
+
+// updatedAt must grow even when this device's clock is behind the one that wrote the record last,
+// otherwise a later edit would lose the last-writer-wins comparison.
+function nextUpdatedAt(record) {
+  return new Date(Math.max(Date.now(), parseIsoEpochMs(record && record.updatedAt) + 1)).toISOString();
 }
 
 function makeId(prefix = 'mob-') {
@@ -2580,6 +2688,7 @@ function normalizeProject(raw) {
   p.groupKindRaw = preferCamel
     ? (p.groupKindRaw || p.groupKind || p.group_kind || (isDef ? 'category' : 'project'))
     : (p.group_kind || p.groupKindRaw || p.groupKind || (isDef ? 'category' : 'project'));
+  if (p.groupKindRaw === 'builtin-inbox') p.groupKindRaw = 'inbox'; // server and macOS spelling
   p.isArchived = !!pickPairField(p, 'isArchived', 'is_archived', preferCamel, false);
   p.iconName = pickPairField(p, 'iconName', 'icon_name', preferCamel, null, true);
   p.sortOrder = Number(pickPairField(p, 'sortOrder', 'sort_order', preferCamel, 0)) || 0;
@@ -2677,6 +2786,7 @@ function loadSyncRuntimeState() {
     if (typeof obj.lastSyncedRevision === 'number') lastSyncedRevision = obj.lastSyncedRevision;
     if (typeof obj.lastSyncedCredKey === 'string') lastSyncedCredKey = obj.lastSyncedCredKey;
     if (typeof obj.usageDirty === 'boolean') usageDirty = obj.usageDirty;
+    pendingAllowMassDelete = obj.pendingAllowMassDelete === true;
     if (typeof obj.lastSyncReportText === 'string') lastSyncReportText = obj.lastSyncReportText;
   } catch (e) {}
 }
@@ -2689,6 +2799,7 @@ function saveSyncRuntimeState() {
       lastSyncedRevision,
       lastSyncedCredKey,
       usageDirty,
+      pendingAllowMassDelete,
       lastSyncReportText
     }));
   } catch (e) {}
@@ -2721,7 +2832,10 @@ function flushPendingStoreSave() {
     } else {
       localStorage.setItem('promptpanel_mobile_store_v2', raw);
     }
-  } catch (e) {}
+  } catch (e) {
+    hasPendingStoreFlush = true;
+    showBanner('本地保存失败：' + (e.message || '存储空间不足') + '，请先导出词库备份');
+  }
 }
 
 function loadPreferencesAndStore() {
@@ -2741,28 +2855,60 @@ function loadPreferencesAndStore() {
     syncSortSelectUI();
   } catch (e) {}
 
+  loadSyncRuntimeState();
+  const bridge = window.AndroidBridge;
+  let raw = '';
+  let status = 'ok';
   try {
-    loadSyncRuntimeState();
-    let raw = '';
-    if (window.AndroidBridge && AndroidBridge.loadStore) {
-      raw = AndroidBridge.loadStore();
+    if (bridge && bridge.loadStore) {
+      raw = bridge.loadStore();
+      if (bridge.getStoreLoadStatus) status = bridge.getStoreLoadStatus();
     } else {
       raw = localStorage.getItem('promptpanel_mobile_store_v2') || '';
     }
-    if (raw && raw.trim().length > 0) {
+    if (raw && raw.trim()) {
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.projects)) {
-        store = parsed;
-        store.entries = store.entries || [];
-        store.versions = store.versions || [];
-        normalizeStore();
-        return;
+      if (!parsed || !Array.isArray(parsed.projects)) throw new Error('词库结构无效');
+      store = parsed;
+      normalizeStore();
+      if (status === 'recovered') {
+        lastSyncedRevision = null;
+        setTimeout(() => showBanner('主数据读取异常，已从最近的自动快照恢复'), 400);
       }
+      restoreQuarantinedStore();
+      return;
     }
-  } catch (e) {}
-  store = defaultSeedStore();
+  } catch (e) {
+    status = 'unreadable';
+    if (!bridge && raw) {
+      try { localStorage.setItem('promptpanel_mobile_store_v2_unreadable', raw); } catch (ignored) {}
+    }
+  }
+
+  if (status === 'unreadable') {
+    // Existing data is set aside, never replaced by samples; a full pull restores whatever the cloud has.
+    store = emptyBaseStore();
+    lastSyncedRevision = null;
+    setTimeout(() => showBanner('本地词库暂时无法读取，原数据已单独保留，将从云端重新拉取'), 400);
+  } else {
+    store = defaultSeedStore();
+  }
   normalizeStore();
   persistStore(false, true);
+}
+
+// Data set aside by an earlier failed load is merged back as soon as it becomes readable.
+function restoreQuarantinedStore() {
+  const bridge = window.AndroidBridge;
+  if (!(bridge && bridge.readQuarantinedStore)) return;
+  try {
+    const raw = bridge.readQuarantinedStore();
+    if (!raw) return;
+    const stats = mergeRemoteEnvelope(JSON.parse(raw));
+    persistStore(true, true);
+    bridge.clearQuarantinedStore();
+    setTimeout(() => showBanner(`已找回之前无法读取的本地数据：新增 ${stats.eNew} 条，更新 ${stats.eUpd} 条`), 400);
+  } catch (e) {}
 }
 
 function persistStore(triggerAuto = false, flushImmediate = false, usageOnly = false) {
@@ -2849,7 +2995,11 @@ function versionsForEntry(entryId) {
 
 function formatShortDay(iso) {
   if (!iso) return '';
-  return String(iso).slice(0, 10);
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso).slice(0, 10);
+  // Local calendar day: slicing the UTC string shows yesterday every morning in UTC+8.
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function formatFullDateTime(iso) {
@@ -3537,6 +3687,14 @@ function onRowTouchMove(ev, wrapEl) {
   if (ev.cancelable) ev.preventDefault();
 
   // Apply 12px deadzone after lock and smooth resistance past 72px
+  if (dx > 0 && swipeState.canComplete === undefined) {
+    swipeState.canComplete = isTodoLike((store.entries || []).find(e => e.id === swipeState.id));
+  }
+  if (dx > 0 && !swipeState.canComplete) {
+    swipeState.dx = 0;
+    if (swipeState.row) swipeState.row.style.transform = '';
+    return;
+  }
   const signedDeadzone = dx > 0 ? Math.max(0, dx - 12) : Math.min(0, dx + 12);
   let dampedDx = signedDeadzone;
   if (Math.abs(signedDeadzone) > 72) {
@@ -3606,9 +3764,10 @@ function onRowTouchEnd(ev, wrapEl) {
 function softDeleteEntryWithUndo(entryId) {
   const item = (store.entries || []).find(e => e.id === entryId);
   if (!item) return;
-  const now = new Date().toISOString();
+  const now = nextUpdatedAt(item);
   item.deletedAt = now;
   item.updatedAt = now;
+  pendingAllowMassDelete = true; // explicit user action: the mass-delete breaker must not revert it
   lastDeletedEntryId = item.id;
   triggerHaptic(12);
   persistStore(true);
@@ -3623,7 +3782,7 @@ function undoLastDeletedEntry() {
   dismissBanner();
   if (!item) return;
   item.deletedAt = null;
-  item.updatedAt = new Date().toISOString();
+  item.updatedAt = nextUpdatedAt(item);
   persistStore(true);
   render();
   showToast('已撤销删除：' + item.title);
@@ -3690,11 +3849,16 @@ function patchEntryRowInPlace(entryId) {
   }
 }
 
+// Same definition as the "速记" tab, so prompts are never completed or cleaned up by accident.
+function isTodoLike(entry) {
+  return !!entry && (entry.projectId === BUILTIN_INBOX_ID || entry.type === 'todo' || entry.type === 'note');
+}
+
 function toggleTodoDone(entryId) {
   const item = (store.entries || []).find(e => e.id === entryId);
   if (!item) return;
   item.isCompleted = !item.isCompleted;
-  item.updatedAt = new Date().toISOString();
+  item.updatedAt = nextUpdatedAt(item);
   triggerHaptic(10);
   persistStore(true);
   patchEntryRowInPlace(entryId);
@@ -3703,10 +3867,13 @@ function toggleTodoDone(entryId) {
 
 function writeSystemClipboard(label, text) {
   if (window.AndroidBridge && AndroidBridge.copyText) {
-    AndroidBridge.copyText(label || 'PromptPanel', text || '');
-  } else if (navigator.clipboard) {
-    navigator.clipboard.writeText(text || '');
+    return AndroidBridge.copyText(label || 'PromptPanel', text || '') !== false;
   }
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(text || '').catch(() => showToast('复制失败，请重试'));
+    return true;
+  }
+  return false;
 }
 
 function readSystemClipboard() {
@@ -3716,18 +3883,20 @@ function readSystemClipboard() {
   return clipboardPreviewText || '';
 }
 
-function copyEntry(entryId) {
+function copyEntry(entryId, draft) {
   const item = (store.entries || []).find(e => e.id === entryId);
   if (!item) return;
-  const now = new Date().toISOString();
+  const text = draft || item;
+  if (!writeSystemClipboard(text.title, text.content)) {
+    showToast('复制失败：内容过大或系统拒绝访问剪贴板');
+    return;
+  }
   item.useCount = (item.useCount || 0) + 1;
-  item.lastUsedAt = now;
+  item.lastUsedAt = new Date().toISOString();
   lastCopiedEntryId = entryId;
   triggerHaptic(10);
   persistStore(true, false, true);
-
-  writeSystemClipboard(item.title, item.content);
-  showToast('已复制：' + item.title);
+  showToast('已复制：' + text.title);
   const modalCopyBtn = document.getElementById('modalCopyBtn');
   if (modalCopyBtn && editingEntryId === entryId) {
     modalCopyBtn.textContent = '已复制';
@@ -3748,11 +3917,11 @@ function copyEntry(entryId) {
 
 function copyEditingEntry() {
   if (!editingEntryId) return;
-  copyEntry(editingEntryId);
+  copyEntry(editingEntryId, readEditorFields());
 }
 
-function shareEntry(entryId) {
-  const item = (store.entries || []).find(e => e.id === entryId);
+function shareEntry(entryId, draft) {
+  const item = draft || (store.entries || []).find(e => e.id === entryId);
   if (!item) return;
   const text = String(item.content || '');
   if (!text) {
@@ -3771,7 +3940,114 @@ function shareEntry(entryId) {
 
 function shareEditingEntry() {
   if (!editingEntryId) return;
-  shareEntry(editingEntryId);
+  shareEntry(editingEntryId, readEditorFields());
+}
+
+/* Editor state: `editorBase` is the record as it was when the sheet opened. Comparing against it (and not
+   against the live record, which a sync may replace) tells which fields the user really changed. */
+const EDITOR_DRAFT_KEY = 'promptpanel_editor_draft_v1';
+let editorBase = null;
+
+function editorSnapshot(item) {
+  return {
+    projectId: item.projectId || BUILTIN_INBOX_ID,
+    type: item.type || 'prompt',
+    title: item.title || '',
+    content: item.content || '',
+    tagsText: (item.tags || []).join('，'),
+    isCompleted: !!item.isCompleted,
+    isPinned: !!item.isPinned
+  };
+}
+
+function readEditorFields() {
+  return {
+    projectId: document.getElementById('fieldProject').value || BUILTIN_INBOX_ID,
+    type: document.getElementById('fieldType').value || 'prompt',
+    title: document.getElementById('fieldTitle').value || '',
+    content: document.getElementById('fieldContent').value || '',
+    tagsText: (document.getElementById('fieldTags').value || '').trim(),
+    isCompleted: draftIsCompleted,
+    isPinned: draftIsPinned
+  };
+}
+
+function writeEditorFields(f) {
+  document.getElementById('fieldProject').value = f.projectId;
+  document.getElementById('fieldType').value = f.type;
+  document.getElementById('fieldTitle').value = f.title;
+  document.getElementById('fieldContent').value = f.content;
+  document.getElementById('fieldTags').value = f.tagsText;
+  draftIsCompleted = f.isCompleted;
+  draftIsPinned = f.isPinned;
+}
+
+function isEditorDirty() {
+  if (!editorBase || !document.getElementById('editorModal').classList.contains('open')) return false;
+  const now = readEditorFields();
+  if (!editingEntryId) return !!(now.title.trim() || now.content.trim());
+  return Object.keys(editorBase).some(k => now[k] !== editorBase[k]);
+}
+
+function clearEditorDraft() {
+  clearTimeout(window.__draftTimer);
+  try { localStorage.removeItem(EDITOR_DRAFT_KEY); } catch (e) {}
+}
+
+function saveEditorDraftNow() {
+  clearTimeout(window.__draftTimer);
+  if (!isEditorDirty()) {
+    if (editorBase) clearEditorDraft();
+    return;
+  }
+  try {
+    localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify({
+      entryId: editingEntryId, base: editorBase, fields: readEditorFields()
+    }));
+  } catch (e) {}
+}
+
+function restoreEditorDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(EDITOR_DRAFT_KEY) || 'null');
+    if (!draft || !draft.fields || !draft.base) return;
+    const exists = draft.entryId && (store.entries || []).some(e => e.id === draft.entryId && !e.deletedAt);
+    openEditorSheet(exists ? draft.entryId : null);
+    if (exists) editorBase = draft.base;
+    writeEditorFields(draft.fields);
+    syncDraftSelectLabels();
+    updateDraftPills();
+    onInlineDraftMutated();
+    showBanner('已恢复上次未保存的草稿');
+  } catch (e) {
+    clearEditorDraft();
+  }
+}
+
+// Tags may contain spaces when they come from other devices: known tags are kept verbatim.
+function parseTagsText(text, knownTags) {
+  const known = new Set(knownTags || []);
+  const result = [];
+  for (const part of text.split(/[,，、\n]+/).map(s => s.trim()).filter(Boolean)) {
+    const pieces = known.has(part) ? [part] : part.split(/\s+/).map(s => s.replace(/^#/, '').slice(0, 10));
+    for (const tag of pieces) {
+      if (tag && !result.includes(tag)) result.push(tag);
+    }
+  }
+  return result;
+}
+
+function pushVersion(entryId, title, content, note, createdAt) {
+  const vers = versionsForEntry(entryId);
+  store.versions.push({
+    id: makeId(entryId + '-v'), // unique: two offline phones must not produce the same version id
+    entryId: entryId,
+    versionNumber: (vers.length ? vers[0].versionNumber : 0) + 1,
+    title: title,
+    content: content,
+    changeNote: note,
+    createdAt: createdAt
+  });
 }
 
 /* PreviewPane Inline Draft & Dirty Detection */
@@ -3805,30 +4081,19 @@ function onInlineDraftMutated() {
   const content = document.getElementById('fieldContent').value || '';
   document.getElementById('charCountLabel').textContent = content.length + ' 字';
 
+  clearTimeout(window.__draftTimer);
+  window.__draftTimer = setTimeout(saveEditorDraftNow, 400);
+
   const dirtyBar = document.getElementById('dirtySaveBar');
   if (!editingEntryId) {
     dirtyBar.classList.remove('visible');
     return;
   }
-  const item = (store.entries || []).find(e => e.id === editingEntryId);
-  if (!item) return;
-
-  const title = document.getElementById('fieldTitle').value || '';
-  const projId = document.getElementById('fieldProject').value;
-  const type = document.getElementById('fieldType').value;
-  const tagsRaw = (document.getElementById('fieldTags').value || '').trim();
-  const itemTagsRaw = (item.tags || []).join(' ');
-
-  const contentChanged = title !== (item.title || '') || content !== (item.content || '');
-  const metaChanged = projId !== (item.projectId || item.project_id) ||
-    type !== (item.type || 'prompt') ||
-    tagsRaw !== itemTagsRaw ||
-    draftIsCompleted !== !!(item.isCompleted || item.is_completed) ||
-    draftIsPinned !== !!(item.isPinned || item.is_pinned);
-
-  if (contentChanged || metaChanged) {
-    const vers = versionsForEntry(item.id);
-    const latestVer = vers.length > 0 ? (vers[0].versionNumber || 1) : 1;
+  if (isEditorDirty()) {
+    const now = readEditorFields();
+    const contentChanged = now.title !== editorBase.title || now.content !== editorBase.content;
+    const vers = versionsForEntry(editingEntryId);
+    const latestVer = vers.length > 0 ? vers[0].versionNumber : 1;
     document.getElementById('dirtySaveText').textContent = contentChanged
       ? `未保存修改 · 保存后生成 v${latestVer + 1}`
       : '未保存修改';
@@ -3840,6 +4105,7 @@ function onInlineDraftMutated() {
 
 function discardInlineDraft() {
   if (editingEntryId) {
+    clearEditorDraft();
     openEditorSheet(editingEntryId);
   }
 }
@@ -3849,7 +4115,7 @@ function openEditorSheet(entryId) {
   const projSelect = document.getElementById('fieldProject');
   const activeProjects = activeProjectsList();
   projSelect.innerHTML = activeProjects.map(p =>
-    `<option value="${p.id}">${escapeHtml(p.name)}</option>`
+    `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`
   ).join('');
 
   const item = entryId ? (store.entries || []).find(e => e.id === entryId) : null;
@@ -3862,20 +4128,14 @@ function openEditorSheet(entryId) {
   document.getElementById('dirtySaveBar').classList.remove('visible');
 
   if (item) {
-    projSelect.value = item.projectId || item.project_id || BUILTIN_INBOX_ID;
-    document.getElementById('fieldType').value = item.type || 'prompt';
-    document.getElementById('fieldTitle').value = item.title || '';
-    document.getElementById('fieldContent').value = item.content || '';
-    document.getElementById('fieldTags').value = (item.tags || []).join(' ');
-    draftIsCompleted = !!(item.isCompleted || item.is_completed);
-    draftIsPinned = !!(item.isPinned || item.is_pinned);
+    writeEditorFields(editorSnapshot(item));
 
     const vers = versionsForEntry(item.id);
     const latestVer = vers.length > 0 ? (vers[0].versionNumber || 1) : 1;
     document.getElementById('versionPillBadge').textContent = 'v' + latestVer;
 
     const createdStr = formatShortDay(item.createdAt || item.created_at);
-    const updatedStr = formatShortDay(item.updatedAt || item.updated_at);
+    const updatedStr = formatShortDay(item.updatedAt > item.createdAt ? item.updatedAt : item.createdAt);
     const usedStr = item.lastUsedAt
       ? `使用 ${formatRelativeTime(item.lastUsedAt)} (${item.useCount || 0}次)`
       : '未使用';
@@ -3898,6 +4158,7 @@ function openEditorSheet(entryId) {
     document.getElementById('detailMetaLine').textContent = '新建词条 · 保存后自动记录 v1 初始版本';
     document.getElementById('versionBox').style.display = 'none';
   }
+  editorBase = readEditorFields(); // after the inputs normalized the values
   syncDraftSelectLabels();
   updateDraftPills();
   onInlineDraftMutated();
@@ -3926,14 +4187,14 @@ function renderVersionHistory(entryId, currentContent) {
         <div class="version-card-top">
           <span class="version-num">v${vNum}</span>
           <span class="version-time">${escapeHtml(time)}</span>
-          <span>· ${escapeHtml(note)}</span>
+          <span class="version-note">${escapeHtml(note)}</span>
           <span class="version-chars">${content.length} 字</span>
         </div>
         <div class="version-snippet">${escapeHtml(content)}</div>
         <div class="version-actions">
           <button class="mini-pill-btn" data-action="copy-version" data-version-id="${escapeHtml(v.id)}">复制</button>
           ${isSame
-            ? `<span style="font-size:10px;color:var(--text-muted);">当前版本</span>`
+            ? `<span style="font-size:12px;color:var(--text-muted);">当前版本</span>`
             : `<button class="mini-pill-btn primary" data-action="rollback-version" data-entry-id="${escapeHtml(entryId)}" data-version-id="${escapeHtml(v.id)}">恢复此版本</button>`
           }
         </div>
@@ -3945,7 +4206,10 @@ function renderVersionHistory(entryId, currentContent) {
 function copyVersionContent(versionId) {
   const targetVer = (store.versions || []).find(v => v.id === versionId);
   if (!targetVer) return;
-  writeSystemClipboard(targetVer.title, targetVer.content);
+  if (!writeSystemClipboard(targetVer.title, targetVer.content)) {
+    showToast('复制失败：内容过大或系统拒绝访问剪贴板');
+    return;
+  }
   showBanner('已复制 v' + (targetVer.versionNumber || 1) + ' 内容');
 }
 
@@ -3954,39 +4218,19 @@ function rollbackToVersion(entryId, versionId) {
   const targetVer = (store.versions || []).find(v => v.id === versionId);
   if (!item || !targetVer) return;
 
-  const vers = versionsForEntry(entryId);
-  let nextVer = vers.length > 0 ? (vers[0].versionNumber || 1) : 1;
-  const now = new Date().toISOString();
+  if (isEditorDirty() && !window.confirm('恢复历史版本会放弃当前未保存的修改，是否继续？')) return;
 
-  // Snapshot current state before restoring if different from latest snapshot
-  if (!vers.length || vers[0].content !== item.content || vers[0].title !== item.title) {
-    nextVer += 1;
-    store.versions.push({
-      id: entryId + '-v' + nextVer,
-      entryId: entryId,
-      versionNumber: nextVer,
-      title: item.title,
-      content: item.content,
-      changeNote: '恢复前自动留存当前版本',
-      createdAt: now
-    });
+  const now = nextUpdatedAt(item);
+  const latest = versionsForEntry(entryId)[0];
+  if (!latest || latest.content !== item.content || latest.title !== item.title) {
+    pushVersion(entryId, item.title, item.content, '恢复前自动留存当前版本', now);
   }
-
   item.title = targetVer.title;
   item.content = targetVer.content;
   item.updatedAt = now;
-  nextVer += 1;
+  pushVersion(entryId, item.title, item.content, '恢复至 v' + (targetVer.versionNumber || 1), now);
 
-  store.versions.push({
-    id: entryId + '-v' + nextVer,
-    entryId: entryId,
-    versionNumber: nextVer,
-    title: item.title,
-    content: item.content,
-    changeNote: '恢复至 v' + (targetVer.versionNumber || 1),
-    createdAt: now
-  });
-
+  clearEditorDraft();
   persistStore(true);
   openEditorSheet(entryId);
   render();
@@ -3994,51 +4238,54 @@ function rollbackToVersion(entryId, versionId) {
 }
 
 function saveCurrentEntry() {
-  const content = (document.getElementById('fieldContent').value || '').trim();
-  if (!content) {
+  const draft = readEditorFields();
+  if (!draft.content.trim()) {
     showToast('请输入正文内容');
     return;
   }
-  const rawTitle = (document.getElementById('fieldTitle').value || '').trim();
-  const title = rawTitle || content.split('\n')[0].slice(0, 28);
-  const projectId = document.getElementById('fieldProject').value || BUILTIN_INBOX_ID;
-  const type = document.getElementById('fieldType').value || 'prompt';
-  const tagsRaw = (document.getElementById('fieldTags').value || '').trim();
-  const tags = tagsRaw ? tagsRaw.split(/[\s,，、]+/).map(t => t.replace(/^#/, '').slice(0, 10)).filter(Boolean) : [];
-  const now = new Date().toISOString();
+  // Only blank edges are dropped; leading indentation of the first line belongs to the content.
+  const content = draft.content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+  const title = draft.title.trim() || content.trim().split('\n')[0].slice(0, 28);
+  const projectId = draft.projectId;
+  const type = draft.type;
+  const item = editingEntryId ? (store.entries || []).find(e => e.id === editingEntryId) : null;
+  const tags = parseTagsText(draft.tagsText, item ? item.tags : []);
 
-  if (editingEntryId) {
-    const item = (store.entries || []).find(e => e.id === editingEntryId);
-    if (item) {
-      const changed = item.title !== title || item.content !== content;
-      item.projectId = projectId;
-      item.type = type;
+  if (item) {
+    const base = editorBase;
+    const wasDeleted = !!item.deletedAt;
+    const remoteText = { title: item.title || '', content: item.content || '' };
+    const textEdited = draft.title !== base.title || draft.content !== base.content;
+    // Text inputs normalize line breaks, so compare in that form.
+    const remoteChangedText = remoteText.title !== base.title || remoteText.content.replace(/\r\n?/g, '\n') !== base.content;
+    const now = nextUpdatedAt(item);
+
+    // Fields the user did not touch keep whatever a sync brought in while the sheet was open.
+    if (draft.projectId !== base.projectId) item.projectId = projectId;
+    if (draft.type !== base.type) item.type = type;
+    if (draft.tagsText !== base.tagsText) item.tags = tags;
+    if (draft.isCompleted !== base.isCompleted) item.isCompleted = draft.isCompleted;
+    if (draft.isPinned !== base.isPinned) item.isPinned = draft.isPinned;
+    if (textEdited && (title !== remoteText.title || content !== remoteText.content)) {
+      const known = versionsForEntry(item.id)
+        .some(v => v.title === remoteText.title && v.content === remoteText.content);
+      if (!known) pushVersion(item.id, remoteText.title, remoteText.content, '保存前自动留存', item.updatedAt);
       item.title = title;
       item.content = content;
-      item.tags = tags;
-      item.isCompleted = draftIsCompleted;
-      item.isPinned = draftIsPinned;
-      item.updatedAt = now;
-      if (changed) {
-        const vers = versionsForEntry(item.id);
-        const nextVer = (vers.length > 0 ? (vers[0].versionNumber || 1) : 0) + 1;
-        store.versions.push({
-          id: item.id + '-v' + nextVer,
-          entryId: item.id,
-          versionNumber: nextVer,
-          title: title,
-          content: content,
-          changeNote: '编辑保存',
-          createdAt: now
-        });
-      }
-      persistStore(true);
-      openEditorSheet(item.id);
-      render();
-      showToast('已保存修改');
-      return;
+      pushVersion(item.id, title, content, '编辑保存', now);
     }
+    item.deletedAt = null;
+    item.updatedAt = now;
+
+    clearEditorDraft();
+    persistStore(true);
+    openEditorSheet(item.id);
+    render();
+    if (wasDeleted) showBanner('该词条已在其他设备删除，已恢复并保存你的修改');
+    else if (textEdited && remoteChangedText) showBanner('已保存；编辑期间其他设备的版本已存入版本历史');
+    else showToast('已保存修改');
   } else {
+    const now = new Date().toISOString();
     const newId = makeId('mob-');
     store.entries.unshift({
       id: newId,
@@ -4066,6 +4313,7 @@ function saveCurrentEntry() {
       changeNote: '新建词条',
       createdAt: now
     });
+    clearEditorDraft();
     persistStore(true);
     closeModals();
     render();
@@ -4076,6 +4324,7 @@ function saveCurrentEntry() {
 function deleteCurrentEntry() {
   if (!editingEntryId) return;
   const targetId = editingEntryId;
+  clearEditorDraft();
   closeModals();
   softDeleteEntryWithUndo(targetId);
 }
@@ -4083,6 +4332,10 @@ function deleteCurrentEntry() {
 /* Clone Entry to Another Project */
 function openCloneCurrentEntryModal() {
   if (!editingEntryId) return;
+  if (isEditorDirty()) {
+    showToast('请先保存修改再克隆');
+    return;
+  }
   const item = (store.entries || []).find(e => e.id === editingEntryId);
   if (!item) return;
   const targets = activeProjectsList().filter(p => !(p.isArchived || p.is_archived) && p.id !== (item.projectId || item.project_id));
@@ -4213,12 +4466,12 @@ function openReferenceModal() {
   const projs = activeProjectsList().filter(p => !(p.isArchived || p.is_archived));
   const srcSel = document.getElementById('refSourceSelect');
   srcSel.innerHTML = `<option value="${ALL_PROJECTS_ID}">全部来源</option>` +
-    projs.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+    projs.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
 
   const tgtSel = document.getElementById('refTargetSelect');
   const defaultTgt = selectedGroupId || currentScopeProjectId || 'default-general';
   tgtSel.innerHTML = projs.map(p =>
-    `<option value="${p.id}" ${p.id === defaultTgt ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+    `<option value="${escapeHtml(p.id)}" ${p.id === defaultTgt ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
   ).join('');
 
   renderReferenceWindow();
@@ -4251,25 +4504,27 @@ function renderReferenceWindow() {
     return;
   }
 
-  listEl.innerHTML = items.map(item => {
+  const REF_LIMIT = 100;
+  const hiddenCount = items.length - REF_LIMIT;
+  listEl.innerHTML = items.slice(0, REF_LIMIT).map(item => {
     const sName = projectNameById(item.projectId || item.project_id);
     const inTarget = (item.projectId || item.project_id) === tgtId;
     return `
       <div class="ref-row">
         <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
-            <span class="ref-source-badge">${escapeHtml(sName)}</span>
-            <span style="font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.title)}</span>
-          </div>
-          <div style="font-size:11px;color:var(--text-sub);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(item.content)}</div>
+          <div class="entry-title">${escapeHtml(item.title)}</div>
+          <div class="ref-content">${escapeHtml(String(item.content || '').slice(0, 200))}</div>
+          <div class="ref-source">${escapeHtml(sName)}</div>
         </div>
-        <div style="display:flex;gap:5px;flex-shrink:0;">
+        <div style="display:flex;gap:6px;flex-shrink:0;">
           <button class="mini-pill-btn" data-action="copy-entry" data-entry-id="${escapeHtml(item.id)}">复制</button>
-          <button class="mini-pill-btn primary" data-action="ref-clone-entry" data-entry-id="${escapeHtml(item.id)}" data-project-id="${escapeHtml(tgtId)}">${inTarget ? '再次克隆' : '克隆到「' + escapeHtml(tgtName) + '」'}</button>
+          <button class="mini-pill-btn primary" data-action="ref-clone-entry" data-entry-id="${escapeHtml(item.id)}" data-project-id="${escapeHtml(tgtId)}">${inTarget ? '再次克隆' : '克隆'}</button>
         </div>
       </div>
     `;
-  }).join('');
+  }).join('') + (hiddenCount > 0
+    ? `<div class="empty-state"><span>还有 ${hiddenCount} 条未显示，请用搜索或来源缩小范围</span></div>`
+    : '');
 }
 
 function importClipboardToInboxTodo() {
@@ -4324,7 +4579,7 @@ function saveEditingGroup() {
       if (grp.id !== BUILTIN_INBOX_ID) {
         grp.groupKindRaw = kind;
       }
-      grp.updatedAt = now;
+      grp.updatedAt = nextUpdatedAt(grp);
     }
   } else {
     const newProj = {
@@ -4354,7 +4609,7 @@ function archiveEditingGroup() {
   const grp = (store.projects || []).find(p => p.id === editingGroupId);
   if (!grp) return;
   grp.isArchived = !(grp.isArchived || grp.is_archived);
-  grp.updatedAt = new Date().toISOString();
+  grp.updatedAt = nextUpdatedAt(grp);
   persistStore(true);
   closeModals();
   if (mainSegment === 'settings') renderSettingsView();
@@ -4368,13 +4623,13 @@ function deleteEditingGroup() {
   if (!grp || grp.id === BUILTIN_INBOX_ID || grp.isDefault) return;
   const now = new Date().toISOString();
   grp.deletedAt = now;
-  grp.updatedAt = now;
+  grp.updatedAt = nextUpdatedAt(grp);
   // Migrate active entries to active default project
   const fallbackDefaultId = ((store.projects || []).find(p => p.isDefault && !p.deletedAt) || {}).id || 'default-general';
   for (const e of (store.entries || [])) {
     if (!e.deletedAt && (e.projectId || e.project_id) === grp.id) {
       e.projectId = fallbackDefaultId;
-      e.updatedAt = now;
+      e.updatedAt = nextUpdatedAt(e);
     }
   }
   selectedGroupId = null;
@@ -4386,7 +4641,7 @@ function deleteEditingGroup() {
 }
 
 function clearCompletedTodos() {
-  const completed = (store.entries || []).filter(e => !e.deletedAt && (e.isCompleted || e.is_completed));
+  const completed = (store.entries || []).filter(e => !e.deletedAt && e.isCompleted && isTodoLike(e));
   if (completed.length === 0) {
     showToast('当前没有已完成的待办');
     return;
@@ -4397,7 +4652,7 @@ function clearCompletedTodos() {
   const now = new Date().toISOString();
   for (const e of completed) {
     e.deletedAt = now;
-    e.updatedAt = now;
+    e.updatedAt = nextUpdatedAt(e);
   }
   pendingAllowMassDelete = true;
   persistStore(true, true);
@@ -4476,8 +4731,12 @@ function hydrateSyncInputsFromStorage() {
   const creds = getSyncCredentials();
   const epEl = document.getElementById('syncEndpoint');
   const tkEl = document.getElementById('syncToken');
-  if (epEl) epEl.value = creds.ep;
-  if (tkEl) tkEl.value = creds.tk;
+  // Never overwrite a field while the user is typing in it.
+  const typing = document.activeElement && (document.activeElement === epEl || document.activeElement === tkEl);
+  if (!typing) {
+    if (epEl) epEl.value = creds.ep;
+    if (tkEl) tkEl.value = creds.tk;
+  }
   syncAutoSyncSwitchUI(isAutoSyncEnabled());
   syncAutoUpdateSwitchUI(isAutoUpdateEnabled());
   refreshAppUpdateCardUI();
@@ -4536,7 +4795,7 @@ function refreshAppUpdateCardUI() {
   const verLabel = getInstalledAppVersionLabel();
   const healthEl = document.getElementById('healthInlineText');
   if (healthEl) {
-    healthEl.textContent = `SQLite WAL · KeyStore AES-256 · ${verLabel}`;
+    healthEl.textContent = `本机加密存储 · ${verLabel}`;
   }
   const badgeEl = document.getElementById('updateVersionBadge');
   const btnEl = document.getElementById('checkUpdatePrimaryBtn');
@@ -4721,6 +4980,9 @@ function parseSyncConfigText(rawText) {
   // Strip surrounding markdown code fences if present
   trimmed = trimmed.replace(/^```(?:json|text|yaml)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
+  // A library backup is data, not a configuration: links inside prompts must not become the sync server.
+  if (/^\{/.test(trimmed) && /"(?:projects|entries)"\s*:\s*\[/.test(trimmed)) return null;
+
   // 1. Try direct JSON or embedded JSON object extraction
   const firstBrace = trimmed.indexOf('{');
   const lastBrace = trimmed.lastIndexOf('}');
@@ -4776,8 +5038,12 @@ function applyParsedSyncConfig(cfg, sourceLabel) {
   if (!cfg) return false;
   const epEl = document.getElementById('syncEndpoint');
   const tkEl = document.getElementById('syncToken');
+  // A token belongs to one server: it is not carried over to a different host.
+  const hostOf = (url) => { try { return new URL(url).host; } catch (e) { return ''; } };
+  const previousHost = hostOf(getSyncCredentials().ep);
   if (cfg.endpoint && epEl) epEl.value = cfg.endpoint;
   if (cfg.apiKey && tkEl) tkEl.value = cfg.apiKey;
+  else if (cfg.endpoint && tkEl && previousHost && hostOf(cfg.endpoint) !== previousHost) tkEl.value = '';
   saveSyncSettings(true);
 
   if (cfg.endpoint && (cfg.autoSync === true || cfg.autoSync === null)) {
@@ -5131,7 +5397,10 @@ function mergeRemoteEnvelope(remote, options = {}) {
   const stats = { pNew: 0, pUpd: 0, eNew: 0, eUpd: 0, eDel: 0, conflicts: 0, protectedCount: 0, orphansMigrated: 0 };
   if (!remote || typeof remote !== 'object') return stats;
 
-  const allowMassDelete = !!(options.allowMassDelete || remote.allowMassDelete || remote.allow_mass_delete);
+  // The server applies the mass-delete breaker when a deletion is pushed. Tombstones it hands out are
+  // therefore confirmed; judging them again here would resurrect entries on every device.
+  const fromServer = options.fromServer === true;
+  const allowMassDelete = fromServer || !!(remote.allowMassDelete || remote.allow_mass_delete);
   normalizeStore();
   const remoteProjects = (remote.projects || []).filter(p => p && p.id).map(normalizeProject);
   const remoteEntries = (remote.entries || []).filter(e => e && e.id).map(normalizeEntry);
@@ -5227,6 +5496,25 @@ function mergeRemoteEnvelope(remote, options = {}) {
     || (store.projects || []).find(p => !p.deletedAt);
   const fallbackProjectId = activeDefaultProj ? activeDefaultProj.id : 'default-general';
 
+  // Import real history first, so that text already stored there is not snapshotted a second time.
+  for (const rv of remoteVersions) {
+    if (versionIdSet.has(rv.id)) continue;
+    let vNum = Number(rv.versionNumber || 1) || 1;
+    if (versionKeySet.has(rv.entryId + ':' + vNum)) {
+      vNum = (maxVerByEntryId.get(rv.entryId) || 0) + 1;
+      rv.versionNumber = vNum;
+    }
+    store.versions.push(rv);
+    const known = versionsByEntryId.get(rv.entryId);
+    if (known) known.push(rv);
+    else versionsByEntryId.set(rv.entryId, [rv]);
+    versionIdSet.add(rv.id);
+    versionKeySet.add(rv.entryId + ':' + vNum);
+    if (vNum > (maxVerByEntryId.get(rv.entryId) || 0)) {
+      maxVerByEntryId.set(rv.entryId, vNum);
+    }
+  }
+
   for (const rawRe of remoteEntries) {
     const re = Object.assign({}, rawRe);
     if (re.projectId && remappedProjectIds[re.projectId]) {
@@ -5242,7 +5530,8 @@ function mergeRemoteEnvelope(remote, options = {}) {
       const localTime = parseIsoEpochMs(local.updatedAt);
       const hasTextDiff = (local.content || '') !== (re.content || '') || (local.title || '') !== (re.title || '');
       const isRemoteDeletion = !local.deletedAt && !!re.deletedAt;
-      if (remoteTime > localTime) {
+      // On an exact tie the server copy wins, so that all devices converge on the same text.
+      if (remoteTime > localTime || (fromServer && remoteTime === localTime && hasTextDiff)) {
         const vers = versionsByEntryId.get(local.id) || [];
         let maxVer = maxVerByEntryId.get(local.id) || 0;
         if (hasTextDiff || isRemoteDeletion) {
@@ -5348,20 +5637,6 @@ function mergeRemoteEnvelope(remote, options = {}) {
     }
   }
 
-  for (const rv of remoteVersions) {
-    if (versionIdSet.has(rv.id)) continue;
-    let vNum = Number(rv.versionNumber || 1) || 1;
-    if (versionKeySet.has(rv.entryId + ':' + vNum)) {
-      vNum = (maxVerByEntryId.get(rv.entryId) || 0) + 1;
-      rv.versionNumber = vNum;
-    }
-    store.versions.push(rv);
-    versionIdSet.add(rv.id);
-    versionKeySet.add(rv.entryId + ':' + vNum);
-    if (vNum > (maxVerByEntryId.get(rv.entryId) || 0)) {
-      maxVerByEntryId.set(rv.entryId, vNum);
-    }
-  }
   return stats;
 }
 
@@ -5371,7 +5646,8 @@ let pendingFollowUpSilent = true;
 let pendingFollowUpMode = 'smart';
 
 async function triggerCloudSync(silent = false, actionMode = 'smart') {
-  if (mainSegment === 'settings') saveSyncSettings(true);
+  // Background runs use the saved settings only; a half-typed address must never receive the token.
+  if (!silent && mainSegment === 'settings') saveSyncSettings(true);
   const { ep, tk } = getSyncCredentials();
   if (!ep) {
     if (!silent) {
@@ -5414,14 +5690,13 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
   isSyncInFlight = true;
   flushPendingStoreSave();
   const allowMassDelete = pendingAllowMassDelete;
-  pendingAllowMassDelete = false;
 
   const syncUrl = resolveSyncUrl(ep);
   const isPullOnly = actionMode === 'pull_only';
   const seqBeforeSync = localMutationSeq;
   const hasPendingLocalMutations = (seqBeforeSync !== lastSyncedMutationSeq);
-  const isAutoPoll = silent && !allowMassDelete && !isPullOnly;
-  const canFastPoll = isAutoPoll && lastSyncedRevision !== null && !hasPendingLocalMutations;
+  // Background runs only ask what changed since the last known revision; manual runs do a full compare.
+  const canFastPoll = silent && !isPullOnly && lastSyncedRevision !== null;
   const getUrl = canFastPoll
     ? syncUrl + (syncUrl.includes('?') ? '&' : '?') + 'since_revision=' + encodeURIComponent(lastSyncedRevision)
     : syncUrl;
@@ -5459,7 +5734,9 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     if (getCode >= 200 && getCode < 300 && getBody) {
       getEnvelope = JSON.parse(getBody);
       if (canFastPoll && getEnvelope && getEnvelope.unchanged === true) {
-        if (getEnvelope.revision != null) lastSyncedRevision = getEnvelope.revision;
+        getEnvelope = null;
+      }
+      if (canFastPoll && !getEnvelope && !hasPendingLocalMutations && !allowMassDelete) {
         const modeText = isAutoSyncEnabled() ? '自动双向' : '手动模式';
         const revLabel = lastSyncedRevision != null ? ('r' + lastSyncedRevision) : '--';
         lastSyncReportText = `${new Date().toLocaleTimeString()} · ${modeText} · 已对齐 (${revLabel}) · 云端无变更，无需上传`;
@@ -5474,7 +5751,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
 
     let s1 = { pNew: 0, pUpd: 0, eNew: 0, eUpd: 0, eDel: 0, conflicts: 0, protectedCount: 0, orphansMigrated: 0 };
     if (getEnvelope) {
-      s1 = mergeRemoteEnvelope(getEnvelope, { allowMassDelete });
+      s1 = mergeRemoteEnvelope(getEnvelope, { fromServer: true });
       if (getEnvelope.revision != null) lastSyncedRevision = getEnvelope.revision;
     }
     persistStore(false, true);
@@ -5494,6 +5771,8 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     if (shouldPush) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const seqBeforePost = localMutationSeq;
+        const usageWasDirty = usageDirty;
+        usageDirty = false; // a copy made while the request is running sets it again
         const postPayload = Object.assign({}, store);
         if (allowMassDelete) {
           postPayload.allowMassDelete = true;
@@ -5506,11 +5785,12 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
         const postCode = postRes.code;
         const postBody = postRes.body;
         if (postCode === 409 && postBody && attempt === 0) {
+          usageDirty = usageDirty || usageWasDirty;
           const conflictEnv = JSON.parse(postBody);
           if (conflictEnv && conflictEnv.revision != null) {
             lastSyncedRevision = conflictEnv.revision;
           }
-          const sConflict = mergeRemoteEnvelope(conflictEnv, { allowMassDelete });
+          const sConflict = mergeRemoteEnvelope(conflictEnv, { fromServer: true });
           s1.pNew += sConflict.pNew;
           s1.pUpd += sConflict.pUpd;
           s1.eNew += sConflict.eNew;
@@ -5529,7 +5809,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
             if (postEnvelope && postEnvelope.revision != null) {
               lastSyncedRevision = postEnvelope.revision;
             }
-            const s2 = mergeRemoteEnvelope(postEnvelope, { allowMassDelete });
+            const s2 = mergeRemoteEnvelope(postEnvelope, { fromServer: true });
             s1.pNew += s2.pNew;
             s1.pUpd += s2.pUpd;
             s1.eNew += s2.eNew;
@@ -5542,10 +5822,11 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
           }
           if (localMutationSeq === seqBeforePost) {
             lastSyncedMutationSeq = seqBeforePost;
+            pendingAllowMassDelete = false;
           }
-          usageDirty = false;
           break;
         } else {
+          usageDirty = usageDirty || usageWasDirty;
           if (postCode === 401 || postCode === 403) {
             syncAuthPaused = true;
           }
@@ -5580,6 +5861,10 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     render();
     if (mainSegment === 'settings') renderSettingsView();
   } catch (e) {
+    lastSyncReportText = '同步失败：' + e.message;
+    saveSyncRuntimeState();
+    document.getElementById('syncStatusText').textContent = lastSyncReportText;
+    document.getElementById('syncBadgeText').textContent = '同步失败';
     updateTopbarSyncIndicator('err');
     if (!silent) showToast('同步数据解析异常：' + e.message);
   } finally {
@@ -5599,9 +5884,26 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
 function copyExportedJson() {
   flushPendingStoreSave();
   const json = JSON.stringify(store, null, 2);
-  writeSystemClipboard('PromptPanel Backup JSON', json);
-  showBanner('已将完整词库 JSON 复制到系统剪贴板');
+  showBanner(writeSystemClipboard('PromptPanel Backup JSON', json)
+    ? '已将完整词库 JSON 复制到系统剪贴板'
+    : '词库过大，剪贴板放不下，请改用「导出文件」');
 }
+
+function exportLibraryFile() {
+  flushPendingStoreSave();
+  if (!(window.AndroidBridge && AndroidBridge.exportTextFile)) {
+    copyExportedJson();
+    return;
+  }
+  const day = formatShortDay(new Date().toISOString());
+  AndroidBridge.exportTextFile(`PromptPanel-${day}.json`, JSON.stringify(store, null, 2));
+}
+
+window.__onExportResult = function(result) {
+  if (result === 'OK') showBanner('词库已导出到所选文件');
+  else if (result === 'CANCELLED') showToast('已取消导出');
+  else showBanner('导出失败：' + String(result).replace(/^ERROR:/, ''));
+};
 
 function openImportJsonModal() {
   document.getElementById('importJsonTextarea').value = '';
@@ -5615,16 +5917,24 @@ function confirmImportJson() {
     showToast('请粘贴 JSON 内容');
     return;
   }
-  const syncCfg = parseSyncConfigText(raw);
-  if (syncCfg) {
-    closeModals();
-    switchMainSegment('settings');
-    switchSettingsArea('preferences');
-    applyParsedSyncConfig(syncCfg, 'JSON 粘贴框');
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {}
+  const isLibrary = parsed && (Array.isArray(parsed.projects) || Array.isArray(parsed.entries));
+  if (!isLibrary) {
+    const syncCfg = parseSyncConfigText(raw);
+    if (syncCfg) {
+      closeModals();
+      switchMainSegment('settings');
+      switchSettingsArea('preferences');
+      applyParsedSyncConfig(syncCfg, 'JSON 粘贴框');
+    } else {
+      showToast(parsed ? 'JSON 中没有分组或词条数据' : 'JSON 格式无效，请检查是否复制完整');
+    }
     return;
   }
   try {
-    const parsed = JSON.parse(raw);
     const s = mergeRemoteEnvelope(parsed);
     persistStore(true);
     closeModals();
@@ -5632,7 +5942,7 @@ function confirmImportJson() {
     render();
     showBanner(`导入完成：新增分组 ${s.pNew}，新增词条 ${s.eNew}，更新 ${s.eUpd}`);
   } catch (e) {
-    showToast('JSON 格式无效：' + e.message);
+    showToast('导入失败：' + e.message);
   }
 }
 
@@ -5648,38 +5958,56 @@ function closeModals() {
   syncModalOpenBridge();
 }
 
-window.__handleBackPress = function() {
+// User-initiated close: only the top sheet closes, and unsaved edits are never dropped silently.
+function requestCloseTopModal() {
   const openList = document.querySelectorAll('.modal-backdrop.open');
-  if (openList.length > 0) {
-    openList[openList.length - 1].classList.remove('open');
-    syncModalOpenBridge();
-    return true;
+  if (openList.length === 0) return false;
+  const top = openList[openList.length - 1];
+  if (top.id === 'editorModal') {
+    if (isEditorDirty() && !window.confirm('有未保存的修改，确定放弃吗？')) return true;
+    clearEditorDraft();
   }
+  top.classList.remove('open');
+  syncModalOpenBridge();
+  return true;
+}
+
+window.__handleBackPress = function() {
+  if (requestCloseTopModal()) return true;
   if (mainSegment === 'settings') {
     switchMainSegment('library');
-    syncModalOpenBridge();
     return true;
   }
   return false;
 };
 
+// Both the activity and the page report a return to the foreground; one sync is enough.
+let lastForegroundSyncMs = 0;
+function syncOnForeground() {
+  if (Date.now() - lastForegroundSyncMs < 3000) return;
+  if (!isAutoSyncEnabled() || !getSyncCredentials().ep) return;
+  lastForegroundSyncMs = Date.now();
+  triggerCloudSync(true);
+}
+
 window.__onAppResume = function() {
-  if (isAutoSyncEnabled() && getSyncCredentials().ep) {
-    triggerCloudSync(true);
-  }
+  syncOnForeground();
   triggerSilentUpdateCheckIfNeeded(false);
 };
 
 document.addEventListener('visibilitychange', function() {
   if (document.visibilityState === 'hidden') {
+    saveEditorDraftNow();
     flushPendingStoreSave();
-  } else if (document.visibilityState === 'visible' && isAutoSyncEnabled() && getSyncCredentials().ep) {
-    triggerCloudSync(true);
+  } else {
+    syncOnForeground();
   }
 });
 
-window.addEventListener('pagehide', flushPendingStoreSave);
-window.addEventListener('beforeunload', flushPendingStoreSave);
+window.addEventListener('pagehide', () => {
+  saveEditorDraftNow();
+  flushPendingStoreSave();
+});
 
 const entryListScrollEl = document.getElementById('entryList');
 if (entryListScrollEl) {
@@ -5690,8 +6018,6 @@ if (entryListScrollEl) {
 
 setInterval(function() {
   if (document.visibilityState === 'visible' && isAutoSyncEnabled() && getSyncCredentials().ep) {
-    const openEditors = document.getElementById('editorModal');
-    if (openEditors && openEditors.classList.contains('open')) return;
     triggerCloudSync(true);
   }
 }, 45000);
@@ -5768,6 +6094,7 @@ loadPreferencesAndStore();
 hydrateSyncInputsFromStorage();
 refreshAppUpdateCardUI();
 render();
+restoreEditorDraft();
 if (isAutoSyncEnabled() && getSyncCredentials().ep) {
   setTimeout(function() { triggerCloudSync(true); }, 900);
 }

@@ -58,6 +58,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -88,7 +89,12 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private static final String DB_STORE_KEY = "envelope_v2";
     private static final long SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000L; // 5 minutes throttle for rolling snapshots
 
+    // A single CursorWindow row is limited to about 2 MB, so large payloads are read in slices.
+    private static final int READ_CHUNK_CHARS = 512 * 1024;
+    private static final String DB_QUARANTINE_KEY = "envelope_v2_unreadable";
+
     private static final int REQUEST_SELECT_FILE = 1001;
+    private static final int REQUEST_EXPORT_FILE = 1002;
 
     private WebView webView;
     private SQLiteDatabase sqliteDb;
@@ -110,6 +116,8 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private final ExecutorService dbWriteExecutor = Executors.newSingleThreadExecutor();
     private final Object storeWriteLock = new Object();
     private String pendingStoreJson = null;
+    private volatile String pendingExportText = null;
+    private volatile String storeLoadStatus = "empty";
     private boolean isStoreWriteScheduled = false;
 
     private OnBackInvokedCallback backInvokedCallback = null;
@@ -146,7 +154,9 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         settings.setSaveFormData(false);
         settings.setGeolocationEnabled(false);
         settings.setSupportMultipleWindows(false);
-        settings.setTextZoom(100);
+        // Follow the system font size, bounded so that fixed-height rows still fit.
+        float fontScale = getResources().getConfiguration().fontScale;
+        settings.setTextZoom(Math.round(100f * Math.max(1f, Math.min(1.3f, fontScale))));
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         webView.setWebChromeClient(new SafeWebChromeClient(this));
@@ -233,6 +243,17 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
                 }
                 filePathCallback.onReceiveValue(results);
                 filePathCallback = null;
+            }
+            return;
+        }
+        if (requestCode == REQUEST_EXPORT_FILE) {
+            final String text = pendingExportText;
+            pendingExportText = null;
+            Uri target = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+            if (target != null && text != null) {
+                dbWriteExecutor.execute(new WriteExportTask(this, target, text));
+            } else {
+                reportExportResult("CANCELLED");
             }
             return;
         }
@@ -408,50 +429,82 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         }
     }
 
+    /** Reads one text column in slices. Returns null when the row does not exist; throws when it cannot be read. */
+    private static String readLargeText(SQLiteDatabase db, String table, String column, String where, String arg) {
+        String from = " FROM " + table + " WHERE " + where;
+        long length;
+        try (Cursor c = db.rawQuery("SELECT length(" + column + ")" + from, new String[]{arg})) {
+            if (!c.moveToFirst()) {
+                return null;
+            }
+            length = c.getLong(0);
+        }
+        StringBuilder sb = new StringBuilder((int) Math.min(length, Integer.MAX_VALUE - 16));
+        for (long offset = 1; offset <= length; offset += READ_CHUNK_CHARS) {
+            String sql = "SELECT substr(" + column + ", " + offset + ", " + READ_CHUNK_CHARS + ")" + from;
+            try (Cursor c = db.rawQuery(sql, new String[]{arg})) {
+                if (!c.moveToFirst()) {
+                    throw new IllegalStateException("Row disappeared while reading " + table);
+                }
+                sb.append(c.getString(0));
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Returns the decoded payload, "" when there is no such row, or null when a row exists but is unreadable. */
+    private String tryReadPayload(SQLiteDatabase db, String table, String column, String where, String arg) {
+        try {
+            String raw = readLargeText(db, table, column, where, arg);
+            if (raw == null || raw.isEmpty()) {
+                return "";
+            }
+            String decoded = decodeStoredPayload(raw);
+            return decoded.trim().isEmpty() ? null : decoded;
+        } catch (Exception e) {
+            Log.e("PromptPanel", "Reading " + table + " failed", e);
+            return null;
+        }
+    }
+
     private String readSqliteStore(SQLiteDatabase db) {
         if (cachedStoreJson != null) {
             return cachedStoreJson;
         }
-        Cursor cursor = null;
-        try {
-            cursor = db.rawQuery("SELECT v FROM kv_store WHERE k = ? LIMIT 1", new String[]{DB_STORE_KEY});
-            if (cursor != null && cursor.moveToFirst()) {
-                String rawVal = cursor.getString(0);
-                String decoded = decodeStoredPayload(rawVal);
-                if (decoded != null && !decoded.isEmpty()) {
-                    cachedStoreJson = decoded;
-                    lastPersistedStoreJson = decoded;
-                    return cachedStoreJson;
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (cursor != null) {
-                cursor.close();
-            }
+        String primary = tryReadPayload(db, "kv_store", "v", "k = ?", DB_STORE_KEY);
+        if (primary != null && !primary.isEmpty()) {
+            storeLoadStatus = "ok";
+            cachedStoreJson = primary;
+            lastPersistedStoreJson = primary;
+            return primary;
         }
 
-        // Self-healing fallback: attempt recovery from rolling snapshots if primary row is missing or unreadable
-        Cursor snapCursor = null;
-        try {
-            snapCursor = db.rawQuery("SELECT payload FROM store_snapshots ORDER BY id DESC LIMIT 5", null);
-            if (snapCursor != null) {
-                while (snapCursor.moveToNext()) {
-                    String snapRaw = snapCursor.getString(0);
-                    String recovered = decodeStoredPayload(snapRaw);
-                    if (recovered != null && !recovered.trim().isEmpty()) {
-                        cachedStoreJson = recovered;
-                        writeSqliteStore(db, recovered, false);
-                        return cachedStoreJson;
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (snapCursor != null) {
-                snapCursor.close();
+        // Keep an unreadable row aside before anything can overwrite it.
+        if (primary == null) {
+            db.execSQL(
+                    "INSERT OR IGNORE INTO kv_store (k, v, updated_at) "
+                            + "SELECT ?, v, updated_at FROM kv_store WHERE k = ?",
+                    new Object[]{DB_QUARANTINE_KEY, DB_STORE_KEY}
+            );
+        }
+
+        boolean sawSnapshot = false;
+        java.util.List<String> snapshotIds = new java.util.ArrayList<>();
+        try (Cursor c = db.rawQuery("SELECT id FROM store_snapshots ORDER BY id DESC LIMIT 5", null)) {
+            while (c.moveToNext()) {
+                snapshotIds.add(c.getString(0));
             }
         }
+        for (String id : snapshotIds) {
+            sawSnapshot = true;
+            String recovered = tryReadPayload(db, "store_snapshots", "payload", "id = ?", id);
+            if (recovered != null && !recovered.isEmpty()) {
+                storeLoadStatus = "recovered";
+                writeSqliteStore(db, recovered, false);
+                return cachedStoreJson;
+            }
+        }
+        storeLoadStatus = (primary == null || sawSnapshot) ? "unreadable" : "empty";
         return "";
     }
 
@@ -654,9 +707,32 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     public synchronized String loadStore() {
         try {
             return readSqliteStore(getDb());
-        } catch (Exception ignored) {
-            return cachedStoreJson != null ? cachedStoreJson : "";
+        } catch (Exception e) {
+            Log.e("PromptPanel", "loadStore failed", e);
+            if (cachedStoreJson != null) {
+                return cachedStoreJson;
+            }
+            storeLoadStatus = "unreadable";
+            return "";
         }
+    }
+
+    /** "empty" (first launch), "ok", "recovered" (from a snapshot) or "unreadable". Valid after loadStore(). */
+    @JavascriptInterface
+    public String getStoreLoadStatus() {
+        return storeLoadStatus;
+    }
+
+    /** Returns data set aside by an earlier failed load once it can be read again, otherwise "". */
+    @JavascriptInterface
+    public synchronized String readQuarantinedStore() {
+        String text = tryReadPayload(getDb(), "kv_store", "v", "k = ?", DB_QUARANTINE_KEY);
+        return text != null ? text : "";
+    }
+
+    @JavascriptInterface
+    public synchronized void clearQuarantinedStore() {
+        getDb().delete("kv_store", "k = ?", new String[]{DB_QUARANTINE_KEY});
     }
 
     @JavascriptInterface
@@ -878,19 +954,72 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     }
 
     @JavascriptInterface
-    public void copyText(final String label, final String text) {
-        runOnUiThread(new CopyTextTask(this, label, text));
+    public boolean copyText(final String label, final String text) {
+        AtomicBoolean copied = new AtomicBoolean(false);
+        CountDownLatch done = new CountDownLatch(1);
+        runOnUiThread(new CopyTextTask(this, label, text, copied, done));
+        try {
+            return done.await(2, TimeUnit.SECONDS) && copied.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
-    void performCopyTextOnUi(String label, String text) {
+    boolean performCopyTextOnUi(String label, String text) {
         try {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                ClipData clip = ClipData.newPlainText(label != null ? label : "PromptPanel", text != null ? text : "");
-                clipboard.setPrimaryClip(clip);
+            if (clipboard == null) {
+                return false;
             }
-        } catch (Exception ignored) {
+            ClipData clip = ClipData.newPlainText(label != null ? label : "PromptPanel", text != null ? text : "");
+            clipboard.setPrimaryClip(clip);
+            return true;
+        } catch (Exception e) { // e.g. TransactionTooLargeException for text above roughly 1 MB
+            Log.w("PromptPanel", "Copy failed", e);
+            return false;
         }
+    }
+
+    /** Lets the user pick a destination and writes the text there; the outcome arrives in __onExportResult. */
+    @JavascriptInterface
+    public void exportTextFile(final String fileName, final String text) {
+        pendingExportText = text != null ? text : "";
+        runOnUiThread(new StartExportTask(this, fileName));
+    }
+
+    void startExportOnUi(String fileName) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/json");
+            intent.putExtra(Intent.EXTRA_TITLE, fileName);
+            startActivityForResult(intent, REQUEST_EXPORT_FILE);
+        } catch (Exception e) {
+            pendingExportText = null;
+            reportExportResult("ERROR:" + e.getMessage());
+        }
+    }
+
+    void writeExport(Uri target, String text) {
+        try (OutputStream os = getContentResolver().openOutputStream(target, "w")) {
+            if (os == null) {
+                throw new IOException("无法打开目标文件");
+            }
+            os.write(text.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+        } catch (Exception e) {
+            reportExportResult("ERROR:" + e.getMessage());
+            return;
+        }
+        reportExportResult("OK");
+    }
+
+    private void reportExportResult(String result) {
+        runOnUiThread(new EvalJsTask(
+                this,
+                "if(window.__onExportResult)window.__onExportResult(" + JSONObject.quote(result) + ");"
+        ));
     }
 
     @JavascriptInterface
@@ -914,7 +1043,9 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             Intent chooser = Intent.createChooser(sendIntent, chooserTitle);
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(chooser);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w("PromptPanel", "Share failed", e);
+            evalJsOnUiThread("if(window.showToast)window.showToast('分享失败：内容过大或没有可用的应用');");
         }
     }
 
@@ -1270,6 +1401,9 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
                     String nextProto = nextUrl.getProtocol() != null
                             ? nextUrl.getProtocol().toLowerCase(Locale.US)
                             : "";
+                    if (!cleanToken.isEmpty() && !currentUrl.getHost().equalsIgnoreCase(nextUrl.getHost())) {
+                        return new HttpAttemptResult(400, "已拦截跨域名重定向，避免把访问令牌发送给其他服务器", false);
+                    }
                     if (("https".equals(initialProtocol) && !"https".equals(nextProto))
                             || !isAllowedRemoteUrl(nextUrl)) {
                         return new HttpAttemptResult(400, "已拦截不安全的协议降级或明文 HTTP 重定向", false);
@@ -1296,7 +1430,8 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
                     }
                 }
                 String rawResp = sb.toString().trim();
-                if (code >= 200 && code < 300 && useWireCipher && !rawResp.isEmpty()) {
+                // 409 carries the encrypted server state that the client merges before retrying.
+                if (((code >= 200 && code < 300) || code == 409) && useWireCipher && !rawResp.isEmpty()) {
                     rawResp = openSyncEnvelopeIfNeeded(rawResp, cleanToken);
                 }
                 return new HttpAttemptResult(code, rawResp, isRetryableStatus(code));
@@ -1418,16 +1553,56 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         private final MainActivity activity;
         private final String label;
         private final String text;
+        private final AtomicBoolean copied;
+        private final CountDownLatch done;
 
-        CopyTextTask(MainActivity activity, String label, String text) {
+        CopyTextTask(MainActivity activity, String label, String text, AtomicBoolean copied, CountDownLatch done) {
             this.activity = activity;
             this.label = label;
+            this.text = text;
+            this.copied = copied;
+            this.done = done;
+        }
+
+        @Override
+        public void run() {
+            try {
+                copied.set(activity.performCopyTextOnUi(label, text));
+            } finally {
+                done.countDown();
+            }
+        }
+    }
+
+    private static final class StartExportTask implements Runnable {
+        private final MainActivity activity;
+        private final String fileName;
+
+        StartExportTask(MainActivity activity, String fileName) {
+            this.activity = activity;
+            this.fileName = fileName;
+        }
+
+        @Override
+        public void run() {
+            activity.startExportOnUi(fileName);
+        }
+    }
+
+    private static final class WriteExportTask implements Runnable {
+        private final MainActivity activity;
+        private final Uri target;
+        private final String text;
+
+        WriteExportTask(MainActivity activity, Uri target, String text) {
+            this.activity = activity;
+            this.target = target;
             this.text = text;
         }
 
         @Override
         public void run() {
-            activity.performCopyTextOnUi(label, text);
+            activity.writeExport(target, text);
         }
     }
 
