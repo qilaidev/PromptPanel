@@ -4,6 +4,32 @@ All notable changes to PromptPanel are tracked here.
 
 The format is based on Keep a Changelog, and this project uses Conventional Commits for commit messages.
 
+## [Unreleased]
+
+同步可靠性、数据安全与交互稳定性专项。
+
+### Fixed
+
+- **多设备同步。** 在一台设备上批量清理的词条不再被另一台设备推回来；设备时钟不一致时，新修改不会再输给旧数据；两端同一时刻的修改会收敛到同一份，落败的文字保留在历史版本。“仅拉取”或更换同步目标后，本机未上传的改动仍会继续上传。
+- **数据安全。** 权限不足、磁盘满等临时错误不再被当成数据库损坏；凭据读取失败不再视为“未设置”；切换置顶、类型、完成状态不再覆盖同时写入的正文；自动更新替换失败时保留旧版本。
+- **主窗口与快捷面板。** 后台同步不再重置面板选中项；面板自动收起不再丢掉没写完的便签；自动保存失败会明确提示；弹窗里有未保存内容时，关闭或退出会先确认。
+- **手机端。** 本地数据读取失败时不再用示例数据覆盖；日期按本地时区显示；后台同步只使用已保存的地址和令牌。
+
+### Changed
+
+- **界面与操作体验。**
+  - 主窗口和参考窗口的顶栏与系统标题栏合成一行，不再有一条空标题栏。
+  - 字号统一为 11–20 六档，控件统一为 26 / 30 两种高度；等宽字体只留给路径、地址、令牌、版本号和代码。
+  - 快捷面板行高放宽，次数和时间固定列宽对齐；空结果会给出下一步提示；输入文字时面板不再被撑宽。
+  - 内容库的搜索、新建和筛选合并为两行；详情区改为“工具条 → 标题 → 标签 → 正文 → 状态栏”的顺序，列宽拖动热区加宽。
+  - 没配置云端同步时，设置页只显示地址、令牌和保存，不再铺满不可用的按钮。
+  - 图标按钮补上无障碍标签。
+  - 手机端按触屏尺寸重做字号和点击区域，底部导航改为图标在上、文字在下，并去掉界面上的内部代号。
+- “清理已完成”改为先确认，并且只清理当前列表范围内的词条。
+- 剪贴板存为便签时原样保存，不再从正文里提取 `#标签`。手动输入的便签仍支持 `#标签`。
+- 同步地址和令牌只在保存后生效。
+- 同步服务端升级至 `v2.4.0`：依赖写入 `server/requirements.txt`；缺少 `cryptography` 时拒绝启动，除非设置 `PP_SYNC_ALLOW_PLAINTEXT=1`；新增连接数与并发合并数上限。
+
 ## [1.8.1] - 2026-11-24
 
 稳定性与多设备同步专项优化（`1.8.1+19`）：根治开源无团队签名构建跨版本升级后的钥匙串令牌丢失隐患，打通菜单栏与设置页全链路同步异常可观测性，并修复跨端反向代理子路径更新与服务端扫描噪音。
@@ -49,5 +75,5 @@ PromptPanel 全新基线版本（`1.8.0+18`）：围绕**多设备智能双向�
   - **表面材质、对比度与设计原语**：拉开 Light 模式 `bg` / `surface` / `surfaceRaised` 层级与辅助文字对比度，收敛 `EntryLevel` 彩虹染色；`QuickPanelView` 接入 `.hudWindow` 毛玻璃、`LibraryView` 侧栏接入 `.sidebar` 毛玻璃并支持左右分栏拖拽调宽；主窗口与参考窗口启用透明一体化标题栏消除色差断层；统一 `PPActionButton`、`PPInteractiveButtonStyle`、`.focusableInputSurface` 与分主题 `.themedShadow`。
   - **组件降噪与细节打磨**：清理 `LibraryView` 中 5 处透明 `Menu` 遮罩 Hack 并补齐行拖拽 `.draggable(entry.id)`、修复 hover 操作条文字遮挡及待保存状态文案；`QuickPanelView` 仅在指针悬停时显示行快捷操作（保留键盘选中行元信息）、放宽行高至 `28pt / 32pt`、修复预览标签溢出与底栏提示；`ToastService` 改为顶部居中自适应尺寸毛玻璃 HUD（带淡入淡出动画）；`TrayManager` 补充 SF Symbol 兼容回退。
 
-[1.8.1]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.1
+[1.8.1]: https://github.com/qilaidev/PromptPanel/tree/bf53a13
 [1.8.0]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.0

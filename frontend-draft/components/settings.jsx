@@ -8,13 +8,13 @@ function SettingsRow({ label, hint, control, inline = true }) {
       flexDirection: inline ? 'row' : 'column',
       alignItems: inline ? 'center' : 'stretch',
       gap: inline ? 14 : 6,
-      padding: '14px 0',
+      minHeight: 38, padding: '6px 0',
       borderBottom: '0.5px solid ' + T.divider,
     }}>
       <div style={{ flex: inline ? 1 : undefined, minWidth: 0 }}>
-        <div style={{ fontSize: 13, color: T.text, fontWeight: 500 }}>{label}</div>
+        <div style={{ fontSize: 13, color: T.text }}>{label}</div>
         {hint && <div style={{
-          fontSize: 11.5, color: T.textTertiary, marginTop: 2, lineHeight: 1.5,
+          fontSize: 12, color: T.textTertiary, marginTop: 2, lineHeight: 1.5,
         }}>{hint}</div>}
       </div>
       <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -28,8 +28,8 @@ function SettingsSection({ title, children }) {
   return (
     <div style={{ marginBottom: 24 }}>
       <div style={{
-        fontSize: 11, fontWeight: 600,
-        color: T.textTertiary,
+        fontSize: 13, fontWeight: 600,
+        color: T.text,
         marginBottom: 4, padding: '0 2px',
       }}>{title}</div>
       <div>{children}</div>
@@ -71,7 +71,7 @@ function Btn({ icon, children, variant = 'default', onClick }) {
         : T.border),
       borderRadius: 6,
       color: isPrimary ? '#fff' : isDanger ? T.danger : T.text,
-      fontFamily: T.font, fontSize: 11.5, fontWeight: 500, cursor: 'pointer',
+      fontFamily: T.font, fontSize: 12, fontWeight: 500, cursor: 'pointer',
     }}>
       {icon && <Icon name={icon} size={11} />}{children}
     </button>
@@ -85,7 +85,7 @@ function StatusLine({ hasIssue }) {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8,
-        padding: '6px 0 18px', fontSize: 11.5,
+        padding: '6px 0 18px', fontSize: 12,
         color: T.textQuaternary,
       }}>
         <span style={{
@@ -94,7 +94,7 @@ function StatusLine({ hasIssue }) {
         }} />
         运行正常 · 11 条词条 · 最近备份 今天 06:07
         <div style={{ flex: 1 }} />
-        <span style={{ fontFamily: T.fontMono, fontSize: 11, color: T.textQuaternary }}>
+        <span style={{ fontFamily: T.fontMono, fontSize: 12, color: T.textQuaternary }}>
           v1.0.0
         </span>
       </div>
@@ -106,7 +106,7 @@ function StatusLine({ hasIssue }) {
       padding: '10px 14px', marginBottom: 20,
       background: T.warnDim,
       border: '0.5px solid rgba(212,163,90,0.25)',
-      borderRadius: 8, fontSize: 12,
+      borderRadius: 8, fontSize: 13,
     }}>
       <Icon name="info" size={13} style={{ color: T.warn }} />
       <span style={{ color: T.text, fontWeight: 500 }}>辅助功能权限未开启</span>
@@ -134,7 +134,7 @@ function GeneralTab({ prefs, setPrefs }) {
               background: recording ? T.accentDim : T.surfaceRaised,
               border: '0.5px solid ' + (recording ? T.accentBorder : T.border),
               borderRadius: 6, cursor: 'pointer',
-              fontFamily: T.fontMono, fontSize: 12.5,
+              fontFamily: T.fontMono, fontSize: 13,
               color: recording ? T.accent : T.text, fontWeight: 500,
               justifyContent: 'center',
             }}>
@@ -152,7 +152,7 @@ function GeneralTab({ prefs, setPrefs }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{
                 display: 'inline-flex', alignItems: 'center', gap: 4,
-                color: T.success, fontSize: 11.5, fontWeight: 500,
+                color: T.success, fontSize: 12, fontWeight: 500,
                 padding: '2px 7px', borderRadius: 4, background: T.successDim,
               }}>
                 <Icon name="check" size={10} />已授权
@@ -183,7 +183,7 @@ function GeneralTab({ prefs, setPrefs }) {
                 background: T.surfaceRaised,
                 border: '0.5px solid ' + T.border,
                 borderRadius: 6, color: T.text,
-                fontFamily: T.font, fontSize: 11.5,
+                fontFamily: T.font, fontSize: 12,
                 appearance: 'none', cursor: 'pointer',
               }}>
               <option value="current">当前执行项目</option>
@@ -244,12 +244,12 @@ function BackupTab() {
             width: '100%', padding: '12px 14px',
             background: 'transparent', border: 'none',
             color: T.textSecondary, cursor: 'pointer',
-            fontFamily: T.font, fontSize: 12,
+            fontFamily: T.font, fontSize: 13,
           }}>
             <Icon name={open ? 'chev-down' : 'chev-right'} size={11} style={{ color: T.textTertiary }} />
             <span style={{ color: T.text, fontWeight: 500 }}>存储目录</span>
             <div style={{ flex: 1 }} />
-            <span style={{ color: T.textQuaternary, fontSize: 11 }}>
+            <span style={{ color: T.textQuaternary, fontSize: 12 }}>
               {open ? '收起' : '展开'}
             </span>
           </button>
@@ -262,9 +262,9 @@ function BackupTab() {
                 ['日志目录', '/var/folders/…/logs'],
               ].map(([k, v]) => (
                 <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ width: 56, fontSize: 11, color: T.textSecondary, flexShrink: 0 }}>{k}</div>
+                  <div style={{ width: 56, fontSize: 12, color: T.textSecondary, flexShrink: 0 }}>{k}</div>
                   <code style={{
-                    flex: 1, fontFamily: T.fontMono, fontSize: 11, color: T.textSecondary,
+                    flex: 1, fontFamily: T.fontMono, fontSize: 12, color: T.textSecondary,
                     padding: '4px 8px', borderRadius: 4, background: 'rgba(255,255,255,0.03)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>{v}</code>
@@ -292,7 +292,7 @@ function AboutTab() {
       <SettingsSection title="版本">
         <SettingsRow
           label="当前版本"
-          control={<span style={{ fontFamily: T.fontMono, fontSize: 11.5, color: T.textSecondary }}>1.0.0 (1)</span>}
+          control={<span style={{ fontFamily: T.fontMono, fontSize: 12, color: T.textSecondary }}>1.0.0 (1)</span>}
         />
         <SettingsRow
           label="软件更新"
@@ -302,7 +302,7 @@ function AboutTab() {
 
       <SettingsSection title="运行记录">
         <SettingsRow label="最近执行"
-          control={<span style={{ color: T.textSecondary, fontSize: 12 }}>暂无</span>} />
+          control={<span style={{ color: T.textSecondary, fontSize: 13 }}>暂无</span>} />
         <SettingsRow label="近 7 天统计" hint="0 次执行 · 0 成功 · 0 失败"
           control={<Btn icon="doc">查看日志</Btn>} />
       </SettingsSection>
@@ -331,7 +331,7 @@ function Settings({ prefs, setPrefs }) {
             padding: '8px 12px 10px',
             background: 'transparent', border: 'none',
             color: tab === id ? T.text : T.textTertiary,
-            fontFamily: T.font, fontSize: 12.5, fontWeight: 500,
+            fontFamily: T.font, fontSize: 13, fontWeight: 500,
             cursor: 'pointer',
             borderBottom: '2px solid ' + (tab === id ? T.text : 'transparent'),
             marginBottom: -1,

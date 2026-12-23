@@ -3,13 +3,13 @@
 
 function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses }) {
   const meta = KIND_META[entry.kind] || KIND_META.note;
-  const h = dense ? 26 : 30;
+  const h = dense ? T.rowCompact : T.rowRegular;
   return (
     <div
       onClick={onClick}
       style={{
         display: 'flex', alignItems: 'center', gap: 10,
-        height: h, padding: '0 12px 0 8px',
+        height: h, padding: '0 10px 0 8px',
         borderRadius: T.rRow,
         background: selected ? 'rgba(124,140,248,0.12)' : 'transparent',
         cursor: 'pointer', userSelect: 'none',
@@ -18,7 +18,7 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
     >
       <div style={{
         width: 16, flexShrink: 0, textAlign: 'center',
-        fontFamily: T.fontMono, fontSize: 10,
+        fontVariantNumeric: 'tabular-nums', fontSize: 11,
         color: selected ? T.accent : T.textQuaternary,
         fontWeight: 500,
       }}>
@@ -34,7 +34,7 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 10 }}>
         <div style={{
-          fontSize: 12.5, fontWeight: 500, color: T.text,
+          fontSize: 13, fontWeight: 500, color: T.text,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           flex: '0 0 min(max(28%, 150px), 260px)',
         }}>
@@ -46,7 +46,7 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
           )}
         </div>
         <div style={{
-          fontSize: 11.5, color: T.textSecondary,
+          fontSize: 12, color: T.textSecondary,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           flex: 1, minWidth: 0,
         }}>
@@ -56,13 +56,13 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
 
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
-        color: T.textQuaternary, fontSize: 10.5,
+        color: T.textQuaternary, fontSize: 11,
       }}>
-        {!hideUses && selected && <span style={{ fontFamily: T.fontMono }}>{entry.uses} 次</span>}
-        <span style={{
-          fontSize: 10, color: selected ? T.textSecondary : T.textTertiary,
-          fontWeight: 500,
-        }}>{meta.label}</span>
+        {/* 次数与时间固定列宽、右对齐，扫读时不跳动 */}
+        {!hideUses && (
+          <span style={{ width: 40, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{entry.uses}次</span>
+        )}
+        <span style={{ width: 56, textAlign: 'right' }}>{entry.lastUsed}</span>
       </div>
     </div>
   );
@@ -84,19 +84,19 @@ function ProjectScope({ projects, active, onChange, max = 4 }) {
             background: active === p.id ? 'rgba(255,255,255,0.08)' : 'transparent',
             color: active === p.id ? T.text : T.textSecondary,
             border: 'none', cursor: 'pointer',
-            fontFamily: T.font, fontSize: 11.5, fontWeight: 500,
+            fontFamily: T.font, fontSize: 12, fontWeight: 500,
             whiteSpace: 'nowrap',
           }}>
             {p.name}
             {p.current && (
               <span style={{
-                fontSize: 9, color: T.accent,
+                fontSize: 11, color: T.accent,
                 padding: '1px 4px', borderRadius: 3,
                 background: T.accentDim, fontWeight: 600, letterSpacing: 0.3,
               }}>当前</span>
             )}
             <span style={{
-              fontFamily: T.fontMono, fontSize: 10,
+              fontVariantNumeric: 'tabular-nums', fontSize: 11,
               color: active === p.id ? T.textTertiary : T.textQuaternary,
             }}>{p.count}</span>
           </button>
@@ -113,18 +113,18 @@ function ProjectScope({ projects, active, onChange, max = 4 }) {
         height: 22, padding: '0 8px 0 10px', borderRadius: T.rPill,
         background: 'rgba(255,255,255,0.06)', color: T.text,
         border: 'none', cursor: 'pointer',
-        fontSize: 11.5, fontWeight: 500, fontFamily: T.font,
+        fontSize: 12, fontWeight: 500, fontFamily: T.font,
       }}>
         <Icon name="folder" size={11} style={{ color: T.textTertiary }} />
         {current.name}
         {current.current && (
           <span style={{
-            fontSize: 9, color: T.accent,
+            fontSize: 11, color: T.accent,
             padding: '1px 4px', borderRadius: 3,
             background: T.accentDim, fontWeight: 600, letterSpacing: 0.3,
           }}>当前</span>
         )}
-        <span style={{ fontFamily: T.fontMono, fontSize: 10, color: T.textQuaternary }}>
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 11, color: T.textQuaternary }}>
           {current.count}
         </span>
         <Icon name="chev-down" size={10} style={{ color: T.textTertiary, marginLeft: 2 }} />
@@ -147,17 +147,17 @@ function ProjectScope({ projects, active, onChange, max = 4 }) {
                 height: 26, padding: '0 8px', borderRadius: 5,
                 background: active === p.id ? 'rgba(255,255,255,0.06)' : 'transparent',
                 color: T.text, border: 'none', cursor: 'pointer',
-                fontSize: 11.5, fontWeight: 500, fontFamily: T.font,
+                fontSize: 12, fontWeight: 500, fontFamily: T.font,
                 textAlign: 'left',
               }}>
                 <Icon name="folder" size={11} style={{ color: T.textTertiary }} />
                 <span style={{ flex: 1 }}>{p.name}</span>
                 {p.current && <span style={{
-                  fontSize: 9, color: T.accent,
+                  fontSize: 11, color: T.accent,
                   padding: '1px 4px', borderRadius: 3,
                   background: T.accentDim, fontWeight: 600,
                 }}>当前</span>}
-                <span style={{ fontFamily: T.fontMono, fontSize: 10, color: T.textQuaternary }}>
+                <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 11, color: T.textQuaternary }}>
                   {p.count}
                 </span>
               </button>
@@ -177,14 +177,14 @@ function FilterChip({ label, icon, count, active, onClick }) {
       height: 22, padding: '0 8px',
       background: active ? T.accentDim : 'transparent',
       color: active ? T.accent : T.textTertiary,
-      border: 'none', borderRadius: 4,
-      fontSize: 11, fontFamily: T.font, fontWeight: 500,
+      border: 'none', borderRadius: 6,
+      fontSize: 12, fontFamily: T.font, fontWeight: 500,
       cursor: 'pointer', whiteSpace: 'nowrap',
     }}>
       {icon && <Icon name={icon} size={10.5} />}
       {label}
       {count != null && <span style={{
-        fontFamily: T.fontMono, fontSize: 9.5,
+        fontVariantNumeric: 'tabular-nums', fontSize: 11,
         color: active ? T.accent : T.textQuaternary, opacity: 0.8,
       }}>{count}</span>}
     </button>
@@ -247,7 +247,6 @@ function QuickPanel({ width = 560, showFooter = true, compact = false }) {
     return [...formats, ...tags];
   }, [activeProject]);
 
-  const currentProjectName = PROJECTS.find(p => p.id === activeProject)?.name || '全部';
 
   return (
     <div style={{
@@ -278,10 +277,10 @@ function QuickPanel({ width = 560, showFooter = true, compact = false }) {
             <div style={{
               position: 'absolute', inset: '0 auto 0 4px',
               display: 'flex', alignItems: 'center',
-              color: T.textTertiary, fontSize: 12.5, fontWeight: 500,
+              color: T.textTertiary, fontSize: 13, fontWeight: 500,
               pointerEvents: 'none', whiteSpace: 'nowrap',
             }}>
-              搜索 {currentProjectName} 或 #标签
+              搜索标题、内容或 #标签
             </div>
           )}
           <input
@@ -333,10 +332,12 @@ function QuickPanel({ width = 560, showFooter = true, compact = false }) {
       <div style={{ maxHeight: 420, overflow: 'auto', padding: '6px 6px' }}>
         {filtered.length === 0 ? (
           <div style={{
-            padding: '40px 20px', textAlign: 'center',
-            color: T.textTertiary, fontSize: 13,
+            padding: '48px 20px', display: 'flex', flexDirection: 'column',
+            alignItems: 'center', gap: 6, color: T.textTertiary, fontSize: 12,
           }}>
-            无匹配词条
+            <Icon name="search" size={28} style={{ color: T.textQuaternary, marginBottom: 4 }} />
+            <div style={{ fontSize: 14, fontWeight: 500, color: T.text }}>没有匹配的词条</div>
+            <div>换个关键词，或按 Tab 切换分组</div>
           </div>
         ) : filtered.map((entry, i) => (
           <PanelRow key={entry.id}
@@ -353,16 +354,16 @@ function QuickPanel({ width = 560, showFooter = true, compact = false }) {
       {showFooter && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 14,
-          height: 28, padding: '0 12px',
+          height: T.footerHeight, padding: '0 12px',
           borderTop: '0.5px solid ' + T.divider,
-          color: T.textTertiary, fontSize: 10.5,
+          color: T.textTertiary, fontSize: 11,
           background: 'rgba(0,0,0,0.15)',
         }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <Kbd>↑↓</Kbd>选择
+            <Kbd>⏎</Kbd>执行
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <Kbd>⏎</Kbd>执行
+            <Kbd>Tab</Kbd>切分组
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <Kbd>Esc</Kbd>关闭
@@ -377,7 +378,7 @@ function QuickPanel({ width = 560, showFooter = true, compact = false }) {
             <Kbd>⌘P</Kbd>固定
           </span>
           <div style={{ flex: 1 }} />
-          <span style={{ color: T.textTertiary, fontFamily: T.fontMono }}>
+          <span style={{ color: T.textTertiary, fontVariantNumeric: 'tabular-nums' }}>
             {filtered.length}/{ENTRIES.length}
           </span>
         </div>

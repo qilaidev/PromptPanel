@@ -5,12 +5,12 @@ function ProjectRow({ project, active, onClick }) {
   return (
     <div onClick={onClick} style={{
       display: 'flex', alignItems: 'center', gap: 8,
-      height: 28, padding: '0 8px',
+      height: T.controlRegular, padding: '0 8px',
       borderRadius: T.rRow,
       background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
       cursor: 'pointer', userSelect: 'none',
       color: active ? T.text : T.textSecondary,
-      fontSize: 12.5, fontWeight: 500,
+      fontSize: 13, fontWeight: 500,
     }}>
       <Icon name="folder" size={13} style={{ color: active ? T.textSecondary : T.textTertiary }} />
       <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -18,13 +18,13 @@ function ProjectRow({ project, active, onClick }) {
       </span>
       {project.current && (
         <span style={{
-          fontSize: 9, color: T.accent,
+          fontSize: 11, color: T.accent,
           padding: '1px 4px', borderRadius: 3,
           background: T.accentDim, fontWeight: 600, letterSpacing: 0.3,
         }}>当前</span>
       )}
       <span style={{
-        fontFamily: T.fontMono, fontSize: 10.5, color: T.textQuaternary,
+        fontVariantNumeric: 'tabular-nums', fontSize: 11, color: T.textQuaternary,
       }}>{project.count}</span>
     </div>
   );
@@ -37,16 +37,13 @@ function TagChips({ tags, max = 2 }) {
     <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
       {shown.map(t => (
         <span key={t} style={{
-          fontFamily: T.font, color: T.textTertiary,
-          padding: '1px 5px', borderRadius: 3,
-          background: 'rgba(255,255,255,0.04)',
-          fontSize: 10, fontWeight: 500,
-        }}>{t}</span>
+          fontFamily: T.font, color: T.textTertiary, fontSize: 11,
+        }}>#{t}</span>
       ))}
       {rest > 0 && (
         <span style={{
-          fontFamily: T.fontMono, color: T.textQuaternary,
-          fontSize: 10, fontWeight: 500,
+          fontVariantNumeric: 'tabular-nums', color: T.textQuaternary,
+          fontSize: 11, fontWeight: 500,
         }}>+{rest}</span>
       )}
     </div>
@@ -58,10 +55,11 @@ function EntryRow({ entry, selected, onClick }) {
   return (
     <div onClick={onClick} style={{
       display: 'flex', alignItems: 'flex-start', gap: 10,
-      padding: '10px 14px 10px 12px',
+      padding: '9px 10px', margin: '0 8px 1px',
       cursor: 'pointer', userSelect: 'none',
-      background: selected ? 'rgba(255,255,255,0.04)' : 'transparent',
-      borderLeft: `2px solid ${selected ? T.accent : 'transparent'}`,
+      // 选中态只用内缩圆角底色，不再叠左竖条和分隔线
+      background: selected ? T.accentDim : 'transparent',
+      borderRadius: T.rRow,
       position: 'relative',
     }}>
       <div style={{
@@ -84,15 +82,15 @@ function EntryRow({ entry, selected, onClick }) {
           {entry.pinned && <Icon name="pin" size={10} style={{ color: T.pin, opacity: 0.9 }} />}
         </div>
         <div style={{
-          fontSize: 11.5, color: T.textTertiary,
+          fontSize: 12, color: T.textTertiary,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           marginBottom: 4,
         }}>{entry.content}</div>
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8,
-          fontSize: 10.5, color: T.textQuaternary,
+          fontSize: 11, color: T.textQuaternary,
         }}>
-          <span style={{ fontFamily: T.fontMono }}>{entry.uses}次</span>
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{entry.uses}次</span>
           <span style={{ opacity: 0.5 }}>·</span>
           <span>{entry.lastUsed}</span>
           <TagChips tags={entry.tags} max={2} />
@@ -116,15 +114,15 @@ function PrimaryBtn({ icon, children, onClick, kbd }) {
   return (
     <button onClick={onClick} style={{
       display: 'inline-flex', alignItems: 'center', gap: 6,
-      height: 28, padding: '0 12px',
+      height: T.controlRegular, padding: '0 12px',
       background: T.accent, color: '#fff',
       border: 'none', borderRadius: 6, cursor: 'pointer',
-      fontSize: 12, fontWeight: 600,
+      fontSize: 13, fontWeight: 600,
     }}>
       {icon && <Icon name={icon} size={12} />}
       {children}
       {kbd && <span style={{
-        marginLeft: 2, fontFamily: T.fontMono, fontSize: 10,
+        marginLeft: 2, fontVariantNumeric: 'tabular-nums', fontSize: 11,
         opacity: 0.7, fontWeight: 500,
       }}>{kbd}</span>}
     </button>
@@ -135,17 +133,17 @@ function GhostBtn({ icon, children, onClick, kbd }) {
   return (
     <button onClick={onClick} style={{
       display: 'inline-flex', alignItems: 'center', gap: 6,
-      height: 28, padding: '0 11px',
-      background: 'rgba(255,255,255,0.05)',
-      color: T.text,
-      border: '0.5px solid ' + T.border,
+      height: T.controlRegular, padding: '0 10px',
+      background: 'transparent',
+      color: T.textSecondary,
+      border: 'none',
       borderRadius: 6, cursor: 'pointer',
-      fontSize: 12, fontWeight: 500,
+      fontSize: 13, fontWeight: 500,
     }}>
       {icon && <Icon name={icon} size={12} />}
       {children}
       {kbd && <span style={{
-        marginLeft: 2, fontFamily: T.fontMono, fontSize: 10,
+        marginLeft: 2, fontVariantNumeric: 'tabular-nums', fontSize: 11,
         color: T.textTertiary, fontWeight: 500,
       }}>{kbd}</span>}
     </button>
@@ -164,102 +162,56 @@ function PreviewPane({ entry }) {
   const meta = KIND_META[entry.kind] || KIND_META.note;
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      {/* Header */}
+      {/* Toolbar */}
       <div style={{
-        padding: '14px 20px 14px',
+        height: 46, flexShrink: 0, padding: '0 16px 0 20px',
+        display: 'flex', alignItems: 'center', gap: 6,
         borderBottom: '0.5px solid ' + T.divider,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-          <span style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            fontSize: 10.5, color: T.textTertiary, fontWeight: 500,
-            padding: '2px 7px', borderRadius: 4,
-            background: 'rgba(255,255,255,0.05)',
-          }}>
-            <Icon name={meta.icon} size={10} />{meta.label}
-          </span>
-          {entry.pinned && (
-            <span style={{
-              display: 'inline-flex', alignItems: 'center', gap: 3,
-              fontSize: 10.5, color: T.pin, fontWeight: 500,
-              padding: '2px 7px', borderRadius: 4,
-              background: 'rgba(212,163,90,0.10)',
-            }}>
-              <Icon name="pin" size={10} />已置顶
-            </span>
-          )}
-          <span style={{ color: T.textQuaternary, fontSize: 11, marginLeft: 2 }}>
-            · {entry.uses}次使用 · {entry.lastUsed}
-          </span>
-          <div style={{ flex: 1 }} />
-          <button style={iconBtn()} title="更多"><Icon name="dots" size={12} /></button>
-        </div>
-        <div style={{
-          fontSize: 18, fontWeight: 600, color: T.text,
-          letterSpacing: -0.1, marginBottom: 12,
-        }}>{entry.title}</div>
-        {/* Primary actions */}
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <PrimaryBtn icon="copy" kbd="⌘C">复制</PrimaryBtn>
-          <GhostBtn icon="return" kbd="⏎">插入到应用</GhostBtn>
-          <GhostBtn icon="edit" kbd="⌘E">编辑</GhostBtn>
-          <div style={{ flex: 1 }} />
-          <button style={iconBtn()} title="置顶">
-            <Icon name="pin" size={13} style={{ color: entry.pinned ? T.pin : T.textTertiary }} />
-          </button>
-          <button style={iconBtn()} title="删除">
-            <Icon name="trash" size={13} />
-          </button>
-        </div>
+        <span style={{
+          display: 'inline-flex', alignItems: 'center', gap: 5,
+          fontSize: 12, color: T.textSecondary,
+        }}>
+          <Icon name={meta.icon} size={12} />{meta.label}
+        </span>
+        <div style={{ flex: 1 }} />
+        <button style={iconBtn()} title="置顶">
+          <Icon name="pin" size={13} style={{ color: entry.pinned ? T.pin : T.textTertiary }} />
+        </button>
+        <button style={iconBtn()} title="更多"><Icon name="dots" size={13} /></button>
+        <GhostBtn icon="return">插入到应用</GhostBtn>
+        <PrimaryBtn icon="copy" kbd="⌘C">复制</PrimaryBtn>
       </div>
 
-      {/* Body */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '16px 20px 20px' }}>
+      {/* Title → tags → body，阅读顺序自上而下 */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '18px 20px 20px' }}>
+        <div style={{
+          fontSize: 20, lineHeight: '30px', fontWeight: 600, color: T.text, marginBottom: 6,
+        }}>{entry.title}</div>
+        <div style={{
+          display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16,
+          fontSize: 12, color: T.textTertiary,
+        }}>
+          {entry.tags.length === 0 ? '添加标签' : entry.tags.map(t => <span key={t}>#{t}</span>)}
+        </div>
         <div style={{
           fontSize: 13, color: T.text, lineHeight: 1.7, whiteSpace: 'pre-wrap',
         }}>{entry.content}</div>
       </div>
 
-      {/* Meta footer — single row */}
+      {/* Status bar */}
       <div style={{
-        padding: '10px 20px',
+        height: T.footerHeight, flexShrink: 0, padding: '0 20px',
         borderTop: '0.5px solid ' + T.divider,
-        display: 'flex', alignItems: 'center', gap: 20,
-        fontSize: 11.5,
+        display: 'flex', alignItems: 'center', gap: 12,
+        fontSize: 11, color: T.textTertiary, fontVariantNumeric: 'tabular-nums',
       }}>
-        <MetaInline label="标签" value={
-          entry.tags.length === 0 ? <span style={{ color: T.textQuaternary }}>无</span> :
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {entry.tags.map(t => (
-              <span key={t} style={{
-                padding: '1px 6px', borderRadius: 3,
-                background: 'rgba(255,255,255,0.05)',
-                color: T.textSecondary, fontSize: 10.5, fontWeight: 500,
-              }}>#{t}</span>
-            ))}
-          </div>
-        } />
-        <div style={{ width: 1, height: 16, background: T.divider }} />
-        <MetaInline label="快捷键" value={
-          entry.shortcut
-            ? <span style={{ display: 'inline-flex', gap: 3 }}><Kbd>⌥</Kbd><Kbd>{entry.shortcut}</Kbd></span>
-            : <button style={{
-                background: 'transparent', border: 'none', color: T.textTertiary,
-                cursor: 'pointer', fontSize: 11, fontFamily: T.font,
-                textDecoration: 'underline', textDecorationStyle: 'dotted',
-                textUnderlineOffset: 2,
-              }}>设置</button>
-        } />
+        <span>{entry.content.length} 字</span>
+        <span>使用 {entry.uses} 次</span>
+        <span>{entry.lastUsed}</span>
+        <div style={{ flex: 1 }} />
+        {entry.shortcut && <span style={{ display: 'inline-flex', gap: 3 }}><Kbd>⌥</Kbd><Kbd>{entry.shortcut}</Kbd></span>}
       </div>
-    </div>
-  );
-}
-
-function MetaInline({ label, value }) {
-  return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-      <span style={{ color: T.textQuaternary, fontSize: 11 }}>{label}</span>
-      <span style={{ color: T.textSecondary }}>{value}</span>
     </div>
   );
 }
@@ -316,7 +268,7 @@ function Library() {
     <div style={{ display: 'flex', height: '100%', background: T.surface }}>
       {/* Left: projects */}
       <div style={{
-        width: 200, flexShrink: 0,
+        width: 204, flexShrink: 0,
         background: T.sidebar,
         borderRight: '0.5px solid ' + T.divider,
         display: 'flex', flexDirection: 'column',
@@ -326,7 +278,7 @@ function Library() {
           display: 'flex', alignItems: 'center', gap: 6,
         }}>
           <span style={{
-            flex: 1, fontSize: 11, fontWeight: 600,
+            flex: 1, fontSize: 12, fontWeight: 600,
             color: T.textTertiary,
           }}>项目</span>
           <button style={{ ...iconBtn(), width: 22, height: 22 }} title="新建项目">
@@ -344,16 +296,17 @@ function Library() {
 
       {/* Middle: list */}
       <div style={{
-        width: 360, flexShrink: 0,
+        width: 332, flexShrink: 0,
         background: T.surface,
         borderRight: '0.5px solid ' + T.divider,
         display: 'flex', flexDirection: 'column',
       }}>
         {/* Search */}
-        <div style={{ padding: '12px 14px 10px', borderBottom: '0.5px solid ' + T.divider }}>
+        <div style={{ padding: '12px 16px 8px', display: 'flex', gap: 8 }}>
           <div style={{
+            flex: 1, minWidth: 0,
             display: 'flex', alignItems: 'center', gap: 8,
-            height: 30, padding: '0 10px',
+            height: T.controlRegular, padding: '0 10px',
             background: T.surfaceRaised,
             borderRadius: 7, border: '0.5px solid ' + T.border,
           }}>
@@ -363,18 +316,31 @@ function Library() {
               placeholder="搜索标题或内容"
               style={{
                 flex: 1, background: 'transparent', border: 'none', outline: 'none',
-                color: T.text, fontSize: 12, fontFamily: T.font,
+                color: T.text, fontSize: 13, fontFamily: T.font,
               }}
             />
             <Kbd>⌘F</Kbd>
           </div>
+          {/* 拆分按钮：左半新建，右半展开「从剪贴板新建」菜单 */}
+          <div style={{
+            display: 'flex', alignItems: 'center', height: T.controlRegular,
+            borderRadius: 7, background: T.accentDim, color: T.accent, flexShrink: 0,
+          }}>
+            <button title="新建词条" style={{ ...iconBtn(), width: 30, color: 'inherit' }}><Icon name="plus" size={13} /></button>
+            <div style={{ width: 0.5, height: 14, background: T.accentBorder }} />
+            <button title="从剪贴板新建" style={{ ...iconBtn(), width: 20, color: 'inherit' }}><Icon name="chev-down" size={10} /></button>
+          </div>
         </div>
 
-        {/* Unified filter chips */}
+        {/* Filter chips + count + view options，一行放完 */}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 2,
-          padding: '6px 10px', borderBottom: '0.5px solid ' + T.divider,
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '0 12px 8px', borderBottom: '0.5px solid ' + T.divider, marginBottom: 8,
+        }}>
+        <div style={{
+          flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 2,
           overflowX: 'auto', whiteSpace: 'nowrap', scrollbarWidth: 'none',
+          maskImage: 'linear-gradient(to right, #000 calc(100% - 20px), transparent)',
         }}>
           <FilterChip label="全部" count={filtered.length}
             active={!activeFilter}
@@ -389,34 +355,12 @@ function Library() {
               )} />
           ))}
         </div>
-
-        {/* Count + sort + new */}
-        <div style={{
-          padding: '6px 14px',
-          display: 'flex', alignItems: 'center',
-          fontSize: 10.5, color: T.textQuaternary,
-          borderBottom: '0.5px solid ' + T.divider,
-        }}>
-          <span style={{ textTransform: 'uppercase', letterSpacing: 0.8, fontWeight: 500 }}>
-            {filtered.length} 条
-          </span>
-          <div style={{ flex: 1 }} />
-          <select value={sortBy} onChange={e => setSortBy(e.target.value)} style={{
-            background: 'transparent', border: 'none', color: T.textTertiary,
-            fontSize: 11, fontFamily: T.font, cursor: 'pointer',
-            padding: '2px 4px', outline: 'none',
-          }}>
-            <option value="uses">按使用</option>
-            <option value="recent">按最近</option>
-            <option value="alpha">按字母</option>
-          </select>
-          <button style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            background: 'transparent', border: 'none', cursor: 'pointer',
-            color: T.textSecondary, fontSize: 11, fontWeight: 500,
-            padding: '2px 7px', borderRadius: 4,
-          }}>
-            <Icon name="plus" size={11} />新建
+          {activeFilter && (
+            <span style={{ fontSize: 11, color: T.textTertiary, fontVariantNumeric: 'tabular-nums' }}>{filtered.length} 条</span>
+          )}
+          <button title="排序与显示" style={{ ...iconBtn(), flexShrink: 0 }}
+            onClick={() => setSortBy(sortBy === 'uses' ? 'recent' : sortBy === 'recent' ? 'alpha' : 'uses')}>
+            <Icon name="sort" size={13} />
           </button>
         </div>
 

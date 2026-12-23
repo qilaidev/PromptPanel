@@ -37,6 +37,18 @@ const T = {
   font: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif',
   fontMono: '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace',
 
+  // Type scale — 与 Swift 侧 Design.TextSize 一致，不再使用半档字号
+  // micro 11 · caption 12 · body 13 · title 14 · heading 16 · display 20
+
+  // Control metrics — 与 Constants.Layout 一致
+  controlCompact: 26,
+  controlRegular: 30,
+  rowCompact: 28,
+  rowRegular: 34,
+  headerHeight: 40,
+  footerHeight: 28,
+  trafficLightInset: 82,      // 顶栏兼任标题栏，左侧给红绿灯留位
+
   // Radii
   rWindow: 12,
   rCard: 10,
@@ -116,7 +128,7 @@ function Kbd({ children, style = {} }) {
       background: 'rgba(255,255,255,0.06)',
       border: '0.5px solid rgba(255,255,255,0.08)',
       color: T.textSecondary,
-      fontFamily: T.fontMono, fontSize: 10.5, fontWeight: 500,
+      fontFamily: T.font, fontVariantNumeric: 'tabular-nums', fontSize: 11, fontWeight: 500,
       lineHeight: 1,
       ...style,
     }}>{children}</span>

@@ -65,6 +65,18 @@ const T = {
   font: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif',
   fontMono: '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace',
 
+  // Type scale — 与 Swift 侧 Design.TextSize 一致，不再使用半档字号
+  // micro 11 · caption 12 · body 13 · title 14 · heading 16 · display 20
+
+  // Control metrics — 与 Constants.Layout 一致
+  controlCompact: 26,
+  controlRegular: 30,
+  rowCompact: 28,
+  rowRegular: 34,
+  headerHeight: 40,
+  footerHeight: 28,
+  trafficLightInset: 82,      // 顶栏兼任标题栏，左侧给红绿灯留位
+
   // Radii
   rWindow: 12,
   rCard: 10,
@@ -144,7 +156,7 @@ function Kbd({ children, style = {} }) {
       background: 'rgba(255,255,255,0.06)',
       border: '0.5px solid rgba(255,255,255,0.08)',
       color: T.textSecondary,
-      fontFamily: T.fontMono, fontSize: 10.5, fontWeight: 500,
+      fontFamily: T.font, fontVariantNumeric: 'tabular-nums', fontSize: 11, fontWeight: 500,
       lineHeight: 1,
       ...style,
     }}>{children}</span>
@@ -249,13 +261,13 @@ Object.assign(window, { PROJECTS, ENTRIES, KIND_META });
 
 function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses }) {
   const meta = KIND_META[entry.kind] || KIND_META.note;
-  const h = dense ? 26 : 30;
+  const h = dense ? T.rowCompact : T.rowRegular;
   return (
     <div
       onClick={onClick}
       style={{
         display: 'flex', alignItems: 'center', gap: 10,
-        height: h, padding: '0 12px 0 8px',
+        height: h, padding: '0 10px 0 8px',
         borderRadius: T.rRow,
         background: selected ? 'rgba(124,140,248,0.12)' : 'transparent',
         cursor: 'pointer', userSelect: 'none',
@@ -264,7 +276,7 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
     >
       <div style={{
         width: 16, flexShrink: 0, textAlign: 'center',
-        fontFamily: T.fontMono, fontSize: 10,
+        fontVariantNumeric: 'tabular-nums', fontSize: 11,
         color: selected ? T.accent : T.textQuaternary,
         fontWeight: 500,
       }}>
@@ -280,7 +292,7 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 10 }}>
         <div style={{
-          fontSize: 12.5, fontWeight: 500, color: T.text,
+          fontSize: 13, fontWeight: 500, color: T.text,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           flex: '0 0 min(max(28%, 150px), 260px)',
         }}>
@@ -292,7 +304,7 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
           )}
         </div>
         <div style={{
-          fontSize: 11.5, color: T.textSecondary,
+          fontSize: 12, color: T.textSecondary,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           flex: 1, minWidth: 0,
         }}>
@@ -302,13 +314,13 @@ function PanelRow({ entry, index, selected, onClick, showNumber, dense, hideUses
 
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
-        color: T.textQuaternary, fontSize: 10.5,
+        color: T.textQuaternary, fontSize: 11,
       }}>
-        {!hideUses && selected && <span style={{ fontFamily: T.fontMono }}>{entry.uses} 次</span>}
-        <span style={{
-          fontSize: 10, color: selected ? T.textSecondary : T.textTertiary,
-          fontWeight: 500,
-        }}>{meta.label}</span>
+        {/* 次数与时间固定列宽、右对齐，扫读时不跳动 */}
+        {!hideUses && (
+          <span style={{ width: 40, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{entry.uses}次</span>
+        )}
+        <span style={{ width: 56, textAlign: 'right' }}>{entry.lastUsed}</span>
       </div>
     </div>
   );
@@ -330,19 +342,19 @@ function ProjectScope({ projects, active, onChange, max = 4 }) {
             background: active === p.id ? 'rgba(255,255,255,0.08)' : 'transparent',
             color: active === p.id ? T.text : T.textSecondary,
             border: 'none', cursor: 'pointer',
-            fontFamily: T.font, fontSize: 11.5, fontWeight: 500,
+            fontFamily: T.font, fontSize: 12, fontWeight: 500,
             whiteSpace: 'nowrap',
           }}>
             {p.name}
             {p.current && (
               <span style={{
-                fontSize: 9, color: T.accent,
+                fontSize: 11, color: T.accent,
                 padding: '1px 4px', borderRadius: 3,
                 background: T.accentDim, fontWeight: 600, letterSpacing: 0.3,
               }}>当前</span>
             )}
             <span style={{
-              fontFamily: T.fontMono, fontSize: 10,
+              fontVariantNumeric: 'tabular-nums', fontSize: 11,
               color: active === p.id ? T.textTertiary : T.textQuaternary,
             }}>{p.count}</span>
           </button>
@@ -359,18 +371,18 @@ function ProjectScope({ projects, active, onChange, max = 4 }) {
         height: 22, padding: '0 8px 0 10px', borderRadius: T.rPill,
         background: 'rgba(255,255,255,0.06)', color: T.text,
         border: 'none', cursor: 'pointer',
-        fontSize: 11.5, fontWeight: 500, fontFamily: T.font,
+        fontSize: 12, fontWeight: 500, fontFamily: T.font,
       }}>
         <Icon name="folder" size={11} style={{ color: T.textTertiary }} />
         {current.name}
         {current.current && (
           <span style={{
-            fontSize: 9, color: T.accent,
+            fontSize: 11, color: T.accent,
             padding: '1px 4px', borderRadius: 3,
             background: T.accentDim, fontWeight: 600, letterSpacing: 0.3,
           }}>当前</span>
         )}
-        <span style={{ fontFamily: T.fontMono, fontSize: 10, color: T.textQuaternary }}>
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 11, color: T.textQuaternary }}>
           {current.count}
         </span>
         <Icon name="chev-down" size={10} style={{ color: T.textTertiary, marginLeft: 2 }} />
@@ -393,17 +405,17 @@ function ProjectScope({ projects, active, onChange, max = 4 }) {
                 height: 26, padding: '0 8px', borderRadius: 5,
                 background: active === p.id ? 'rgba(255,255,255,0.06)' : 'transparent',
                 color: T.text, border: 'none', cursor: 'pointer',
-                fontSize: 11.5, fontWeight: 500, fontFamily: T.font,
+                fontSize: 12, fontWeight: 500, fontFamily: T.font,
                 textAlign: 'left',
               }}>
                 <Icon name="folder" size={11} style={{ color: T.textTertiary }} />
                 <span style={{ flex: 1 }}>{p.name}</span>
                 {p.current && <span style={{
-                  fontSize: 9, color: T.accent,
+                  fontSize: 11, color: T.accent,
                   padding: '1px 4px', borderRadius: 3,
                   background: T.accentDim, fontWeight: 600,
                 }}>当前</span>}
-                <span style={{ fontFamily: T.fontMono, fontSize: 10, color: T.textQuaternary }}>
+                <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 11, color: T.textQuaternary }}>
                   {p.count}
                 </span>
               </button>
@@ -423,14 +435,14 @@ function FilterChip({ label, icon, count, active, onClick }) {
       height: 22, padding: '0 8px',
       background: active ? T.accentDim : 'transparent',
       color: active ? T.accent : T.textTertiary,
-      border: 'none', borderRadius: 4,
-      fontSize: 11, fontFamily: T.font, fontWeight: 500,
+      border: 'none', borderRadius: 6,
+      fontSize: 12, fontFamily: T.font, fontWeight: 500,
       cursor: 'pointer', whiteSpace: 'nowrap',
     }}>
       {icon && <Icon name={icon} size={10.5} />}
       {label}
       {count != null && <span style={{
-        fontFamily: T.fontMono, fontSize: 9.5,
+        fontVariantNumeric: 'tabular-nums', fontSize: 11,
         color: active ? T.accent : T.textQuaternary, opacity: 0.8,
       }}>{count}</span>}
     </button>
@@ -493,7 +505,6 @@ function QuickPanel({ width = 720, showFooter = true, compact = false }) {
     return [...formats, ...tags];
   }, [activeProject]);
 
-  const currentProjectName = PROJECTS.find(p => p.id === activeProject)?.name || '全部';
 
   return (
     <div style={{
@@ -524,10 +535,10 @@ function QuickPanel({ width = 720, showFooter = true, compact = false }) {
             <div style={{
               position: 'absolute', inset: '0 auto 0 4px',
               display: 'flex', alignItems: 'center',
-              color: T.textTertiary, fontSize: 12.5, fontWeight: 500,
+              color: T.textTertiary, fontSize: 13, fontWeight: 500,
               pointerEvents: 'none', whiteSpace: 'nowrap',
             }}>
-              搜索 {currentProjectName} 或 #标签
+              搜索标题、内容或 #标签
             </div>
           )}
           <input
@@ -579,10 +590,12 @@ function QuickPanel({ width = 720, showFooter = true, compact = false }) {
       <div style={{ maxHeight: 420, overflow: 'auto', padding: '6px 6px' }}>
         {filtered.length === 0 ? (
           <div style={{
-            padding: '40px 20px', textAlign: 'center',
-            color: T.textTertiary, fontSize: 13,
+            padding: '48px 20px', display: 'flex', flexDirection: 'column',
+            alignItems: 'center', gap: 6, color: T.textTertiary, fontSize: 12,
           }}>
-            无匹配词条
+            <Icon name="search" size={28} style={{ color: T.textQuaternary, marginBottom: 4 }} />
+            <div style={{ fontSize: 14, fontWeight: 500, color: T.text }}>没有匹配的词条</div>
+            <div>换个关键词，或按 Tab 切换分组</div>
           </div>
         ) : filtered.map((entry, i) => (
           <PanelRow key={entry.id}
@@ -599,16 +612,16 @@ function QuickPanel({ width = 720, showFooter = true, compact = false }) {
       {showFooter && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 14,
-          height: 28, padding: '0 12px',
+          height: T.footerHeight, padding: '0 12px',
           borderTop: '0.5px solid ' + T.divider,
-          color: T.textTertiary, fontSize: 10.5,
+          color: T.textTertiary, fontSize: 11,
           background: 'rgba(0,0,0,0.15)',
         }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <Kbd>↑↓</Kbd>选择
+            <Kbd>⏎</Kbd>执行
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <Kbd>⏎</Kbd>执行
+            <Kbd>Tab</Kbd>切分组
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <Kbd>Esc</Kbd>关闭
@@ -623,7 +636,7 @@ function QuickPanel({ width = 720, showFooter = true, compact = false }) {
             <Kbd>⌘P</Kbd>固定
           </span>
           <div style={{ flex: 1 }} />
-          <span style={{ color: T.textTertiary, fontFamily: T.fontMono }}>
+          <span style={{ color: T.textTertiary, fontVariantNumeric: 'tabular-nums' }}>
             {filtered.length}/{ENTRIES.length}
           </span>
         </div>
@@ -643,12 +656,12 @@ function ProjectRow({ project, active, onClick }) {
   return (
     <div onClick={onClick} style={{
       display: 'flex', alignItems: 'center', gap: 8,
-      height: 28, padding: '0 8px',
+      height: T.controlRegular, padding: '0 8px',
       borderRadius: T.rRow,
       background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
       cursor: 'pointer', userSelect: 'none',
       color: active ? T.text : T.textSecondary,
-      fontSize: 12.5, fontWeight: 500,
+      fontSize: 13, fontWeight: 500,
     }}>
       <Icon name="folder" size={13} style={{ color: active ? T.textSecondary : T.textTertiary }} />
       <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -656,13 +669,13 @@ function ProjectRow({ project, active, onClick }) {
       </span>
       {project.current && (
         <span style={{
-          fontSize: 9, color: T.accent,
+          fontSize: 11, color: T.accent,
           padding: '1px 4px', borderRadius: 3,
           background: T.accentDim, fontWeight: 600, letterSpacing: 0.3,
         }}>当前</span>
       )}
       <span style={{
-        fontFamily: T.fontMono, fontSize: 10.5, color: T.textQuaternary,
+        fontVariantNumeric: 'tabular-nums', fontSize: 11, color: T.textQuaternary,
       }}>{project.count}</span>
     </div>
   );
@@ -675,16 +688,13 @@ function TagChips({ tags, max = 2 }) {
     <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
       {shown.map(t => (
         <span key={t} style={{
-          fontFamily: T.font, color: T.textTertiary,
-          padding: '1px 5px', borderRadius: 3,
-          background: 'rgba(255,255,255,0.04)',
-          fontSize: 10, fontWeight: 500,
-        }}>{t}</span>
+          fontFamily: T.font, color: T.textTertiary, fontSize: 11,
+        }}>#{t}</span>
       ))}
       {rest > 0 && (
         <span style={{
-          fontFamily: T.fontMono, color: T.textQuaternary,
-          fontSize: 10, fontWeight: 500,
+          fontVariantNumeric: 'tabular-nums', color: T.textQuaternary,
+          fontSize: 11, fontWeight: 500,
         }}>+{rest}</span>
       )}
     </div>
@@ -696,10 +706,11 @@ function EntryRow({ entry, selected, onClick }) {
   return (
     <div onClick={onClick} style={{
       display: 'flex', alignItems: 'flex-start', gap: 10,
-      padding: '10px 14px 10px 12px',
+      padding: '9px 10px', margin: '0 8px 1px',
       cursor: 'pointer', userSelect: 'none',
-      background: selected ? 'rgba(255,255,255,0.04)' : 'transparent',
-      borderLeft: `2px solid ${selected ? T.accent : 'transparent'}`,
+      // 选中态只用内缩圆角底色，不再叠左竖条和分隔线
+      background: selected ? T.accentDim : 'transparent',
+      borderRadius: T.rRow,
       position: 'relative',
     }}>
       <div style={{
@@ -722,15 +733,15 @@ function EntryRow({ entry, selected, onClick }) {
           {entry.pinned && <Icon name="pin" size={10} style={{ color: T.pin, opacity: 0.9 }} />}
         </div>
         <div style={{
-          fontSize: 11.5, color: T.textTertiary,
+          fontSize: 12, color: T.textTertiary,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           marginBottom: 4,
         }}>{entry.content}</div>
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8,
-          fontSize: 10.5, color: T.textQuaternary,
+          fontSize: 11, color: T.textQuaternary,
         }}>
-          <span style={{ fontFamily: T.fontMono }}>{entry.uses}次</span>
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{entry.uses}次</span>
           <span style={{ opacity: 0.5 }}>·</span>
           <span>{entry.lastUsed}</span>
           <TagChips tags={entry.tags} max={2} />
@@ -754,15 +765,15 @@ function PrimaryBtn({ icon, children, onClick, kbd }) {
   return (
     <button onClick={onClick} style={{
       display: 'inline-flex', alignItems: 'center', gap: 6,
-      height: 28, padding: '0 12px',
+      height: T.controlRegular, padding: '0 12px',
       background: T.accent, color: '#fff',
       border: 'none', borderRadius: 6, cursor: 'pointer',
-      fontSize: 12, fontWeight: 600,
+      fontSize: 13, fontWeight: 600,
     }}>
       {icon && <Icon name={icon} size={12} />}
       {children}
       {kbd && <span style={{
-        marginLeft: 2, fontFamily: T.fontMono, fontSize: 10,
+        marginLeft: 2, fontVariantNumeric: 'tabular-nums', fontSize: 11,
         opacity: 0.7, fontWeight: 500,
       }}>{kbd}</span>}
     </button>
@@ -773,17 +784,17 @@ function GhostBtn({ icon, children, onClick, kbd }) {
   return (
     <button onClick={onClick} style={{
       display: 'inline-flex', alignItems: 'center', gap: 6,
-      height: 28, padding: '0 11px',
-      background: 'rgba(255,255,255,0.05)',
-      color: T.text,
-      border: '0.5px solid ' + T.border,
+      height: T.controlRegular, padding: '0 10px',
+      background: 'transparent',
+      color: T.textSecondary,
+      border: 'none',
       borderRadius: 6, cursor: 'pointer',
-      fontSize: 12, fontWeight: 500,
+      fontSize: 13, fontWeight: 500,
     }}>
       {icon && <Icon name={icon} size={12} />}
       {children}
       {kbd && <span style={{
-        marginLeft: 2, fontFamily: T.fontMono, fontSize: 10,
+        marginLeft: 2, fontVariantNumeric: 'tabular-nums', fontSize: 11,
         color: T.textTertiary, fontWeight: 500,
       }}>{kbd}</span>}
     </button>
@@ -802,102 +813,56 @@ function PreviewPane({ entry }) {
   const meta = KIND_META[entry.kind] || KIND_META.note;
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      {/* Header */}
+      {/* Toolbar */}
       <div style={{
-        padding: '14px 20px 14px',
+        height: 46, flexShrink: 0, padding: '0 16px 0 20px',
+        display: 'flex', alignItems: 'center', gap: 6,
         borderBottom: '0.5px solid ' + T.divider,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-          <span style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            fontSize: 10.5, color: T.textTertiary, fontWeight: 500,
-            padding: '2px 7px', borderRadius: 4,
-            background: 'rgba(255,255,255,0.05)',
-          }}>
-            <Icon name={meta.icon} size={10} />{meta.label}
-          </span>
-          {entry.pinned && (
-            <span style={{
-              display: 'inline-flex', alignItems: 'center', gap: 3,
-              fontSize: 10.5, color: T.pin, fontWeight: 500,
-              padding: '2px 7px', borderRadius: 4,
-              background: 'rgba(212,163,90,0.10)',
-            }}>
-              <Icon name="pin" size={10} />已置顶
-            </span>
-          )}
-          <span style={{ color: T.textQuaternary, fontSize: 11, marginLeft: 2 }}>
-            · {entry.uses}次使用 · {entry.lastUsed}
-          </span>
-          <div style={{ flex: 1 }} />
-          <button style={iconBtn()} title="更多"><Icon name="dots" size={12} /></button>
-        </div>
-        <div style={{
-          fontSize: 18, fontWeight: 600, color: T.text,
-          letterSpacing: -0.1, marginBottom: 12,
-        }}>{entry.title}</div>
-        {/* Primary actions */}
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <PrimaryBtn icon="copy" kbd="⌘C">复制</PrimaryBtn>
-          <GhostBtn icon="return" kbd="⏎">插入到应用</GhostBtn>
-          <GhostBtn icon="edit" kbd="⌘E">编辑</GhostBtn>
-          <div style={{ flex: 1 }} />
-          <button style={iconBtn()} title="置顶">
-            <Icon name="pin" size={13} style={{ color: entry.pinned ? T.pin : T.textTertiary }} />
-          </button>
-          <button style={iconBtn()} title="删除">
-            <Icon name="trash" size={13} />
-          </button>
-        </div>
+        <span style={{
+          display: 'inline-flex', alignItems: 'center', gap: 5,
+          fontSize: 12, color: T.textSecondary,
+        }}>
+          <Icon name={meta.icon} size={12} />{meta.label}
+        </span>
+        <div style={{ flex: 1 }} />
+        <button style={iconBtn()} title="置顶">
+          <Icon name="pin" size={13} style={{ color: entry.pinned ? T.pin : T.textTertiary }} />
+        </button>
+        <button style={iconBtn()} title="更多"><Icon name="dots" size={13} /></button>
+        <GhostBtn icon="return">插入到应用</GhostBtn>
+        <PrimaryBtn icon="copy" kbd="⌘C">复制</PrimaryBtn>
       </div>
 
-      {/* Body */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '16px 20px 20px' }}>
+      {/* Title → tags → body，阅读顺序自上而下 */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '18px 20px 20px' }}>
+        <div style={{
+          fontSize: 20, lineHeight: '30px', fontWeight: 600, color: T.text, marginBottom: 6,
+        }}>{entry.title}</div>
+        <div style={{
+          display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16,
+          fontSize: 12, color: T.textTertiary,
+        }}>
+          {entry.tags.length === 0 ? '添加标签' : entry.tags.map(t => <span key={t}>#{t}</span>)}
+        </div>
         <div style={{
           fontSize: 13, color: T.text, lineHeight: 1.7, whiteSpace: 'pre-wrap',
         }}>{entry.content}</div>
       </div>
 
-      {/* Meta footer — single row */}
+      {/* Status bar */}
       <div style={{
-        padding: '10px 20px',
+        height: T.footerHeight, flexShrink: 0, padding: '0 20px',
         borderTop: '0.5px solid ' + T.divider,
-        display: 'flex', alignItems: 'center', gap: 20,
-        fontSize: 11.5,
+        display: 'flex', alignItems: 'center', gap: 12,
+        fontSize: 11, color: T.textTertiary, fontVariantNumeric: 'tabular-nums',
       }}>
-        <MetaInline label="标签" value={
-          entry.tags.length === 0 ? <span style={{ color: T.textQuaternary }}>无</span> :
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {entry.tags.map(t => (
-              <span key={t} style={{
-                padding: '1px 6px', borderRadius: 3,
-                background: 'rgba(255,255,255,0.05)',
-                color: T.textSecondary, fontSize: 10.5, fontWeight: 500,
-              }}>#{t}</span>
-            ))}
-          </div>
-        } />
-        <div style={{ width: 1, height: 16, background: T.divider }} />
-        <MetaInline label="快捷键" value={
-          entry.shortcut
-            ? <span style={{ display: 'inline-flex', gap: 3 }}><Kbd>⌥</Kbd><Kbd>{entry.shortcut}</Kbd></span>
-            : <button style={{
-                background: 'transparent', border: 'none', color: T.textTertiary,
-                cursor: 'pointer', fontSize: 11, fontFamily: T.font,
-                textDecoration: 'underline', textDecorationStyle: 'dotted',
-                textUnderlineOffset: 2,
-              }}>设置</button>
-        } />
+        <span>{entry.content.length} 字</span>
+        <span>使用 {entry.uses} 次</span>
+        <span>{entry.lastUsed}</span>
+        <div style={{ flex: 1 }} />
+        {entry.shortcut && <span style={{ display: 'inline-flex', gap: 3 }}><Kbd>⌥</Kbd><Kbd>{entry.shortcut}</Kbd></span>}
       </div>
-    </div>
-  );
-}
-
-function MetaInline({ label, value }) {
-  return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-      <span style={{ color: T.textQuaternary, fontSize: 11 }}>{label}</span>
-      <span style={{ color: T.textSecondary }}>{value}</span>
     </div>
   );
 }
@@ -954,7 +919,7 @@ function Library() {
     <div style={{ display: 'flex', height: '100%', background: T.surface }}>
       {/* Left: projects */}
       <div style={{
-        width: 200, flexShrink: 0,
+        width: 204, flexShrink: 0,
         background: T.sidebar,
         borderRight: '0.5px solid ' + T.divider,
         display: 'flex', flexDirection: 'column',
@@ -964,7 +929,7 @@ function Library() {
           display: 'flex', alignItems: 'center', gap: 6,
         }}>
           <span style={{
-            flex: 1, fontSize: 11, fontWeight: 600,
+            flex: 1, fontSize: 12, fontWeight: 600,
             color: T.textTertiary,
           }}>项目</span>
           <button style={{ ...iconBtn(), width: 22, height: 22 }} title="新建项目">
@@ -982,16 +947,17 @@ function Library() {
 
       {/* Middle: list */}
       <div style={{
-        width: 360, flexShrink: 0,
+        width: 332, flexShrink: 0,
         background: T.surface,
         borderRight: '0.5px solid ' + T.divider,
         display: 'flex', flexDirection: 'column',
       }}>
         {/* Search */}
-        <div style={{ padding: '12px 14px 10px', borderBottom: '0.5px solid ' + T.divider }}>
+        <div style={{ padding: '12px 16px 8px', display: 'flex', gap: 8 }}>
           <div style={{
+            flex: 1, minWidth: 0,
             display: 'flex', alignItems: 'center', gap: 8,
-            height: 30, padding: '0 10px',
+            height: T.controlRegular, padding: '0 10px',
             background: T.surfaceRaised,
             borderRadius: 7, border: '0.5px solid ' + T.border,
           }}>
@@ -1001,18 +967,31 @@ function Library() {
               placeholder="搜索标题或内容"
               style={{
                 flex: 1, background: 'transparent', border: 'none', outline: 'none',
-                color: T.text, fontSize: 12, fontFamily: T.font,
+                color: T.text, fontSize: 13, fontFamily: T.font,
               }}
             />
             <Kbd>⌘F</Kbd>
           </div>
+          {/* 拆分按钮：左半新建，右半展开「从剪贴板新建」菜单 */}
+          <div style={{
+            display: 'flex', alignItems: 'center', height: T.controlRegular,
+            borderRadius: 7, background: T.accentDim, color: T.accent, flexShrink: 0,
+          }}>
+            <button title="新建词条" style={{ ...iconBtn(), width: 30, color: 'inherit' }}><Icon name="plus" size={13} /></button>
+            <div style={{ width: 0.5, height: 14, background: T.accentBorder }} />
+            <button title="从剪贴板新建" style={{ ...iconBtn(), width: 20, color: 'inherit' }}><Icon name="chev-down" size={10} /></button>
+          </div>
         </div>
 
-        {/* Unified filter chips */}
+        {/* Filter chips + count + view options，一行放完 */}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 2,
-          padding: '6px 10px', borderBottom: '0.5px solid ' + T.divider,
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '0 12px 8px', borderBottom: '0.5px solid ' + T.divider, marginBottom: 8,
+        }}>
+        <div style={{
+          flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 2,
           overflowX: 'auto', whiteSpace: 'nowrap', scrollbarWidth: 'none',
+          maskImage: 'linear-gradient(to right, #000 calc(100% - 20px), transparent)',
         }}>
           <FilterChip label="全部" count={filtered.length}
             active={!activeFilter}
@@ -1027,34 +1006,12 @@ function Library() {
               )} />
           ))}
         </div>
-
-        {/* Count + sort + new */}
-        <div style={{
-          padding: '6px 14px',
-          display: 'flex', alignItems: 'center',
-          fontSize: 10.5, color: T.textQuaternary,
-          borderBottom: '0.5px solid ' + T.divider,
-        }}>
-          <span style={{ fontWeight: 500, fontFamily: T.fontMono }}>
-            {filtered.length} 条
-          </span>
-          <div style={{ flex: 1 }} />
-          <select value={sortBy} onChange={e => setSortBy(e.target.value)} style={{
-            background: 'transparent', border: 'none', color: T.textTertiary,
-            fontSize: 11, fontFamily: T.font, cursor: 'pointer',
-            padding: '2px 4px', outline: 'none',
-          }}>
-            <option value="uses">按使用</option>
-            <option value="recent">按最近</option>
-            <option value="alpha">按字母</option>
-          </select>
-          <button style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            background: 'transparent', border: 'none', cursor: 'pointer',
-            color: T.textSecondary, fontSize: 11, fontWeight: 500,
-            padding: '2px 7px', borderRadius: 4,
-          }}>
-            <Icon name="plus" size={11} />新建
+          {activeFilter && (
+            <span style={{ fontSize: 11, color: T.textTertiary, fontVariantNumeric: 'tabular-nums' }}>{filtered.length} 条</span>
+          )}
+          <button title="排序与显示" style={{ ...iconBtn(), flexShrink: 0 }}
+            onClick={() => setSortBy(sortBy === 'uses' ? 'recent' : sortBy === 'recent' ? 'alpha' : 'uses')}>
+            <Icon name="sort" size={13} />
           </button>
         </div>
 
@@ -1089,13 +1046,13 @@ function SettingsRow({ label, hint, control, inline = true }) {
       flexDirection: inline ? 'row' : 'column',
       alignItems: inline ? 'center' : 'stretch',
       gap: inline ? 14 : 6,
-      padding: '14px 0',
+      minHeight: 38, padding: '6px 0',
       borderBottom: '0.5px solid ' + T.divider,
     }}>
       <div style={{ flex: inline ? 1 : undefined, minWidth: 0 }}>
-        <div style={{ fontSize: 13, color: T.text, fontWeight: 500 }}>{label}</div>
+        <div style={{ fontSize: 13, color: T.text }}>{label}</div>
         {hint && <div style={{
-          fontSize: 11.5, color: T.textTertiary, marginTop: 2, lineHeight: 1.5,
+          fontSize: 12, color: T.textTertiary, marginTop: 2, lineHeight: 1.5,
         }}>{hint}</div>}
       </div>
       <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1109,8 +1066,8 @@ function SettingsSection({ title, children }) {
   return (
     <div style={{ marginBottom: 24 }}>
       <div style={{
-        fontSize: 11, fontWeight: 600,
-        color: T.textTertiary,
+        fontSize: 13, fontWeight: 600,
+        color: T.text,
         marginBottom: 4, padding: '0 2px',
       }}>{title}</div>
       <div>{children}</div>
@@ -1152,7 +1109,7 @@ function Btn({ icon, children, variant = 'default', onClick }) {
         : T.border),
       borderRadius: 6,
       color: isPrimary ? '#fff' : isDanger ? T.danger : T.text,
-      fontFamily: T.font, fontSize: 11.5, fontWeight: 500, cursor: 'pointer',
+      fontFamily: T.font, fontSize: 12, fontWeight: 500, cursor: 'pointer',
     }}>
       {icon && <Icon name={icon} size={11} />}{children}
     </button>
@@ -1166,7 +1123,7 @@ function StatusLine({ hasIssue }) {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8,
-        padding: '6px 0 18px', fontSize: 11.5,
+        padding: '6px 0 18px', fontSize: 12,
         color: T.textQuaternary,
       }}>
         <span style={{
@@ -1175,7 +1132,7 @@ function StatusLine({ hasIssue }) {
         }} />
         运行正常 · 11 条词条 · 最近备份 今天 06:07
         <div style={{ flex: 1 }} />
-        <span style={{ fontFamily: T.fontMono, fontSize: 11, color: T.textQuaternary }}>
+        <span style={{ fontFamily: T.fontMono, fontSize: 12, color: T.textQuaternary }}>
           v1.0.0
         </span>
       </div>
@@ -1187,7 +1144,7 @@ function StatusLine({ hasIssue }) {
       padding: '10px 14px', marginBottom: 20,
       background: T.warnDim,
       border: '0.5px solid rgba(212,163,90,0.25)',
-      borderRadius: 8, fontSize: 12,
+      borderRadius: 8, fontSize: 13,
     }}>
       <Icon name="info" size={13} style={{ color: T.warn }} />
       <span style={{ color: T.text, fontWeight: 500 }}>辅助功能权限未开启</span>
@@ -1215,7 +1172,7 @@ function GeneralTab({ prefs, setPrefs }) {
               background: recording ? T.accentDim : T.surfaceRaised,
               border: '0.5px solid ' + (recording ? T.accentBorder : T.border),
               borderRadius: 6, cursor: 'pointer',
-              fontFamily: T.fontMono, fontSize: 12.5,
+              fontFamily: T.fontMono, fontSize: 13,
               color: recording ? T.accent : T.text, fontWeight: 500,
               justifyContent: 'center',
             }}>
@@ -1233,7 +1190,7 @@ function GeneralTab({ prefs, setPrefs }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{
                 display: 'inline-flex', alignItems: 'center', gap: 4,
-                color: T.success, fontSize: 11.5, fontWeight: 500,
+                color: T.success, fontSize: 12, fontWeight: 500,
                 padding: '2px 7px', borderRadius: 4, background: T.successDim,
               }}>
                 <Icon name="check" size={10} />已授权
@@ -1264,7 +1221,7 @@ function GeneralTab({ prefs, setPrefs }) {
                 background: T.surfaceRaised,
                 border: '0.5px solid ' + T.border,
                 borderRadius: 6, color: T.text,
-                fontFamily: T.font, fontSize: 11.5,
+                fontFamily: T.font, fontSize: 12,
                 appearance: 'none', cursor: 'pointer',
               }}>
               <option value="current">当前执行项目</option>
@@ -1325,12 +1282,12 @@ function BackupTab() {
             width: '100%', padding: '12px 14px',
             background: 'transparent', border: 'none',
             color: T.textSecondary, cursor: 'pointer',
-            fontFamily: T.font, fontSize: 12,
+            fontFamily: T.font, fontSize: 13,
           }}>
             <Icon name={open ? 'chev-down' : 'chev-right'} size={11} style={{ color: T.textTertiary }} />
             <span style={{ color: T.text, fontWeight: 500 }}>存储目录</span>
             <div style={{ flex: 1 }} />
-            <span style={{ color: T.textQuaternary, fontSize: 11 }}>
+            <span style={{ color: T.textQuaternary, fontSize: 12 }}>
               {open ? '收起' : '展开'}
             </span>
           </button>
@@ -1343,9 +1300,9 @@ function BackupTab() {
                 ['日志目录', '/var/folders/…/logs'],
               ].map(([k, v]) => (
                 <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ width: 56, fontSize: 11, color: T.textSecondary, flexShrink: 0 }}>{k}</div>
+                  <div style={{ width: 56, fontSize: 12, color: T.textSecondary, flexShrink: 0 }}>{k}</div>
                   <code style={{
-                    flex: 1, fontFamily: T.fontMono, fontSize: 11, color: T.textSecondary,
+                    flex: 1, fontFamily: T.fontMono, fontSize: 12, color: T.textSecondary,
                     padding: '4px 8px', borderRadius: 4, background: 'rgba(255,255,255,0.03)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>{v}</code>
@@ -1373,7 +1330,7 @@ function AboutTab() {
       <SettingsSection title="版本">
         <SettingsRow
           label="当前版本"
-          control={<span style={{ fontFamily: T.fontMono, fontSize: 11.5, color: T.textSecondary }}>1.0.0 (1)</span>}
+          control={<span style={{ fontFamily: T.fontMono, fontSize: 12, color: T.textSecondary }}>1.0.0 (1)</span>}
         />
         <SettingsRow
           label="软件更新"
@@ -1383,7 +1340,7 @@ function AboutTab() {
 
       <SettingsSection title="运行记录">
         <SettingsRow label="最近执行"
-          control={<span style={{ color: T.textSecondary, fontSize: 12 }}>暂无</span>} />
+          control={<span style={{ color: T.textSecondary, fontSize: 13 }}>暂无</span>} />
         <SettingsRow label="近 7 天统计" hint="0 次执行 · 0 成功 · 0 失败"
           control={<Btn icon="doc">查看日志</Btn>} />
       </SettingsSection>
@@ -1412,7 +1369,7 @@ function Settings({ prefs, setPrefs }) {
             padding: '8px 12px 10px',
             background: 'transparent', border: 'none',
             color: tab === id ? T.text : T.textTertiary,
-            fontFamily: T.font, fontSize: 12.5, fontWeight: 500,
+            fontFamily: T.font, fontSize: 13, fontWeight: 500,
             cursor: 'pointer',
             borderBottom: '2px solid ' + (tab === id ? T.text : 'transparent'),
             marginBottom: -1,
@@ -1456,19 +1413,31 @@ function Window({ children, width, height }) {
   );
 }
 
-function WindowHeader() {
+// 顶栏兼任标题栏：红绿灯、页签和同步入口在同一行，不再单独占一条空标题栏
+function WindowHeader({ mode, onChange }) {
   return (
     <div style={{
-      height: 36, flexShrink: 0,
+      height: T.headerHeight, flexShrink: 0, position: 'relative',
       display: 'flex', alignItems: 'center', padding: '0 14px',
       borderBottom: '0.5px solid ' + T.divider,
-      background: 'rgba(0,0,0,0.2)',
+      background: T.surface,
     }}>
-      <TrafficLightsRow />
+      <div style={{ width: T.trafficLightInset - 14 }}><TrafficLightsRow /></div>
       <div style={{ flex: 1 }} />
-      <span style={{ fontSize: 12, color: T.textTertiary, fontWeight: 500 }}>PromptPanel</span>
-      <div style={{ flex: 1 }} />
-      <div style={{ width: 54 }} />
+      <div style={{
+        position: 'absolute', left: '50%', transform: 'translateX(-50%)',
+        display: 'flex', gap: 2, padding: 2, borderRadius: 7,
+        background: 'rgba(255,255,255,0.06)',
+      }}>
+        {[['library', '内容库'], ['settings', '设置']].map(([id, label]) => (
+          <button key={id} onClick={() => onChange(id)} style={{
+            height: 22, padding: '0 12px', border: 'none', borderRadius: 5, cursor: 'pointer',
+            background: mode === id ? 'rgba(255,255,255,0.12)' : 'transparent',
+            color: mode === id ? T.text : T.textTertiary, fontSize: 13, fontWeight: 500,
+          }}>{label}</button>
+        ))}
+      </div>
+      <button title="云端同步" style={{ ...iconBtn(), width: 26, height: 26 }}><Icon name="refresh" size={13} /></button>
     </div>
   );
 }
@@ -1546,7 +1515,7 @@ function App() {
       <Window width={1100} height={740}>
         {mode === 'panel' ? <PanelStage prefs={mergedPrefs} /> : (
           <>
-            <WindowHeader />
+            <WindowHeader mode={mode} onChange={setMode} />
             <div style={{ flex: 1, overflow: 'hidden' }}>
               {mode === 'library' && <Library />}
               {mode === 'settings' && <Settings prefs={mergedPrefs} setPrefs={updatePrefs} />}
