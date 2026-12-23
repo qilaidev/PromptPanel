@@ -36,7 +36,7 @@ enum Constants {
         static let surfaceHover    = dynamicColor(dark: 0x24272e, light: 0xebedf2)
         static let surfaceActive   = dynamicColor(dark: 0x2b2e37, light: 0xe2e5ec)
         static let sidebar         = dynamicColor(dark: 0x141518, light: 0xf1f3f6)
-        static let segmentActiveFill = dynamicColor(dark: 0x2c2f37, light: 0xffffff)
+        static let segmentActiveFill = dynamicColor(dark: 0x41454f, light: 0xffffff)
         static let inputFill       = dynamicColor(dark: 0x141519, light: 0xf4f5f8)
 
         // Dividers & borders (sign-flipping hairlines)
@@ -73,6 +73,10 @@ enum Constants {
         static let tintSubtle      = invertingTint(darkAlpha: 0.045, lightAlpha: 0.04)
         static let tintMedium      = invertingTint(darkAlpha: 0.07, lightAlpha: 0.055)
         static let tintStrong      = invertingTint(darkAlpha: 0.11, lightAlpha: 0.085)
+
+        /// 快捷面板毛玻璃上的底色。深色下透得太多，背后是白窗口时面板会发灰、
+        /// 文字对比度掉下来，所以深色比浅色更实。
+        static let panelTint       = semanticFill(dark: 0x17181c, darkAlpha: 0.92, light: 0xf8f9fb, lightAlpha: 0.86)
 
         // Panel footer subtle bar
         static let scrim           = semanticFill(dark: 0x000000, darkAlpha: 0.22, light: 0x000000, lightAlpha: 0.035)
@@ -142,15 +146,16 @@ enum Constants {
     /// 0.5pt renders as one physical pixel on Retina.
     enum Layout {
         static let hairline: CGFloat = 0.5
-        static let sectionSpacing: CGFloat = 12
-        static let sectionInset: CGFloat = 14
+        static let sectionSpacing: CGFloat = 16
+        static let sectionInset: CGFloat = 16
         static let sectionCornerRadius: CGFloat = 10
-        static let compactControlHeight: CGFloat = 24
-        static let regularControlHeight: CGFloat = 28
-        static let compactRowHeight: CGFloat = 24
-        static let regularRowHeight: CGFloat = 28
-        static let headerHeight: CGFloat = 36
-        static let footerHeight: CGFloat = 24
+        static let compactControlHeight: CGFloat = 26
+        static let regularControlHeight: CGFloat = 30
+        static let compactRowHeight: CGFloat = 28
+        static let regularRowHeight: CGFloat = 34
+        /// 主窗口顶栏高度，与 `unifiedCompact` 标题栏等高，红绿灯因此垂直居中。
+        static let headerHeight: CGFloat = 40
+        static let footerHeight: CGFloat = 28
         static let badgeCornerRadius: CGFloat = 4
         static let chipCornerRadius: CGFloat = 6
     }

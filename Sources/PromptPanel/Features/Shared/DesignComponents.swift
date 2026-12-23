@@ -59,20 +59,23 @@ enum Design {
     static let windowCornerRadius: CGFloat = 12
     static let popoverShadowRadius: CGFloat = 36
 
-    /// Type scale. Six steps, whole points only.
+    /// 字号阶梯，共六档，只用整数点值。
+    ///
+    /// 正文档取 13pt，与 macOS 系统控件一致；中文笔画密，低于 11pt 就难以辨认，
+    /// 所以 11pt 是全应用的下限。
     enum TextSize: CGFloat {
-        /// Counters, keycaps, badge text. Almost always monospaced.
-        case micro = 10
-        /// Meta lines, hints, section headings.
-        case caption = 11
-        /// Default UI text: labels, buttons, secondary copy.
-        case body = 12
-        /// Row titles and editable content.
-        case title = 13
-        /// Sheet headers.
-        case heading = 15
-        /// The preview pane's entry title — the one place that needs to shout.
-        case display = 18
+        /// 计数、按键提示、徽标。
+        case micro = 11
+        /// 元信息、提示语、分区标题。
+        case caption = 12
+        /// 默认界面文字：标签、按钮、次要说明。
+        case body = 13
+        /// 列表标题与可编辑正文。
+        case title = 14
+        /// 弹窗标题。
+        case heading = 16
+        /// 详情区的词条标题。
+        case display = 20
     }
 
     /// Glyph scale for SF Symbols, deliberately one step finer than the type
@@ -81,13 +84,13 @@ enum Design {
         /// Ultra-compact chevrons.
         case nano = 8
         /// Chevrons and inline pin markers.
-        case micro = 9
-        case small = 11
-        case base = 12
+        case micro = 10
+        case small = 12
+        case base = 13
         /// Empty-state glyph inside a list column.
-        case large = 16
+        case large = 20
         /// Empty-state glyph for a full pane.
-        case hero = 22
+        case hero = 28
     }
 
     /// Vertical/horizontal spacing scale. 2pt grid.
@@ -132,6 +135,32 @@ extension View {
         modifier(HoverHighlightModifier(cornerRadius: cornerRadius, isEnabled: isEnabled))
     }
 
+    /// 图标按钮专用：悬停提示与旁白标签用同一句话，避免只有 `.help` 时读屏读不出按钮用途。
+    func ppHelp(_ text: String) -> some View {
+        help(text).accessibilityLabel(Text(text))
+    }
+
+    /// 统一的下拉菜单外观。
+    ///
+    /// `.menuStyle(.borderlessButton)` 在新系统上会丢掉自定义 label 的字号与颜色
+    /// （变成系统蓝字加放大的图标），改用 `.button` 样式后 label 按原样渲染。
+    func ppMenu(cornerRadius: CGFloat = 6) -> some View {
+        menuStyle(.button)
+            .buttonStyle(PPInteractiveButtonStyle(cornerRadius: cornerRadius))
+            .menuIndicator(.hidden)
+            .fixedSize()
+    }
+
+    /// 弹窗里单行输入框的统一外观，与正文编辑框同底色、同圆角。
+    func sheetInput(isFocused: Bool) -> some View {
+        textFieldStyle(.plain)
+            .font(.ui(.title))
+            .foregroundStyle(Constants.VisualStyle.text)
+            .padding(.horizontal, Design.Space.md)
+            .frame(height: Constants.Layout.regularControlHeight)
+            .focusableInputSurface(isFocused: isFocused)
+    }
+
     /// Reusable focus-ring container for plain text fields and custom search inputs.
     func focusableInputSurface(
         isFocused: Bool,
@@ -167,13 +196,18 @@ extension View {
 
     /// Two-layer diffuse shadow tuned per appearance so light mode stays crisp and airy.
     func themedShadow(_ level: PPElevationLevel = .popover, cornerRadius: CGFloat = Design.cardCornerRadius) -> some View {
+        // 阴影只由底板投出。直接加在内容上时，浮层里的每个字也会各带一圈淡影。
         self
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Constants.VisualStyle.surfaceRaised)
+                    .shadow(color: Constants.VisualStyle.shadowAmbient, radius: level.ambientRadius, x: 0, y: 2)
+                    .shadow(color: Constants.VisualStyle.shadowKey, radius: level.keyRadius, x: 0, y: level.keyYOffset)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Constants.VisualStyle.borderStrong, lineWidth: Constants.Layout.hairline)
             )
-            .shadow(color: Constants.VisualStyle.shadowAmbient, radius: level.ambientRadius, x: 0, y: 2)
-            .shadow(color: Constants.VisualStyle.shadowKey, radius: level.keyRadius, x: 0, y: level.keyYOffset)
     }
 }
 
@@ -247,12 +281,17 @@ struct PPInteractiveButtonStyle: ButtonStyle {
 }
 
 /// Unified macOS action button primitive covering primary, secondary, ghost, and danger variants
-/// across `compact` (24pt) and `regular` (28pt) control heights.
+/// across `compact` (26pt) and `regular` (30pt) control heights.
 struct PPActionButton: View {
     enum Variant {
         case primary
         case secondary
+        /// 无边框，只在悬停时显底色。用于工具条里的次要操作。
         case ghost
+        /// 强调色浅底，用于一组操作里的推荐项。
+        case soft
+        /// 警示色浅底，用于需要留意但不危险的操作。
+        case softWarn
         case danger
     }
 
@@ -330,7 +369,7 @@ struct PPActionButton: View {
                 }
                 if let shortcut {
                     Text(shortcut)
-                        .font(.ui(.micro, weight: .medium, mono: true))
+                        .font(.ui(.micro, weight: .medium))
                         .foregroundStyle(variant == .primary ? Color.white.opacity(0.82) : Constants.VisualStyle.textTertiary)
                 }
             }
@@ -361,6 +400,8 @@ struct PPActionButton: View {
         case .primary: return .white
         case .secondary: return Constants.VisualStyle.text
         case .ghost: return isHovered && isEnabled ? Constants.VisualStyle.text : Constants.VisualStyle.textSecondary
+        case .soft: return Constants.VisualStyle.accent
+        case .softWarn: return Constants.VisualStyle.warn
         case .danger: return Constants.VisualStyle.danger
         }
     }
@@ -378,7 +419,13 @@ struct PPActionButton: View {
         case .ghost:
             return isHovered && isEnabled
                 ? Constants.VisualStyle.surfaceHover
-                : Constants.VisualStyle.tintSubtle
+                : Color.clear
+        case .soft:
+            return isHovered && isEnabled
+                ? Constants.VisualStyle.accentBorder
+                : Constants.VisualStyle.accentDim
+        case .softWarn:
+            return Constants.VisualStyle.warnDim.opacity(isHovered && isEnabled ? 1 : 0.85)
         case .danger:
             return isHovered && isEnabled
                 ? Constants.VisualStyle.dangerDim
@@ -390,7 +437,7 @@ struct PPActionButton: View {
         switch variant {
         case .primary: return .clear
         case .secondary: return Constants.VisualStyle.borderStrong
-        case .ghost: return Constants.VisualStyle.border
+        case .ghost, .soft, .softWarn: return .clear
         case .danger: return Constants.VisualStyle.danger.opacity(0.32)
         }
     }
@@ -605,7 +652,8 @@ struct KbdLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.ui(.micro, weight: .medium, mono: true))
+            .font(.ui(.micro, weight: .medium))
+            .monospacedDigit()
             .foregroundStyle(Constants.VisualStyle.textSecondary)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
@@ -652,21 +700,82 @@ struct FilterChip: View {
                     .font(.ui(.caption, weight: .medium))
                 if let count {
                     Text("\(count)")
-                        .font(.ui(.micro, weight: .medium, mono: true))
-                        .opacity(0.8)
+                        .font(.ui(.micro, weight: .medium))
+                        .monospacedDigit()
+                        .opacity(0.72)
                 }
             }
-            .padding(.horizontal, Design.Space.sm)
+            .padding(.horizontal, Design.Space.md)
             .frame(height: Constants.Layout.compactControlHeight - 2)
-            .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+            .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
+            // 没有内容的分类仍可点，但退到背景里，先看到有东西的那几个。
+            .opacity(count == 0 && !isActive ? 0.55 : 1)
             .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isActive ? Constants.VisualStyle.accentDim : Color.clear)
             )
-            .hoverHighlight(cornerRadius: 4, isEnabled: !isActive)
-            .roundedHitTarget(cornerRadius: 4)
+            .hoverHighlight(cornerRadius: 6, isEnabled: !isActive)
+            .roundedHitTarget(cornerRadius: 6)
         }
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 4))
+        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
+        .accessibilityLabel(Text(count.map { "\(label)，\($0) 条" } ?? label))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+/// 全应用统一的分段选择器：主窗口页签、设置分区、主题与排序共用一套外观。
+struct PPSegmentedPicker<Value: Hashable>: View {
+    struct Option: Identifiable {
+        let value: Value
+        let title: String
+        var systemImage: String?
+
+        var id: Value { value }
+    }
+
+    let options: [Option]
+    let selection: Value
+    let onSelect: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                segment(for: option)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Constants.VisualStyle.tintMedium)
+        )
+        .fixedSize()
+    }
+
+    private func segment(for option: Option) -> some View {
+        let isActive = option.value == selection
+        return Button {
+            onSelect(option.value)
+        } label: {
+            HStack(spacing: 5) {
+                if let systemImage = option.systemImage {
+                    Image(systemName: systemImage)
+                        .font(.icon(.small))
+                }
+                Text(option.title)
+                    .font(.ui(.body, weight: .medium))
+            }
+            .foregroundStyle(isActive ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
+            .padding(.horizontal, Design.Space.lg)
+            .frame(height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isActive ? Constants.VisualStyle.segmentActiveFill : Color.clear)
+                    .shadow(color: isActive ? Constants.VisualStyle.shadowKey : .clear, radius: 1, y: 0.5)
+            )
+            .roundedHitTarget(cornerRadius: 5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
@@ -683,9 +792,9 @@ struct SectionHeading: View {
 
     var body: some View {
         Text(text)
-            .font(.ui(.caption, weight: .semibold))
-            .tracking(0.2)
-            .foregroundStyle(Constants.VisualStyle.textTertiary)
+            .font(.ui(.body, weight: .semibold))
+            .foregroundStyle(Constants.VisualStyle.text)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -780,6 +889,6 @@ struct QuietIconButton: View {
                 .roundedHitTarget(cornerRadius: 6)
         }
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-        .help(help ?? "")
+        .ppHelp(help ?? "")
     }
 }

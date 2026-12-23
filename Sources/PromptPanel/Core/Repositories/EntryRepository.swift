@@ -9,20 +9,19 @@ final class EntryRepository: @unchecked Sendable {
         case deletedOrMissing
     }
 
-    static let hasTagDatabaseFunction = DatabaseFunction("pp_has_tag", argumentCount: 2, pure: true) { dbValues in
-        guard let rawTags = String.fromDatabaseValue(dbValues[0]),
-              !rawTags.isEmpty,
-              rawTags != "[]",
-              let rawTarget = String.fromDatabaseValue(dbValues[1]) else {
-            return false
-        }
-        let target = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else {
-            return true
-        }
-        let decoded = EntryTagsCodec.decode(rawTags)
-        return decoded.contains { $0.caseInsensitiveCompare(target) == .orderedSame }
+    /// 单调递增的更新时间：始终严格大于上一次的值。
+    /// 同步按 `updatedAt` 决定胜负，如果本机时钟比另一台设备慢，直接写 `Date()` 会让刚做的修改输给旧数据。
+    static func nextUpdatedAt(after previous: Date?, now: Date = Date()) -> Date {
+        guard let previous else { return now }
+        return max(now, previous.addingTimeInterval(0.001))
     }
+
+    /// 与 `nextUpdatedAt` 等价的 SQL 片段，供批量 UPDATE 使用；需要依次绑定两次当前时间。
+    static let nextUpdatedAtSQL = """
+        CASE WHEN updated_at >= ?
+             THEN COALESCE(strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds'), updated_at)
+             ELSE ? END
+        """
 
     static let icontainsDatabaseFunction = DatabaseFunction("pp_icontains", argumentCount: 2, pure: true) { dbValues in
         guard let haystack = String.fromDatabaseValue(dbValues[0]),
@@ -437,7 +436,7 @@ final class EntryRepository: @unchecked Sendable {
                 throw RepositoryError.notFound("Entry \(targetVersion.entryId)")
             }
 
-            let now = Date()
+            let now = Self.nextUpdatedAt(after: entry.updatedAt)
             entry.title = targetVersion.title
             entry.content = targetVersion.content
             entry.updatedAt = now
@@ -494,11 +493,11 @@ final class EntryRepository: @unchecked Sendable {
     /// Update an existing entry. Automatically records a new `EntryVersion` if `recordVersion` is true and title or content changed.
     func update(_ entry: Entry, changeNote: String? = nil, recordVersion: Bool = true) throws {
         var updated = entry
-        let now = Date()
-        updated.updatedAt = now
         updated.tags = Entry.normalizeTags(entry.tags)
         try dbQueue.write { db in
             let previous = try Entry.fetchOne(db, key: entry.id)
+            let now = Self.nextUpdatedAt(after: previous?.updatedAt)
+            updated.updatedAt = now
             try updated.update(db)
             try Self.syncTagsIndex(entryId: updated.id, tags: updated.tags, in: db)
             try Self.incrementLocalMutationSeq(in: db, now: now)
@@ -541,6 +540,9 @@ final class EntryRepository: @unchecked Sendable {
 
     /// Atomically update only user-editable fields on the latest persisted row,
     /// preserving execution stats (`useCount`, `lastUsedAt`), `sortOrder`, `createdAt`, `deletedAt`, and `sourceEntryId`.
+    /// `isCompleted == nil` 表示保持数据库中的现值。
+    /// 传入 `expectedUpdatedAt`（打开编辑时看到的版本）后，如果期间该词条已被别处改过，
+    /// 会先把那份内容存进历史版本再覆盖，保证任何一方的文字都找得回来。
     /// Returns `.deletedOrMissing` if the row no longer exists or was soft-deleted (locally or via sync).
     func updateEditableFields(
         id: String,
@@ -550,9 +552,10 @@ final class EntryRepository: @unchecked Sendable {
         projectId: String,
         tags: [String],
         isPinned: Bool,
-        isCompleted: Bool,
+        isCompleted: Bool? = nil,
         changeNote: String? = nil,
-        recordVersion: Bool = true
+        recordVersion: Bool = true,
+        expectedUpdatedAt: Date? = nil
     ) throws -> EditableFieldsUpdateResult {
         try dbQueue.write { db in
             guard let previous = try Entry.fetchOne(db, key: id), previous.deletedAt == nil else {
@@ -565,7 +568,7 @@ final class EntryRepository: @unchecked Sendable {
                 }
             }
 
-            let now = Date()
+            let now = Self.nextUpdatedAt(after: previous.updatedAt)
             var updated = previous
             updated.title = title
             updated.content = content
@@ -573,12 +576,37 @@ final class EntryRepository: @unchecked Sendable {
             updated.projectId = projectId
             updated.tags = Entry.normalizeTags(tags)
             updated.isPinned = isPinned
-            updated.isCompleted = isCompleted
+            updated.isCompleted = isCompleted ?? previous.isCompleted
             updated.updatedAt = now
 
             try updated.update(db)
             try Self.syncTagsIndex(entryId: updated.id, tags: updated.tags, in: db)
             try Self.incrementLocalMutationSeq(in: db, now: now)
+
+            if let expectedUpdatedAt,
+               previous.updatedAt.timeIntervalSince(expectedUpdatedAt) > 0.0005,
+               previous.title != updated.title || previous.content != updated.content {
+                let alreadyRecorded = try EntryVersion
+                    .filter(EntryVersion.Columns.entryId == id
+                        && EntryVersion.Columns.title == previous.title
+                        && EntryVersion.Columns.content == previous.content)
+                    .fetchCount(db) > 0
+                if !alreadyRecorded {
+                    let maxVersion = try Int.fetchOne(
+                        db,
+                        sql: "SELECT COALESCE(MAX(version_number), 0) FROM entry_versions WHERE entry_id = ?",
+                        arguments: [id]
+                    ) ?? 0
+                    try EntryVersion(
+                        entryId: id,
+                        versionNumber: maxVersion + 1,
+                        title: previous.title,
+                        content: previous.content,
+                        changeNote: "并发修改自动留存",
+                        createdAt: previous.updatedAt
+                    ).insert(db)
+                }
+            }
 
             if recordVersion && (previous.title != updated.title || previous.content != updated.content) {
                 let existingMaxVersion = try Int.fetchOne(
@@ -663,74 +691,71 @@ final class EntryRepository: @unchecked Sendable {
 
     /// Toggle or set completion state for a Todo / Scratchpad entry.
     func setCompleted(id: String, isCompleted: Bool) throws {
+        try updateColumn("is_completed", value: isCompleted, id: id)
+    }
+
+    /// 只改置顶列。调用方手里的 `Entry` 可能已过期，整行写回会覆盖别处刚保存的正文。
+    func setPinned(id: String, isPinned: Bool) throws {
+        try updateColumn("is_pinned", value: isPinned, id: id)
+    }
+
+    /// 只改类型列，理由同 `setPinned`。
+    func setType(id: String, type: String) throws {
+        try updateColumn("type", value: Constants.EntryType.resolve(type).rawValue, id: id)
+    }
+
+    /// `column` 只接受本文件内的字面量，不得传入外部输入。
+    private func updateColumn(_ column: String, value: some DatabaseValueConvertible, id: String) throws {
         try dbQueue.write { db in
             let now = Date()
             try db.execute(
                 sql: """
                     UPDATE entries
-                    SET is_completed = ?,
-                        updated_at = ?
+                    SET \(column) = ?,
+                        updated_at = \(Self.nextUpdatedAtSQL)
                     WHERE id = ? AND deleted_at IS NULL
                     """,
-                arguments: [isCompleted, now, id]
+                arguments: [value, now, now, id]
             )
             try Self.requireChangedRow(in: db, entity: "Entry \(id)")
             try Self.incrementLocalMutationSeq(in: db, now: now)
         }
-        PPLogger.entry.debug("Completion state updated for entry: \(id) completed=\(isCompleted)")
+        PPLogger.entry.debug("Entry \(id) updated column \(column)")
     }
 
-    /// Soft-delete all active completed entries (optionally scoped to a specific project or excluding archived projects), returning the count of updated rows.
+    /// 软删除指定的已完成词条，返回实际删除的数量。
+    /// 调用方传入界面上确实展示给用户的 id；这里再次核对完成状态，避免确认期间被改回未完成的词条遭误删。
     @discardableResult
-    func deleteCompleted(projectId: String? = nil, excludeArchivedProjects: Bool = false) throws -> Int {
+    func deleteCompleted(ids: [String]) throws -> Int {
+        let uniqueIds = ids.uniqued()
+        guard !uniqueIds.isEmpty else { return 0 }
         let deletedCount = try dbQueue.write { db -> Int in
             let now = Date()
-            if let projectId {
+            var count = 0
+            // SQLite 单条语句的绑定参数有上限，分批执行。
+            for start in stride(from: 0, to: uniqueIds.count, by: 500) {
+                let batch = Array(uniqueIds[start..<min(start + 500, uniqueIds.count)])
+                let placeholders = batch.map { _ in "?" }.joined(separator: ", ")
                 try db.execute(
                     sql: """
                         UPDATE entries
                         SET deleted_at = ?,
-                            updated_at = ?
+                            updated_at = \(Self.nextUpdatedAtSQL)
                         WHERE deleted_at IS NULL
                           AND is_completed = 1
-                          AND project_id = ?
+                          AND id IN (\(placeholders))
                         """,
-                    arguments: [now, now, projectId]
+                    arguments: [now, now, now] + StatementArguments(batch)
                 )
-            } else if excludeArchivedProjects {
-                try db.execute(
-                    sql: """
-                        UPDATE entries
-                        SET deleted_at = ?,
-                            updated_at = ?
-                        WHERE deleted_at IS NULL
-                          AND is_completed = 1
-                          AND project_id IN (
-                              SELECT id FROM projects WHERE deleted_at IS NULL AND is_archived = 0
-                          )
-                        """,
-                    arguments: [now, now]
-                )
-            } else {
-                try db.execute(
-                    sql: """
-                        UPDATE entries
-                        SET deleted_at = ?,
-                            updated_at = ?
-                        WHERE deleted_at IS NULL
-                          AND is_completed = 1
-                        """,
-                    arguments: [now, now]
-                )
+                count += db.changesCount
             }
-            let count = db.changesCount
             if count > 0 {
                 try Self.recordUserDeletes(count: count, in: db, now: now)
                 try Self.incrementLocalMutationSeq(in: db, now: now)
             }
             return count
         }
-        PPLogger.entry.debug("Soft-deleted \(deletedCount) completed entries (projectId=\(projectId ?? "all"), excludeArchived=\(excludeArchivedProjects))")
+        PPLogger.entry.debug("Soft-deleted \(deletedCount) completed entries")
         return deletedCount
     }
 
@@ -746,13 +771,13 @@ final class EntryRepository: @unchecked Sendable {
             }
             let now = Date()
             let placeholders = uniqueIds.map { _ in "?" }.joined(separator: ", ")
-            var arguments: StatementArguments = [targetProject.id, now, targetProject.id]
+            var arguments: StatementArguments = [targetProject.id, now, now, targetProject.id]
             arguments += StatementArguments(uniqueIds)
             try db.execute(
                 sql: """
                     UPDATE entries
                     SET project_id = ?,
-                        updated_at = ?
+                        updated_at = \(Self.nextUpdatedAtSQL)
                     WHERE deleted_at IS NULL
                       AND project_id != ?
                       AND id IN (\(placeholders))
@@ -775,7 +800,7 @@ final class EntryRepository: @unchecked Sendable {
             guard var entry = try Entry.fetchOne(db, key: id), entry.deletedAt == nil else {
                 throw RepositoryError.notFound("Entry \(id)")
             }
-            let now = Date()
+            let now = Self.nextUpdatedAt(after: entry.updatedAt)
             entry.deletedAt = now
             entry.updatedAt = now
             try entry.update(db)
@@ -830,10 +855,16 @@ final class EntryRepository: @unchecked Sendable {
         )
     }
 
+    /// `usage_dirty` 存的是递增计数而不是布尔值：同步只在计数与发送前一致时才清零，
+    /// 这样请求途中发生的使用记录不会被误清。`0` 或缺失表示没有待同步的使用数据。
     static func markUsageDirty(in db: Database, now: Date = Date()) throws {
+        let current = try String.fetchOne(
+            db,
+            sql: "SELECT value FROM sync_metadata WHERE key = 'usage_dirty'"
+        ).flatMap(Int.init) ?? 0
         try db.execute(
-            sql: "INSERT OR REPLACE INTO sync_metadata (key, value, updated_at) VALUES ('usage_dirty', '1', ?)",
-            arguments: [now]
+            sql: "INSERT OR REPLACE INTO sync_metadata (key, value, updated_at) VALUES ('usage_dirty', ?, ?)",
+            arguments: [String(current + 1), now]
         )
     }
 

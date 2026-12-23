@@ -13,7 +13,17 @@ final class HotkeyRecordingCoordinator {
     private weak var activeModel: HotkeyRecorderModel?
     private var activeToken: ObjectIdentifier?
 
-    private init() {}
+    /// 录制期间全局热键是关闭的。用户切到别的应用或关掉窗口后，录制框收不到按键也不会触发
+    /// `onDisappear`，若不在这里结束，所有热键会一直失效。
+    private init() {
+        for name in [NSApplication.didResignActiveNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    HotkeyRecordingCoordinator.shared.activeModel?.stopRecording()
+                }
+            }
+        }
+    }
 
     func beginRecording(_ model: HotkeyRecorderModel) {
         let token = ObjectIdentifier(model)
@@ -522,7 +532,7 @@ struct HotkeyRecorderField: View {
                             .roundedHitTarget(cornerRadius: 5)
                     }
                     .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
-                    .help("移除这个快捷键")
+                    .ppHelp("移除这个快捷键")
                 }
             }
 
@@ -673,7 +683,7 @@ struct MultiHotkeyBindingsField: View {
                             .roundedHitTarget(cornerRadius: 6)
                     }
                     .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-                    .help(model.filledNames.isEmpty ? "添加快捷键" : "再添加一个快捷键（最多 \(GlobalHotkeyAction.maxBindings) 个）")
+                    .ppHelp(model.filledNames.isEmpty ? "添加快捷键" : "再添加一个快捷键（最多 \(GlobalHotkeyAction.maxBindings) 个）")
                 }
             }
             .fixedSize()

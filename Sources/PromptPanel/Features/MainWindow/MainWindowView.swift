@@ -75,12 +75,14 @@ struct MainWindowView: View {
                     .zIndex(10)
 
                 contextSwitcherDropdown
-                    .padding(.leading, Design.Space.lg)
+                    .padding(.leading, WindowChrome.trafficLightInset)
                     .padding(.top, Constants.Layout.headerHeight + 4)
                     .zIndex(20)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .topLeading)))
             }
         }
+        // 顶栏兼任标题栏，内容要顶到窗口上沿。
+        .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(viewModel.appTheme.preferredColorScheme)
         .tint(Constants.VisualStyle.accent)
         .frame(
@@ -112,7 +114,8 @@ struct MainWindowView: View {
             if let draftBinding = projectDraftBinding {
                 ProjectEditorSheet(
                     draft: draftBinding,
-                    onSave: viewModel.saveProjectDraft
+                    onSave: viewModel.saveProjectDraft,
+                    failureMessage: { viewModel.bannerMessage }
                 )
             }
         }
@@ -124,7 +127,8 @@ struct MainWindowView: View {
                 EntryEditorSheet(
                     draft: draftBinding,
                     projects: viewModel.targetProjects(excluding: ""),
-                    onSave: viewModel.saveEntryDraft
+                    onSave: viewModel.saveEntryDraft,
+                    failureMessage: { viewModel.bannerMessage }
                 )
             }
         }
@@ -136,7 +140,8 @@ struct MainWindowView: View {
                 ProjectMigrationSheet(
                     state: deletionBinding,
                     targets: viewModel.targetProjects(excluding: deletionBinding.wrappedValue.project.id),
-                    onConfirm: viewModel.confirmDeleteProject
+                    onConfirm: viewModel.confirmDeleteProject,
+                    failureMessage: { viewModel.bannerMessage }
                 )
             }
         }
@@ -165,101 +170,112 @@ struct MainWindowView: View {
         ZStack {
             segmentedControl
 
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: Design.Space.sm) {
                 contextSwitcherPill
 
                 Spacer(minLength: 0)
 
                 headerSyncCapsule
 
-                PPActionButton("参考窗口", systemImage: "rectangle.split.2x1", variant: .secondary, size: .compact) {
+                PPActionButton("参考窗口", systemImage: "rectangle.split.2x1", variant: .ghost) {
                     if isContextDropdownOpen {
                         closeContextDropdownImmediately()
                     }
                     viewModel.openReferenceWindow()
                 }
+                .fixedSize()
                 .help("打开参考窗口 (⌘⇧N)")
             }
+            // 只给左右两侧留边；分段控件不受红绿灯留位影响，始终对准窗口中线。
+            .padding(.leading, WindowChrome.trafficLightInset)
+            .padding(.trailing, Design.Space.lg)
         }
-        .padding(.horizontal, Design.Space.lg)
         .frame(height: Constants.Layout.headerHeight)
-        .background(
+        .background(headerBackground)
+        .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Constants.VisualStyle.surface)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if isContextDropdownOpen {
-                        closeContextDropdownImmediately()
-                    }
-                }
-                .overlay(
-                    Rectangle()
-                        .fill(Constants.VisualStyle.divider)
-                        .frame(height: Constants.Layout.hairline),
-                    alignment: .bottom
-                )
-        )
+                .fill(Constants.VisualStyle.divider)
+                .frame(height: Constants.Layout.hairline)
+        }
     }
 
+    /// 只在下拉打开时才挂点击手势：手势会截走鼠标按下事件，常驻的话顶栏空白处就拖不动窗口了。
+    @ViewBuilder
+    private var headerBackground: some View {
+        if isContextDropdownOpen {
+            Constants.VisualStyle.surface
+                .contentShape(Rectangle())
+                .onTapGesture { closeContextDropdownImmediately() }
+        } else {
+            Constants.VisualStyle.surface
+        }
+    }
+
+    @ViewBuilder
     private var headerSyncCapsule: some View {
+        if viewModel.syncBadgeState == .unconfigured {
+            // 没配置同步的人不需要一直看到一个「未配置」状态，只留入口。
+            QuietIconButton(systemImage: "cloud", help: "前往设置配置多设备云端同步") {
+                openSyncSettings()
+            }
+        } else {
+            configuredSyncCapsule
+        }
+    }
+
+    private func openSyncSettings() {
+        if isContextDropdownOpen {
+            closeContextDropdownImmediately()
+        }
+        viewModel.selectedTab = .settings
+        viewModel.selectedSettingsArea = .preferences
+    }
+
+    private var configuredSyncCapsule: some View {
         HStack(spacing: 1) {
             Button {
                 if isContextDropdownOpen {
                     closeContextDropdownImmediately()
                 }
-                if viewModel.syncBadgeState == .unconfigured {
-                    viewModel.selectedTab = .settings
-                    viewModel.selectedSettingsArea = .preferences
-                } else {
-                    viewModel.syncCloudNow()
-                }
+                viewModel.syncCloudNow()
             } label: {
                 SyncStatusBadge(state: viewModel.syncBadgeState, compact: true)
             }
             .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-            .help(
-                viewModel.syncBadgeState == .unconfigured
-                    ? "前往设置配置多设备云端同步"
-                    : "点击立即执行智能双向同步（先拉取云端合并，再推送本地变更）"
-            )
+            .help("点击立即执行智能双向同步（先拉取云端合并，再推送本地变更）")
             .contextMenu {
-                if viewModel.syncBadgeState != .unconfigured {
-                    Button("立即双向同步") {
-                        viewModel.syncCloudNow()
-                    }
-                    Button("仅拉取云端合并到本地") {
-                        viewModel.pullCloudOnly()
-                    }
-                    Divider()
+                Button("立即双向同步") {
+                    viewModel.syncCloudNow()
                 }
+                Button("仅拉取云端合并到本地") {
+                    viewModel.pullCloudOnly()
+                }
+                Divider()
                 Button("打开同步设置") {
-                    viewModel.selectedTab = .settings
-                    viewModel.selectedSettingsArea = .preferences
+                    openSyncSettings()
                 }
             }
 
-            if viewModel.syncBadgeState != .unconfigured {
-                Button {
-                    if isContextDropdownOpen {
-                        closeContextDropdownImmediately()
-                    }
-                    isSyncPopoverOpen.toggle()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.icon(.nano, weight: .semibold))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        .frame(width: 18, height: 22)
-                        .hoverHighlight(cornerRadius: 5)
-                        .roundedHitTarget(cornerRadius: 5)
+            Button {
+                if isContextDropdownOpen {
+                    closeContextDropdownImmediately()
                 }
-                .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
-                .help("查看同步详情与模式")
-                .popover(isPresented: Binding(
-                    get: { isSyncPopoverOpen },
-                    set: { isSyncPopoverOpen = $0 }
-                ), arrowEdge: .bottom) {
-                    headerSyncPopover
-                }
+                isSyncPopoverOpen.toggle()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.icon(.micro, weight: .semibold))
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .frame(width: 20, height: Constants.Layout.compactControlHeight)
+                    .hoverHighlight(cornerRadius: 6)
+                    .roundedHitTarget(cornerRadius: 6)
+            }
+            .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
+            .ppHelp("查看同步详情与模式")
+            .popover(isPresented: Binding(
+                get: { isSyncPopoverOpen },
+                set: { isSyncPopoverOpen = $0 }
+            ), arrowEdge: .bottom) {
+                headerSyncPopover
             }
         }
     }
@@ -317,13 +333,12 @@ struct MainWindowView: View {
                 }
                 PPActionButton("打开设置", systemImage: "slider.horizontal.3", variant: .secondary, size: .compact) {
                     isSyncPopoverOpen = false
-                    viewModel.selectedTab = .settings
-                    viewModel.selectedSettingsArea = .preferences
+                    openSyncSettings()
                 }
             }
         }
         .padding(Design.Space.xl)
-        .frame(width: 310)
+        .frame(width: 340)
         .background(Constants.VisualStyle.surfaceRaised)
     }
 
@@ -346,36 +361,30 @@ struct MainWindowView: View {
             isContextDropdownOpen.toggle()
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "scope")
-                    .font(.icon(.micro, weight: .semibold))
-                    .foregroundStyle(Constants.VisualStyle.accent)
-                Text("当前面板：\(viewModel.projectName(for: viewModel.currentProjectId))")
+                Text("当前面板")
+                    .font(.ui(.caption))
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                Text(viewModel.projectName(for: viewModel.currentProjectId))
                     .font(.ui(.caption, weight: .medium))
-                    .foregroundStyle(isContextDropdownOpen ? Constants.VisualStyle.text : Constants.VisualStyle.textSecondary)
+                    .foregroundStyle(Constants.VisualStyle.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 168, alignment: .leading)
+                    .frame(maxWidth: 140, alignment: .leading)
                 Image(systemName: isContextDropdownOpen ? "chevron.up" : "chevron.down")
                     .font(.icon(.micro, weight: .semibold))
-                    .foregroundStyle(isContextDropdownOpen ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
             }
             .padding(.horizontal, 8)
-            .frame(height: 24)
+            .frame(height: Constants.Layout.compactControlHeight)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isContextDropdownOpen ? Constants.VisualStyle.surfaceHover : Constants.VisualStyle.tintSubtle)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(
-                        isContextDropdownOpen ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border,
-                        lineWidth: Constants.Layout.hairline
-                    )
+                    .fill(isContextDropdownOpen ? Constants.VisualStyle.surfaceActive : Constants.VisualStyle.tintSubtle)
             )
             .hoverHighlight(cornerRadius: 6, isEnabled: !isContextDropdownOpen)
             .roundedHitTarget(cornerRadius: 6)
         }
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
+        .fixedSize()
         .help("点击切换当前快捷面板分组")
     }
 
@@ -401,7 +410,7 @@ struct MainWindowView: View {
 
                     if !viewModel.activeProjects.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
-                            dropdownSectionTitle("具体项目")
+                            dropdownSectionTitle("项目")
                             ForEach(viewModel.activeProjects) { project in
                                 contextDropdownRow(for: project, iconName: project.effectiveIconName)
                             }
@@ -417,30 +426,23 @@ struct MainWindowView: View {
                 .fill(Constants.VisualStyle.divider)
                 .frame(height: Constants.Layout.hairline)
 
-            HStack(spacing: 4) {
-                Image(systemName: "hand.point.up.left")
-                    .font(.icon(.micro))
-                Text("点击切换当前快捷面板分组")
-                    .font(.ui(.micro))
-            }
-            .foregroundStyle(Constants.VisualStyle.textTertiary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            Text("快捷面板打开时默认显示这个分组")
+                .font(.ui(.micro))
+                .foregroundStyle(Constants.VisualStyle.textTertiary)
+                .padding(.horizontal, Design.Space.xl)
+                .padding(.vertical, Design.Space.md)
         }
-        .frame(width: 244)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Constants.VisualStyle.surfaceRaised)
-        )
-        .themedShadow(.popover, cornerRadius: 9)
+        .frame(width: 256)
+        .themedShadow(.popover, cornerRadius: Design.cardCornerRadius)
     }
 
     private func dropdownSectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.ui(.micro, weight: .semibold))
             .foregroundStyle(Constants.VisualStyle.textTertiary)
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
+            .padding(.horizontal, Design.Space.md)
+            .padding(.top, Design.Space.xs)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func contextDropdownRow(for project: Project, iconName: String) -> some View {
@@ -460,53 +462,18 @@ struct MainWindowView: View {
     }
 
     private var segmentedControl: some View {
-        HStack(spacing: 2) {
-            ForEach(segments, id: \.tab) { segment in
-                segmentButton(title: segment.title, tab: segment.tab)
-            }
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Constants.VisualStyle.inputFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
-    }
-
-    private var segments: [(tab: MainWindowViewModel.Tab, title: String)] {
-        [
-            (.library, "内容库"),
-            (.settings, "设置")
-        ]
-    }
-
-    private func segmentButton(title: String, tab: MainWindowViewModel.Tab) -> some View {
-        let isActive = viewModel.selectedTab == tab
-        return Button {
+        PPSegmentedPicker(
+            options: [
+                .init(value: MainWindowViewModel.Tab.library, title: "内容库"),
+                .init(value: MainWindowViewModel.Tab.settings, title: "设置"),
+            ],
+            selection: viewModel.selectedTab
+        ) { tab in
             if isContextDropdownOpen {
                 closeContextDropdownImmediately()
             }
             viewModel.selectedTab = tab
-        } label: {
-            Text(title)
-                .font(.ui(.body, weight: .medium))
-                .foregroundStyle(isActive ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
-                .padding(.horizontal, 14)
-                .frame(height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isActive ? Constants.VisualStyle.segmentActiveFill : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(isActive ? Constants.VisualStyle.border : Color.clear, lineWidth: Constants.Layout.hairline)
-                )
-                .roundedHitTarget(cornerRadius: 5)
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Binding helpers
@@ -547,8 +514,21 @@ struct MainWindowView: View {
 private struct ProjectEditorSheet: View {
     @Binding var draft: MainWindowViewModel.ProjectDraft
     let onSave: () -> Bool
+    /// 主窗口顶部的提示条被弹窗挡住，失败原因要显示在弹窗自己的底栏里。
+    let failureMessage: () -> String?
+    private let _errorMessage = SwiftUI.State<String?>(initialValue: nil)
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isNameFocused: Bool
+
+    init(
+        draft: Binding<MainWindowViewModel.ProjectDraft>,
+        onSave: @escaping () -> Bool,
+        failureMessage: @escaping () -> String?
+    ) {
+        _draft = draft
+        self.onSave = onSave
+        self.failureMessage = failureMessage
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -567,10 +547,13 @@ private struct ProjectEditorSheet: View {
                 }
 
                 SheetField(label: "名称") {
-                    TextField(draft.groupKind == .category ? "如：开发、写作" : "如：PromptPanel 2.0", text: $draft.name)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.ui(.title))
+                    TextField(
+                        "名称",
+                        text: $draft.name,
+                        prompt: Text(draft.groupKind == .category ? "如：开发、写作" : "如：PromptPanel 2.0")
+                    )
                         .focused($isNameFocused)
+                        .sheetInput(isFocused: isNameFocused)
                 }
             }
             .padding(.horizontal, 18)
@@ -579,11 +562,13 @@ private struct ProjectEditorSheet: View {
             SheetActionFooter(
                 primaryTitle: "保存",
                 canSubmit: isProjectDraftValid,
+                message: _errorMessage.wrappedValue,
                 onCancel: { dismiss() },
                 onPrimary: saveAndDismiss
             )
         }
         .frame(width: 420)
+        .background(Constants.VisualStyle.surfaceRaised)
         .onAppear { isNameFocused = true }
     }
 
@@ -595,6 +580,8 @@ private struct ProjectEditorSheet: View {
         guard isProjectDraftValid else { return }
         if onSave() {
             dismiss()
+        } else {
+            _errorMessage.wrappedValue = failureMessage()
         }
     }
 }
@@ -603,12 +590,29 @@ private struct EntryEditorSheet: View {
     @Binding var draft: MainWindowViewModel.EntryDraft
     let projects: [Project]
     let onSave: () -> Bool
+    /// 主窗口顶部的提示条被弹窗挡住，失败原因要显示在弹窗自己的底栏里。
+    let failureMessage: () -> String?
+    private let _errorMessage = SwiftUI.State<String?>(initialValue: nil)
+    private let _isConfirmingDiscard = SwiftUI.State(initialValue: false)
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: FocusedField?
 
     private enum FocusedField: Hashable {
         case title
+        case tags
         case content
+    }
+
+    init(
+        draft: Binding<MainWindowViewModel.EntryDraft>,
+        projects: [Project],
+        onSave: @escaping () -> Bool,
+        failureMessage: @escaping () -> String?
+    ) {
+        _draft = draft
+        self.projects = projects
+        self.onSave = onSave
+        self.failureMessage = failureMessage
     }
 
     var body: some View {
@@ -617,10 +621,9 @@ private struct EntryEditorSheet: View {
 
             VStack(alignment: .leading, spacing: Design.Space.lg) {
                 SheetField(label: "标题") {
-                    TextField("输入标题（留空自动取首行）", text: $draft.title)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.ui(.title))
+                    TextField("标题", text: $draft.title, prompt: Text("输入标题（留空自动取首行）"))
                         .focused($focusedField, equals: .title)
+                        .sheetInput(isFocused: focusedField == .title)
                 }
 
                 HStack(alignment: .bottom, spacing: Design.Space.lg) {
@@ -657,9 +660,9 @@ private struct EntryEditorSheet: View {
                 }
 
                 SheetField(label: "标签") {
-                    TextField("多个标签用逗号分隔（单标签不超过 10 字）", text: $draft.tagsText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.ui(.title))
+                    TextField("标签", text: $draft.tagsText, prompt: Text("多个标签用逗号分隔（单标签不超过 10 字）"))
+                        .focused($focusedField, equals: .tags)
+                        .sheetInput(isFocused: focusedField == .tags)
                 }
 
                 contentEditor
@@ -670,11 +673,18 @@ private struct EntryEditorSheet: View {
             SheetActionFooter(
                 primaryTitle: "保存",
                 canSubmit: isEntryDraftValid,
-                onCancel: { dismiss() },
+                message: _errorMessage.wrappedValue,
+                onCancel: cancelOrConfirmDiscard,
                 onPrimary: saveAndDismiss
             )
         }
         .frame(width: 620)
+        .background(Constants.VisualStyle.surfaceRaised)
+        .interactiveDismissDisabled(draft.hasUnsavedChanges)
+        .alert("放弃未保存的内容？", isPresented: _isConfirmingDiscard.projectedValue) {
+            Button("放弃", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        }
         .onAppear {
             focusedField = .content
         }
@@ -686,25 +696,26 @@ private struct EntryEditorSheet: View {
                 SheetFieldLabel(text: "内容")
                 Spacer(minLength: 0)
                 Text("\(draft.content.count) 字")
-                    .font(.ui(.caption, weight: .medium, mono: true))
-                    .foregroundStyle(Constants.VisualStyle.textQuaternary)
+                    .font(.ui(.caption))
+                    .monospacedDigit()
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
             }
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $draft.content)
                     .font(.ui(.title))
                     .scrollContentBackground(.hidden)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 3)
                     .padding(.vertical, 6)
-                    .background(Constants.VisualStyle.surface)
                     .focused($focusedField, equals: .content)
 
                 if draft.content.isEmpty {
                     Text("粘贴或输入要记录/执行的内容")
                         .font(.ui(.title))
-                        .foregroundStyle(Constants.VisualStyle.textQuaternary)
+                        // 与上面几个输入框的系统占位色一致。
+                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
                         // NSTextView adds 5pt default lineFragmentPadding inside TextEditor.
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 6)
                         .allowsHitTesting(false)
                 }
@@ -713,28 +724,39 @@ private struct EntryEditorSheet: View {
             // where the height actually matters.
             .frame(height: 264)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Constants.VisualStyle.surface)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Constants.VisualStyle.inputFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(contentBorderColor, lineWidth: focusedField == .content ? 1 : 0.5)
             )
         }
     }
 
     private var contentBorderColor: Color {
-        focusedField == .content ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.borderStrong
+        focusedField == .content ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border
     }
 
     private var isEntryDraftValid: Bool {
         draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 
+    /// Esc 和「取消」都会走到这里；写了内容就先确认，避免误按一下丢掉整篇。
+    private func cancelOrConfirmDiscard() {
+        if draft.hasUnsavedChanges {
+            _isConfirmingDiscard.wrappedValue = true
+        } else {
+            dismiss()
+        }
+    }
+
     private func saveAndDismiss() {
         guard isEntryDraftValid else { return }
         if onSave() {
             dismiss()
+        } else {
+            _errorMessage.wrappedValue = failureMessage()
         }
     }
 }
@@ -743,46 +765,77 @@ private struct ProjectMigrationSheet: View {
     @Binding var state: MainWindowViewModel.ProjectDeletionState
     let targets: [Project]
     let onConfirm: () -> Bool
+    /// 主窗口顶部的提示条被弹窗挡住，失败原因要显示在弹窗自己的底栏里。
+    let failureMessage: () -> String?
+    private let _errorMessage = SwiftUI.State<String?>(initialValue: nil)
     @Environment(\.dismiss) private var dismiss
+
+    init(
+        state: Binding<MainWindowViewModel.ProjectDeletionState>,
+        targets: [Project],
+        onConfirm: @escaping () -> Bool,
+        failureMessage: @escaping () -> String?
+    ) {
+        _state = state
+        self.targets = targets
+        self.onConfirm = onConfirm
+        self.failureMessage = failureMessage
+    }
+
+    private var needsMigration: Bool { state.entryCount > 0 }
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: "删除前先迁移词条")
+            SheetHeader(title: needsMigration ? "删除前先迁移词条" : "删除分组")
 
             VStack(alignment: .leading, spacing: Design.Space.lg) {
-                Text("项目 “\(state.project.name)” 下还有 \(state.entryCount) 条词条，必须先迁移到其他项目。")
+                Text(
+                    needsMigration
+                        ? "“\(state.project.name)” 下还有 \(state.entryCount) 条词条，必须先迁移到其他分组。"
+                        : "“\(state.project.name)” 是空分组，删除后不影响任何词条。"
+                )
                     .font(.ui(.title))
                     .foregroundStyle(Constants.VisualStyle.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                SheetField(label: "迁移到") {
-                    Picker("", selection: $state.targetProjectId) {
-                        ForEach(targets) { project in
-                            Text(project.name).tag(project.id)
+                if needsMigration {
+                    SheetField(label: "迁移到") {
+                        Picker("", selection: $state.targetProjectId) {
+                            ForEach(targets) { project in
+                                Text(project.name).tag(project.id)
+                            }
                         }
+                        .labelsHidden()
+                        .fixedSize()
                     }
-                    .labelsHidden()
-                    .fixedSize()
                 }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, Design.Space.xl)
 
             SheetActionFooter(
-                primaryTitle: "迁移并删除",
+                primaryTitle: needsMigration ? "迁移并删除" : "删除",
                 primaryRole: .destructive,
-                canSubmit: state.targetProjectId.isEmpty == false,
+                canSubmit: canConfirm,
+                message: _errorMessage.wrappedValue,
                 onCancel: { dismiss() },
                 onPrimary: confirmAndDismiss
             )
         }
         .frame(width: 460)
+        .background(Constants.VisualStyle.surfaceRaised)
+    }
+
+    private var canConfirm: Bool {
+        !needsMigration || !state.targetProjectId.isEmpty
     }
 
     private func confirmAndDismiss() {
-        guard state.targetProjectId.isEmpty == false else { return }
+        guard canConfirm else { return }
         if onConfirm() {
             dismiss()
+        } else {
+            _errorMessage.wrappedValue = failureMessage()
         }
     }
 }
@@ -797,14 +850,7 @@ private struct SheetHeader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)
             .padding(.top, Design.Space.xl)
-            .padding(.bottom, Design.Space.lg)
-            .background(Constants.VisualStyle.surfaceRaised)
-            .overlay(
-                Rectangle()
-                    .fill(Constants.VisualStyle.divider)
-                    .frame(height: Constants.Layout.hairline),
-                alignment: .bottom
-            )
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -838,8 +884,8 @@ private struct SheetFieldLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.ui(.title, weight: .semibold))
-            .foregroundStyle(Constants.VisualStyle.text)
+            .font(.ui(.caption, weight: .medium))
+            .foregroundStyle(Constants.VisualStyle.textSecondary)
     }
 }
 
@@ -856,19 +902,21 @@ private struct SheetActionFooter: View {
             if let message {
                 Text(message)
                     .font(.ui(.body))
-                    .foregroundStyle(Constants.VisualStyle.textSecondary)
-                    .lineLimit(1)
+                    .foregroundStyle(Constants.VisualStyle.danger)
+                    .lineLimit(2)
             }
 
             Spacer(minLength: 0)
 
-            Button("取消", action: onCancel)
-                .keyboardShortcut(.cancelAction)
-                .frame(minWidth: 72)
+            Button(action: onCancel) {
+                Text("取消")
+                    .frame(minWidth: 56)
+            }
+            .keyboardShortcut(.cancelAction)
 
             Button(role: primaryRole, action: onPrimary) {
                 Text(primaryTitle)
-                    .frame(minWidth: 72)
+                    .frame(minWidth: 56)
             }
             .keyboardShortcut(.defaultAction)
             .buttonStyle(.borderedProminent)
@@ -931,7 +979,8 @@ private struct ContextDropdownRow: View {
                 Spacer(minLength: 4)
 
                 Text("\(entryCount)")
-                    .font(.ui(.micro, mono: true))
+                    .font(.ui(.micro))
+                    .monospacedDigit()
                     .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
 
                 if isActive {
@@ -941,20 +990,13 @@ private struct ContextDropdownRow: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 26)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
                         isActive
                             ? Constants.VisualStyle.accentDim
                             : (isHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(
-                        isActive ? Constants.VisualStyle.accent.opacity(0.3) : Color.clear,
-                        lineWidth: Constants.Layout.hairline
                     )
             )
             .roundedHitTarget(cornerRadius: 6)

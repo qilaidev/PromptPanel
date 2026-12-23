@@ -392,6 +392,11 @@ final class ExecuteService {
 
         if hasSettled() {
             try? await Task.sleep(nanoseconds: UInt64(Constants.targetAppPasteSettleDelayMs) * 1_000_000)
+            // 最多等 150 ms 让热键的修饰键松开；放在最后一次读取前台应用之前，
+            // 这样等待期间用户切走时会被识别出来，而不是把内容贴进别的应用。
+            for _ in 0..<15 where PasteService.arePhysicalModifiersHeld() {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
             observedBundleId = currentFrontApplicationProvider()
         }
 

@@ -108,9 +108,10 @@ final class ProjectRepository: @unchecked Sendable {
     /// Update an existing project.
     func update(_ project: Project) throws {
         var updated = project
-        let now = Date()
-        updated.updatedAt = now
         try dbQueue.write { db in
+            let previous = try Project.fetchOne(db, key: project.id)
+            let now = EntryRepository.nextUpdatedAt(after: previous?.updatedAt)
+            updated.updatedAt = now
             try updated.update(db)
             try EntryRepository.incrementLocalMutationSeq(in: db, now: now)
         }
@@ -127,7 +128,7 @@ final class ProjectRepository: @unchecked Sendable {
                 throw RepositoryError.cannotRenameSystemProject
             }
             let validatedName = try Self.ensureUniqueActiveName(newName, excludingId: id, in: db)
-            let now = Date()
+            let now = EntryRepository.nextUpdatedAt(after: project.updatedAt)
             project.name = validatedName
             if let groupKind {
                 project.groupKind = groupKind
@@ -148,7 +149,7 @@ final class ProjectRepository: @unchecked Sendable {
             guard !project.isSystemProtected else {
                 throw RepositoryError.cannotArchiveSystemProject
             }
-            let now = Date()
+            let now = EntryRepository.nextUpdatedAt(after: project.updatedAt)
             project.isArchived = isArchived
             project.updatedAt = now
             try project.update(db)
@@ -166,7 +167,7 @@ final class ProjectRepository: @unchecked Sendable {
             guard !project.isSystemProtected else {
                 throw RepositoryError.cannotModifySystemProjectKind
             }
-            let now = Date()
+            let now = EntryRepository.nextUpdatedAt(after: project.updatedAt)
             project.groupKind = groupKind
             if groupKind == .category {
                 project.isArchived = false
@@ -193,7 +194,7 @@ final class ProjectRepository: @unchecked Sendable {
             guard count == 0 else {
                 throw RepositoryError.projectNotEmpty(count: count)
             }
-            let now = Date()
+            let now = EntryRepository.nextUpdatedAt(after: project.updatedAt)
             project.deletedAt = now
             project.updatedAt = now
             try project.update(db)
@@ -222,10 +223,10 @@ final class ProjectRepository: @unchecked Sendable {
             }
 
             // Migrate active entries
-            let now = Date()
+            let now = EntryRepository.nextUpdatedAt(after: source.updatedAt)
             try db.execute(
-                sql: "UPDATE entries SET project_id = ?, updated_at = ? WHERE project_id = ? AND deleted_at IS NULL",
-                arguments: [target.id, now, fromId]
+                sql: "UPDATE entries SET project_id = ?, updated_at = \(EntryRepository.nextUpdatedAtSQL) WHERE project_id = ? AND deleted_at IS NULL",
+                arguments: [target.id, now, now, fromId]
             )
 
             // Soft-delete source project so tombstones sync cleanly across devices

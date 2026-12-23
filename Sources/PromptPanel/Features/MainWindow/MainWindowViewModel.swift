@@ -130,6 +130,7 @@ final class MainWindowViewModel: ObservableObject {
         case saving
         case saved
         case invalid
+        case failed
     }
 
     static let inlineAutoSaveDebounceMs: Int = 900
@@ -160,6 +161,20 @@ final class MainWindowViewModel: ObservableObject {
             self.isPinned = existingEntry?.isPinned ?? false
             self.sortOrder = existingEntry?.sortOrder ?? 0
             self.tagsText = (existingEntry?.tags ?? []).joined(separator: ", ")
+        }
+
+        /// 是否有值得在关闭前确认的内容。
+        var hasUnsavedChanges: Bool {
+            let baseline = existingEntry
+            if baseline == nil {
+                return !(title + content + tagsText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return title != baseline?.title
+                || content != baseline?.content
+                || projectId != baseline?.projectId
+                || type != baseline?.type
+                || isPinned != baseline?.isPinned
+                || parsedTags != (baseline?.tags ?? [])
         }
 
         var parsedTags: [String] {
@@ -327,6 +342,9 @@ final class MainWindowViewModel: ObservableObject {
     private var pendingInlineAutoSaveWorkItem: DispatchWorkItem?
     private var isSyncingInlineDraftProgrammatically = false
     private var inlineSessionVersionedEntryId: String?
+    /// 编辑区内容所基于的入库版本。是否“有未保存修改”必须和它比，而不是和列表里的最新值比：
+    /// 否则后台同步更新了词条，会被误判成用户在打字，切走时旧草稿就会覆盖新内容。
+    private var inlineBaseline: Entry?
     private var lastInlineVersionSnapshotAtByEntryId: [String: Date] = [:]
     static let maxInlineVersionSnapshotCacheCount = 200
     private var suppressSelfEntriesReloadCount: Int = 0
@@ -388,7 +406,18 @@ final class MainWindowViewModel: ObservableObject {
     /// Non-nil while a maintenance action (backup / export / import / diagnostics)
     /// is running off the main thread. Drives the busy row in the settings tab and
     /// blocks a second action from starting on top of the first.
-    @Published private(set) var activeMaintenanceTask: String?
+    @Published private(set) var activeMaintenanceTask: String? {
+        didSet {
+            // 任务进行中设置的提示不会启动自动消失计时；任务结束时补上，否则它会一直挂在顶部。
+            if activeMaintenanceTask == nil, oldValue != nil {
+                scheduleBannerAutoDismiss()
+            }
+        }
+    }
+    /// 参考词库窗口是否打开。关闭时不必为它反复加载全部词条。
+    var isReferenceWindowVisible = false
+    /// 等待用户确认清理的已完成词条 id，取自点击时界面上实际列出的范围。
+    @Published var pendingClearCompletedIds: [String]?
     @Published var isPanelPinned: Bool = false
     @Published var panelShowFooter: Bool = true
     @Published var panelCompactRows: Bool = false
@@ -398,20 +427,21 @@ final class MainWindowViewModel: ObservableObject {
     @Published var cloudSyncEndpoint: String = "" {
         didSet {
             guard !isHydratingCloudSyncState, oldValue != cloudSyncEndpoint else { return }
-            isSyncAuthPaused = false
-            lastSyncErrorMessage = nil
             recomputeSyncBadgeState()
-            scheduleCloudSyncSettingsAutoPersist()
         }
     }
     @Published var cloudSyncApiKey: String = "" {
         didSet {
             guard !isHydratingCloudSyncState, oldValue != cloudSyncApiKey else { return }
-            isSyncAuthPaused = false
-            lastSyncErrorMessage = nil
             recomputeSyncBadgeState()
-            scheduleCloudSyncSettingsAutoPersist()
         }
+    }
+    /// 已保存、后台同步实际使用的地址与令牌。输入框里的内容点「保存配置」之后才会写到这里，
+    /// 否则打字打到一半就会拿着残缺的地址或令牌去连服务器。
+    @Published private(set) var savedCloudSyncEndpoint: String = ""
+    @Published private(set) var savedCloudSyncApiKey: String = ""
+    var hasUnsavedCloudSyncConfig: Bool {
+        cloudSyncEndpoint != savedCloudSyncEndpoint || cloudSyncApiKey != savedCloudSyncApiKey
     }
     @Published var isShowingMobilePairingQR: Bool = false
     @Published private(set) var cloudSyncLastStatus: String = "尚未执行云端同步"
@@ -428,7 +458,6 @@ final class MainWindowViewModel: ObservableObject {
     @Published private(set) var lastSyncErrorMessage: String? = nil
     var onSyncBadgeStateChanged: ((SyncBadgeState) -> Void)?
     private var pendingAutoCloudSyncWorkItem: DispatchWorkItem?
-    private var pendingCloudSyncSettingsPersistWorkItem: DispatchWorkItem?
     private var autoCloudSyncPollTimer: DispatchSourceTimer?
     private var activeCloudSyncTask: Task<Void, Never>?
     private var activeConnectionTestTask: Task<Void, Never>?
@@ -530,7 +559,7 @@ final class MainWindowViewModel: ObservableObject {
         }
         self.autoUpdateEnabled = (try? settingsRepository.isAutoUpdateEnabled()) ?? false
         refreshUpdaterStatus()
-        refreshCloudSyncState()
+        loadCloudSyncConfiguration()
         updateAutoCloudSyncPollTimer()
 
         observeChanges()
@@ -547,7 +576,6 @@ final class MainWindowViewModel: ObservableObject {
         pendingVersionRefreshWorkItem?.cancel()
         pendingInlineAutoSaveWorkItem?.cancel()
         pendingAutoCloudSyncWorkItem?.cancel()
-        pendingCloudSyncSettingsPersistWorkItem?.cancel()
         autoCloudSyncPollTimer?.cancel()
         activeCloudSyncTask?.cancel()
         activeConnectionTestTask?.cancel()
@@ -747,19 +775,20 @@ final class MainWindowViewModel: ObservableObject {
         projectNamesById[entry.projectId]
     }
 
+    private func matchesActiveFilters(_ entry: Entry) -> Bool {
+        if let kind = entryKindFilter, entry.type != kind {
+            return false
+        }
+        if let tag = entryTagFilter,
+           !entry.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+            return false
+        }
+        return true
+    }
+
     private func sortedVisibleEntries() -> [Entry] {
-        let filtered: [Entry] = entries.filter { entry in
-            if hideCompletedEntries && entry.isCompleted {
-                return false
-            }
-            if let kind = entryKindFilter, entry.type != kind {
-                return false
-            }
-            if let tag = entryTagFilter,
-               !entry.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
-                return false
-            }
-            return true
+        let filtered = entries.filter { entry in
+            !(hideCompletedEntries && entry.isCompleted) && matchesActiveFilters(entry)
         }
         return filtered.sorted { lhs, rhs in
             if lhs.isCompleted != rhs.isCompleted {
@@ -799,23 +828,28 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     private func refreshDisplayedEntries() {
+        let previousIndex = displayedEntries.firstIndex { $0.id == selectedEntryId }
         displayedEntries = sortedVisibleEntries()
         if let selectedEntryId, displayedEntries.contains(where: { $0.id == selectedEntryId }) == false {
-            self.selectedEntryId = displayedEntries.first?.id
+            self.selectedEntryId = neighborEntryId(at: previousIndex)
         } else if selectedEntryId == nil {
             selectedEntryId = displayedEntries.first?.id
         }
         if let entry = selectedEntry {
-            let isSameEntry = inlineDraftEntryId == entry.id
-            let hasLiveTyping = isSameEntry && (
-                hasUnsavedInlineChanges(for: entry)
-                || inlineAutoSaveState == .pending
-                || inlineAutoSaveState == .saving
-                || inlineAutoSaveState == .invalid
-            )
-            syncInlineDraft(with: entry, force: !hasLiveTyping, preserveSavedState: isSameEntry)
+            syncInlineDraft(with: entry)
         }
         refreshSelectedEntryVersions()
+        refreshReferenceEntriesIfVisible()
+    }
+
+    /// 选中的词条被删除或移走后，停在原来的位置附近，而不是跳回列表顶部。
+    private func neighborEntryId(at previousIndex: Int?) -> String? {
+        guard let previousIndex, !displayedEntries.isEmpty else { return displayedEntries.first?.id }
+        return displayedEntries[min(previousIndex, displayedEntries.count - 1)].id
+    }
+
+    private func refreshReferenceEntriesIfVisible() {
+        guard isReferenceWindowVisible else { return }
         refreshReferenceEntries()
     }
 
@@ -833,7 +867,11 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func syncInlineDraft(with entry: Entry, force: Bool = false, preserveSavedState: Bool = false) {
-        guard force || inlineSession.entryId != entry.id else { return }
+        guard force || inlineSession.entryId != entry.id else {
+            rebaseInlineDraft(onto: entry)
+            return
+        }
+        defer { inlineBaseline = entry }
         let isSwitchingEntry = inlineSession.entryId != entry.id
         if isSwitchingEntry {
             pendingInlineAutoSaveWorkItem?.cancel()
@@ -884,8 +922,52 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func handleInlineFieldEdit() {
-        handleInlineDraftFieldMutation()
+    /// 词条在别处被更新后，把编辑区换到新版本上：用户没动过的字段跟着更新，正在改的字段保持原样。
+    private func rebaseInlineDraft(onto latest: Entry) {
+        guard inlineSession.entryId == latest.id else { return }
+        let base = inlineBaseline?.id == latest.id ? inlineBaseline ?? latest : latest
+        // 列表可能还是保存之前加载的旧快照，不能拿它回退编辑区。
+        guard latest.updatedAt.timeIntervalSince(base.updatedAt) > -0.0005 else { return }
+        isSyncingInlineDraftProgrammatically = true
+        defer { isSyncingInlineDraftProgrammatically = false }
+
+        func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let draftTitle = trimmed(inlineSession.title)
+        if draftTitle == trimmed(base.title), draftTitle != trimmed(latest.title) {
+            inlineSession.title = latest.title
+        }
+        if inlineSession.content == base.content, base.content != latest.content {
+            inlineSession.content = latest.content
+        }
+        let draftTags = Self.parseNormalizedInlineTags(from: inlineSession.tagsText)
+        if draftTags == base.tags, base.tags != latest.tags {
+            inlineSession.tagsText = latest.tags.joined(separator: ", ")
+        }
+        if inlineSession.projectId == base.projectId, base.projectId != latest.projectId {
+            inlineSession.projectId = latest.projectId
+        }
+        if inlineSession.type == base.type, base.type != latest.type {
+            inlineSession.type = latest.type
+        }
+        if inlineSession.isPinned == base.isPinned, base.isPinned != latest.isPinned {
+            inlineSession.isPinned = latest.isPinned
+        }
+        if inlineSession.isCompleted == base.isCompleted, base.isCompleted != latest.isCompleted {
+            inlineSession.isCompleted = latest.isCompleted
+        }
+        inlineBaseline = latest
+        if !hasUnsavedInlineChanges(for: latest), inlineAutoSaveState != .saved, inlineAutoSaveState != .idle {
+            inlineAutoSaveState = .idle
+        }
+    }
+
+    /// 保存前取数据库里的最新版本并合并到编辑区，保证只写回用户真正改过的字段。
+    private func entryForInlineSave(id: String) -> Entry? {
+        guard let latest = try? entryRepository.fetchById(id) else {
+            return entries.first(where: { $0.id == id })
+        }
+        rebaseInlineDraft(onto: latest)
+        return latest
     }
 
     func flushPendingInlineChangesIfNeeded(forEntryId targetId: String? = nil) {
@@ -937,8 +1019,7 @@ final class MainWindowViewModel: ObservableObject {
     private func performDebouncedInlineAutoSave(forEntryId targetEntryId: String) {
         pendingInlineAutoSaveWorkItem = nil
         guard inlineDraftEntryId == targetEntryId,
-              let entry = entries.first(where: { $0.id == targetEntryId })
-                  ?? (try? entryRepository.fetchById(targetEntryId)),
+              let entry = entryForInlineSave(id: targetEntryId),
               hasUnsavedInlineChanges(for: entry) else {
             return
         }
@@ -947,14 +1028,15 @@ final class MainWindowViewModel: ObservableObject {
             inlineAutoSaveState = .invalid
             return
         }
+        // 只清空了标题多半是正要重新输入，先不保存；正文也改过时才用首行作标题入库。
+        // 两种情况都不往输入框里回填，免得和用户接下来的输入混在一起。
         let trimmedTitle = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = trimmedTitle.isEmpty
             ? Self.deriveEntryTitle(from: inlineDraftContent, fallback: entry.title)
             : trimmedTitle
-        if trimmedTitle.isEmpty {
-            isSyncingInlineDraftProgrammatically = true
-            inlineDraftTitle = effectiveTitle
-            isSyncingInlineDraftProgrammatically = false
+        if trimmedTitle.isEmpty, !hasUnsavedInlineChanges(for: entry, ignoringTitle: true) {
+            inlineAutoSaveState = .idle
+            return
         }
         inlineAutoSaveState = .saving
         _ = saveInlineEntry(
@@ -971,9 +1053,11 @@ final class MainWindowViewModel: ObservableObject {
         )
     }
 
-    func hasUnsavedInlineChanges(for entry: Entry) -> Bool {
+    func hasUnsavedInlineChanges(for entry: Entry, ignoringTitle: Bool = false) -> Bool {
         guard inlineDraftEntryId == entry.id else { return false }
-        let titleChanged = inlineDraftTitle != entry.title
+        let entry = inlineBaseline?.id == entry.id ? inlineBaseline ?? entry : entry
+        let titleChanged = !ignoringTitle
+            && inlineDraftTitle != entry.title
             && inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 != entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsedTags = Self.parseNormalizedInlineTags(from: inlineDraftTagsText)
@@ -997,6 +1081,7 @@ final class MainWindowViewModel: ObservableObject {
 
     func hasUnsavedInlineContentChanges(for entry: Entry) -> Bool {
         guard inlineDraftEntryId == entry.id else { return false }
+        let entry = inlineBaseline?.id == entry.id ? inlineBaseline ?? entry : entry
         let titleChanged = inlineDraftTitle != entry.title
             && inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 != entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1007,6 +1092,7 @@ final class MainWindowViewModel: ObservableObject {
     func commitInlineChanges(for entry: Entry) -> Bool {
         pendingInlineAutoSaveWorkItem?.cancel()
         pendingInlineAutoSaveWorkItem = nil
+        let entry = inlineDraftEntryId == entry.id ? entryForInlineSave(id: entry.id) ?? entry : entry
         let trimmedTitle = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = trimmedTitle.isEmpty
             ? Self.deriveEntryTitle(from: inlineDraftContent, fallback: entry.title)
@@ -1036,8 +1122,8 @@ final class MainWindowViewModel: ObservableObject {
         }
         guard !entryId.isEmpty,
               inlineDraftEntryId == entryId,
-              let entry = entries.first(where: { $0.id == entryId })
-                  ?? (try? entryRepository.fetchById(entryId)),
+              inlineBaseline.map({ hasUnsavedInlineChanges(for: $0) }) ?? true,
+              let entry = entryForInlineSave(id: entryId),
               hasUnsavedInlineChanges(for: entry) else {
             return true
         }
@@ -1442,16 +1528,11 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func togglePin(_ entry: Entry) {
-        var updated = flushAndResolveLatestEntry(entry)
-        updated.isPinned.toggle()
-        updated.updatedAt = Date()
+        let latest = flushAndResolveLatestEntry(entry)
         do {
-            try entryRepository.update(updated, recordVersion: false)
-            if inlineDraftEntryId == updated.id {
-                isSyncingInlineDraftProgrammatically = true
-                inlineDraftIsPinned = updated.isPinned
-                isSyncingInlineDraftProgrammatically = false
-            }
+            try entryRepository.setPinned(id: latest.id, isPinned: !latest.isPinned)
+            let updated = try entryRepository.fetchById(latest.id) ?? latest
+            rebaseInlineDraft(onto: updated)
             if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                 entries[idx] = updated
                 refreshEntryFacets()
@@ -1589,13 +1670,6 @@ final class MainWindowViewModel: ObservableObject {
         if let successMessage {
             bannerMessage = successMessage
         }
-    }
-
-    func hotkeySummary() -> String {
-        guard let shortcut = KeyboardShortcuts.Name.togglePanel.shortcut else {
-            return "未设置快捷键"
-        }
-        return shortcut.description
     }
 
     func refreshLogs() {
@@ -1859,12 +1933,15 @@ final class MainWindowViewModel: ObservableObject {
 
     // MARK: - Cloud Sync Actions
 
-    func refreshCloudSyncState() {
+    /// 从数据库和凭据存储载入同步配置。只在启动时调用：每次同步后都重读会反复访问钥匙串，
+    /// 还会把用户正在输入、尚未保存的地址冲掉。
+    private func loadCloudSyncConfiguration() {
         isHydratingCloudSyncState = true
         defer { isHydratingCloudSyncState = false }
         cloudSyncEnabled = (try? settingsRepository.isCloudSyncEnabled()) ?? false
         cloudSyncEndpoint = (try? settingsRepository.getCloudSyncEndpoint()) ?? ""
-        let apiKeyStatus = (try? settingsRepository.getCloudSyncApiKeyStatus()) ?? .missing
+        // 读取失败不等于没有设置过令牌，按“无法访问”处理，避免后续保存时误删。
+        let apiKeyStatus = (try? settingsRepository.getCloudSyncApiKeyStatus()) ?? .accessDenied
         switch apiKeyStatus {
         case .loaded(let secret):
             cloudSyncApiKey = secret
@@ -1880,6 +1957,12 @@ final class MainWindowViewModel: ObservableObject {
             lastSyncErrorMessage = "应用升级后系统钥匙串拒绝自动读取旧 Token，请重新粘贴访问令牌并保存"
             cloudSyncConnectionStatus = "凭据需重新确认"
         }
+        savedCloudSyncEndpoint = cloudSyncEndpoint
+        savedCloudSyncApiKey = cloudSyncApiKey
+        refreshCloudSyncState()
+    }
+
+    func refreshCloudSyncState() {
         if let status = try? cloudSyncService?.lastSyncStatus(), !status.isEmpty {
             cloudSyncLastStatus = status
         }
@@ -1893,7 +1976,7 @@ final class MainWindowViewModel: ObservableObject {
         } else {
             cloudRemoteRevision = lastSyncReport?.remoteRevision
         }
-        if cloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if savedCloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             cloudSyncConnectionStatus = "未配置同步地址"
             cloudSyncConnectionHealthy = nil
             isSyncAuthPaused = false
@@ -1956,25 +2039,11 @@ final class MainWindowViewModel: ObservableObject {
 
     private static func isAuthenticationError(_ error: Error) -> Bool {
         let message = error.localizedDescription
+        // 只认完整的 “HTTP 401/403”；裸数字可能只是端口或条目数，误判会让自动同步停掉。
         return message.contains("HTTP 401")
             || message.contains("HTTP 403")
-            || message.contains("401")
-            || message.contains("403")
             || message.contains("鉴权未通过")
             || message.contains("访问被拒绝")
-    }
-
-    private func scheduleCloudSyncSettingsAutoPersist() {
-        pendingCloudSyncSettingsPersistWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.saveCloudSyncSettings(showBanner: false)
-            if self.cloudSyncEnabled {
-                self.triggerOpportunisticCloudSyncIfNeeded(force: true)
-            }
-        }
-        pendingCloudSyncSettingsPersistWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
     }
 
     func setCloudSyncEnabled(_ isEnabled: Bool) {
@@ -1992,8 +2061,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func saveCloudSyncSettings(showBanner: Bool = true) {
-        pendingCloudSyncSettingsPersistWorkItem?.cancel()
-        pendingCloudSyncSettingsPersistWorkItem = nil
+        let configChanged = hasUnsavedCloudSyncConfig
         let trimmedApiKey = cloudSyncApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try settingsRepository.setCloudSyncEnabled(cloudSyncEnabled)
@@ -2004,8 +2072,13 @@ final class MainWindowViewModel: ObservableObject {
                 try settingsRepository.setCloudSyncApiKey(trimmedApiKey)
                 if !trimmedApiKey.isEmpty {
                     isCloudSyncSecretAccessDenied = false
-                    isSyncAuthPaused = false
                 }
+            }
+            savedCloudSyncEndpoint = cloudSyncEndpoint
+            savedCloudSyncApiKey = cloudSyncApiKey
+            if configChanged, !isCloudSyncSecretAccessDenied {
+                isSyncAuthPaused = false
+                lastSyncErrorMessage = nil
             }
             if !isCloudSyncSecretAccessDenied {
                 if let endpointError = cloudSyncEndpointValidationError {
@@ -2022,6 +2095,9 @@ final class MainWindowViewModel: ObservableObject {
             recomputeSyncBadgeState()
             if showBanner {
                 bannerMessage = "云端同步配置已保存。"
+                if configChanged {
+                    triggerOpportunisticCloudSyncIfNeeded(force: true)
+                }
             }
         } catch {
             PPLogger.app.error("Failed to save cloud sync settings: \(error.localizedDescription)")
@@ -2313,63 +2389,8 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func recoverDeletedAndPushToCloud() {
-        guard let cloudSyncService else {
-            bannerMessage = "云端同步服务未初始化。"
-            return
-        }
-        guard !isCloudSyncInFlight else {
-            bannerMessage = "云端同步正在进行中，请稍候。"
-            return
-        }
-        guard activeMaintenanceTask == nil else {
-            bannerMessage = "请等待“\(activeMaintenanceTask ?? "当前操作")”结束后再试。"
-            return
-        }
-        pendingAutoCloudSyncWorkItem?.cancel()
-        pendingAutoCloudSyncWorkItem = nil
-        saveCloudSyncSettings()
-        let endpoint = cloudSyncEndpoint
-        let apiKey = cloudSyncApiKey
-        let label = "正在恢复本地误删记录并回填云端…"
-        isCloudSyncInFlight = true
-        activeMaintenanceTask = label
-        bannerMessage = label
-        activeCloudSyncTask = Task { @MainActor [weak self] in
-            defer {
-                self?.isCloudSyncInFlight = false
-                self?.activeMaintenanceTask = nil
-                self?.activeCloudSyncTask = nil
-            }
-            do {
-                let result = try await cloudSyncService.recoverDeletedAndSync(endpoint: endpoint, apiKey: apiKey)
-                guard let self, !Task.isCancelled else { return }
-                self.isApplyingCloudSyncChanges = true
-                defer { self.isApplyingCloudSyncChanges = false }
-                if result.syncSummary != nil {
-                    self.cloudSyncConnectionHealthy = true
-                }
-                self.refreshCloudSyncState()
-                self.refreshOperationalStatus()
-                self.notifyProjectsChanged()
-                NotificationCenter.default.post(name: .entriesDidChange, object: nil)
-                self.refreshSelectedEntryVersions()
-                if result.syncSummary != nil {
-                    self.bannerMessage = "已恢复本地已删分组 \(result.projectsRestored) 个、词条 \(result.entriesRestored) 条，并已完整回推至云端。"
-                } else {
-                    self.bannerMessage = "已恢复本地已删分组 \(result.projectsRestored) 个、词条 \(result.entriesRestored) 条。"
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard let self else { return }
-                self.bannerMessage = error.localizedDescription
-            }
-        }
-    }
-
     private func updateAutoCloudSyncPollTimer() {
-        let trimmedEndpoint = cloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEndpoint = savedCloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cloudSyncEnabled, !trimmedEndpoint.isEmpty, cloudSyncService != nil, !isSyncAuthPaused else {
             autoCloudSyncPollTimer?.cancel()
             autoCloudSyncPollTimer = nil
@@ -2411,7 +2432,9 @@ final class MainWindowViewModel: ObservableObject {
                   ?? (try? entryRepository.fetchById(inlineDraftEntryId)) else {
             return false
         }
-        return hasUnsavedInlineChanges(for: entry)
+        // 标题留空时不会自动保存，不能因此一直停掉后台同步。
+        let isTitleBlank = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasUnsavedInlineChanges(for: entry, ignoringTitle: isTitleBlank)
             || inlineAutoSaveState == .pending
             || inlineAutoSaveState == .saving
             || inlineAutoSaveState == .invalid
@@ -2429,14 +2452,14 @@ final class MainWindowViewModel: ObservableObject {
         if !force, hasActiveDirtyInlineDraft {
             return
         }
-        let endpoint = cloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = savedCloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !endpoint.isEmpty else { return }
         let now = Date()
         if !force, now.timeIntervalSince(lastOpportunisticCloudSyncAt) < minIntervalSeconds {
             return
         }
         lastOpportunisticCloudSyncAt = now
-        performSilentCloudSync(cloudSyncService: cloudSyncService, endpoint: endpoint, apiKey: cloudSyncApiKey)
+        performSilentCloudSync(cloudSyncService: cloudSyncService, endpoint: endpoint, apiKey: savedCloudSyncApiKey)
     }
 
     private func performSilentCloudSync(cloudSyncService: CloudSyncService, endpoint: String, apiKey: String) {
@@ -2505,9 +2528,9 @@ final class MainWindowViewModel: ObservableObject {
               let cloudSyncService else {
             return
         }
-        let endpoint = cloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = savedCloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !endpoint.isEmpty else { return }
-        let apiKey = cloudSyncApiKey
+        let apiKey = savedCloudSyncApiKey
 
         pendingAutoCloudSyncWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
@@ -2520,9 +2543,6 @@ final class MainWindowViewModel: ObservableObject {
 
     func flushPendingChangesBeforeTermination() {
         _ = commitPendingInlineChangesIfNeeded()
-        if pendingCloudSyncSettingsPersistWorkItem != nil {
-            saveCloudSyncSettings(showBanner: false)
-        }
         cancelPendingBackgroundTasks()
     }
 
@@ -2537,8 +2557,6 @@ final class MainWindowViewModel: ObservableObject {
         pendingInlineAutoSaveWorkItem = nil
         pendingAutoCloudSyncWorkItem?.cancel()
         pendingAutoCloudSyncWorkItem = nil
-        pendingCloudSyncSettingsPersistWorkItem?.cancel()
-        pendingCloudSyncSettingsPersistWorkItem = nil
         autoCloudSyncPollTimer?.cancel()
         autoCloudSyncPollTimer = nil
         activeCloudSyncTask?.cancel()
@@ -2767,14 +2785,6 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func requestDeleteSelectedProject() {
-        guard let project = selectedProject else {
-            bannerMessage = "请先选择要删除的项目。"
-            return
-        }
-        requestDeleteProject(project)
-    }
-
     /// Requests deletion confirmation for a specific project (e.g. from sidebar context menu)
     /// without mutating `selectedProjectId` before the user confirms.
     func requestDeleteProject(_ project: Project) {
@@ -2848,37 +2858,9 @@ final class MainWindowViewModel: ObservableObject {
 
     static func extractQuickCaptureContentAndTags(from rawText: String) -> (content: String, tags: [String]) {
         let trimmedRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedRaw.isEmpty else {
-            return ("", [])
-        }
-
-        var collectedTags: [String] = []
-        var cleanedLines: [String] = []
-
-        for line in trimmedRaw.components(separatedBy: .newlines) {
-            var lineWords: [String] = []
-            for tokenSub in line.split(whereSeparator: \.isWhitespace) {
-                let token = String(tokenSub)
-                if token.hasPrefix("#"), token.count > 1 {
-                    let body = token.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: ",，、;；"))
-                    if !body.isEmpty, !body.allSatisfy({ $0 == "#" }) {
-                        collectedTags.append(String(body.prefix(10)))
-                        continue
-                    }
-                }
-                lineWords.append(token)
-            }
-            let reconstructedLine = lineWords.joined(separator: " ")
-            if !reconstructedLine.isEmpty || line.trimmingCharacters(in: .whitespaces).isEmpty {
-                cleanedLines.append(reconstructedLine)
-            }
-        }
-
-        let cleanedContent = cleanedLines
-            .joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalContent = cleanedContent.isEmpty ? trimmedRaw : cleanedContent
-        return (finalContent, Entry.normalizeTags(collectedTags))
+        let (cleaned, tags) = HashtagExtractor.extract(from: trimmedRaw)
+        // 整段都是标签时保留原文，避免存下一条空内容。
+        return (cleaned.isEmpty ? trimmedRaw : cleaned, tags)
     }
 
     func startCreateEntry(preferredType: Constants.EntryType? = nil) {
@@ -2908,7 +2890,9 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func startEditEntry(_ entry: Entry) {
-        entryDraft = EntryDraft(existingEntry: entry, defaultProjectId: entry.projectId)
+        // 先落盘内联编辑区的改动，否则弹窗里是旧内容，保存后会把刚打的字覆盖掉。
+        let latest = flushAndResolveLatestEntry(entry)
+        entryDraft = EntryDraft(existingEntry: latest, defaultProjectId: latest.projectId)
     }
 
     func saveEntryDraft() -> Bool {
@@ -2929,24 +2913,20 @@ final class MainWindowViewModel: ObservableObject {
         do {
             let parsedTags = draft.parsedTags
             if let existingEntry = draft.existingEntry {
-                let updated = Entry(
+                let result = try entryRepository.updateEditableFields(
                     id: existingEntry.id,
-                    projectId: draft.projectId,
                     title: effectiveTitle,
                     content: draft.content,
                     type: draft.type,
+                    projectId: draft.projectId,
+                    tags: parsedTags,
                     isPinned: draft.isPinned,
-                    isCompleted: existingEntry.isCompleted,
-                    sortOrder: draft.sortOrder,
-                    useCount: existingEntry.useCount,
-                    lastUsedAt: existingEntry.lastUsedAt,
-                    createdAt: existingEntry.createdAt,
-                    updatedAt: Date(),
-                    deletedAt: existingEntry.deletedAt,
-                    sourceEntryId: existingEntry.sourceEntryId,
-                    tags: parsedTags
+                    expectedUpdatedAt: existingEntry.updatedAt
                 )
-                try entryRepository.update(updated)
+                guard case .updated(let updated) = result else {
+                    bannerMessage = "该词条已被删除，无法保存。请复制内容后新建词条。"
+                    return false
+                }
                 lastInlineVersionSnapshotAtByEntryId[updated.id] = Date()
                 if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                     entries[idx] = updated
@@ -2989,13 +2969,20 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     @discardableResult
-    func submitQuickCapture(text: String? = nil, type: Constants.EntryType = .note) -> Entry? {
+    func submitQuickCapture(
+        text: String? = nil,
+        type: Constants.EntryType = .note,
+        isVerbatim: Bool = false
+    ) -> Entry? {
         let rawInput = (text ?? quickCaptureText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawInput.isEmpty else {
             return nil
         }
 
-        let (cleanedContent, extractedTags) = Self.extractQuickCaptureContentAndTags(from: rawInput)
+        // `isVerbatim` 用于剪贴板：原样保存，不解析标签也不动空白。
+        let (cleanedContent, extractedTags) = isVerbatim
+            ? (text ?? rawInput, [])
+            : Self.extractQuickCaptureContentAndTags(from: rawInput)
         guard !cleanedContent.isEmpty else {
             return nil
         }
@@ -3045,64 +3032,48 @@ final class MainWindowViewModel: ObservableObject {
 
     @discardableResult
     func quickJotFromClipboard(type: Constants.EntryType = .note) -> Entry? {
-        guard let rawText = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rawText.isEmpty else {
+        guard let rawText = NSPasteboard.general.string(forType: .string),
+              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             bannerMessage = "当前剪贴板中没有可用的文本内容。"
             return nil
         }
-        return submitQuickCapture(text: rawText, type: type)
+        return submitQuickCapture(text: rawText, type: type, isVerbatim: true)
+    }
+
+    /// 当前搜索与筛选条件下的已完成词条。即使“隐藏已完成项”开着也计算在内。
+    var clearableCompletedEntryIds: [String] {
+        entries.filter { $0.isCompleted && matchesActiveFilters($0) }.map(\.id)
+    }
+
+    /// 只清理用户眼前这个范围，并先请用户确认数量。
+    func requestClearCompletedEntries() {
+        let ids = clearableCompletedEntryIds
+        guard !ids.isEmpty else {
+            bannerMessage = "当前范围没有已完成记录。"
+            return
+        }
+        pendingClearCompletedIds = ids
     }
 
     @discardableResult
-    func clearCompletedEntriesInVisibleScope() -> Int {
-        if selectedProjectId != Self.allProjectsSelection {
-            do {
-                let deletedCount = try entryRepository.deleteCompleted(projectId: selectedProjectId)
-                guard deletedCount > 0 else {
-                    bannerMessage = "当前分组没有已完成记录。"
-                    return 0
-                }
-                if deletedCount >= 3 {
-                    cloudSyncService?.armAllowMassDeleteForNextSync()
-                }
-                entries.removeAll { $0.isCompleted && $0.projectId == selectedProjectId }
-                refreshEntryFacets()
-                refreshDisplayedEntries()
-                NotificationCenter.default.post(name: .entriesDidChange, object: nil)
-                bannerMessage = "已清理 \(deletedCount) 条已完成记录。"
-                return deletedCount
-            } catch {
-                PPLogger.entry.error("Failed to clear completed entries in project \(self.selectedProjectId): \(error.localizedDescription)")
-                bannerMessage = "清理已完成记录失败，请重试。"
-                return 0
-            }
-        }
-
-        let archivedIds = Set(archivedProjects.map(\.id))
+    func confirmClearCompletedEntries() -> Int {
+        guard let ids = pendingClearCompletedIds else { return 0 }
+        pendingClearCompletedIds = nil
         do {
-            let deletedCount = try entryRepository.deleteCompleted(
-                projectId: nil,
-                excludeArchivedProjects: !archivedIds.isEmpty
-            )
+            let deletedCount = try entryRepository.deleteCompleted(ids: ids)
             guard deletedCount > 0 else {
-                bannerMessage = "当前分组没有已完成记录。"
+                bannerMessage = "当前范围没有已完成记录。"
                 return 0
             }
-            if deletedCount >= 3 {
-                cloudSyncService?.armAllowMassDeleteForNextSync()
-            }
-            if archivedIds.isEmpty {
-                entries.removeAll(where: \.isCompleted)
-            } else {
-                entries.removeAll { $0.isCompleted && !archivedIds.contains($0.projectId) }
-            }
+            let clearedIds = Set(ids)
+            entries.removeAll { $0.isCompleted && clearedIds.contains($0.id) }
             refreshEntryFacets()
             refreshDisplayedEntries()
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             bannerMessage = "已清理 \(deletedCount) 条已完成记录。"
             return deletedCount
         } catch {
-            PPLogger.entry.error("Failed to clear all completed entries: \(error.localizedDescription)")
+            PPLogger.entry.error("Failed to clear completed entries: \(error.localizedDescription)")
             bannerMessage = "清理已完成记录失败，请重试。"
             return 0
         }
@@ -3115,16 +3086,10 @@ final class MainWindowViewModel: ObservableObject {
     func updateEntryProject(_ entry: Entry, toProjectId targetProjectId: String) {
         let latest = flushAndResolveLatestEntry(entry)
         guard latest.projectId != targetProjectId else { return }
-        var updated = latest
-        updated.projectId = targetProjectId
-        updated.updatedAt = Date()
         do {
-            try entryRepository.update(updated, recordVersion: false)
-            if inlineDraftEntryId == updated.id {
-                isSyncingInlineDraftProgrammatically = true
-                inlineDraftProjectId = targetProjectId
-                isSyncingInlineDraftProgrammatically = false
-            }
+            _ = try entryRepository.moveEntries(ids: [latest.id], toProjectId: targetProjectId)
+            let updated = try entryRepository.fetchById(latest.id) ?? latest
+            rebaseInlineDraft(onto: updated)
             if selectedProjectId != Self.allProjectsSelection && selectedProjectId != targetProjectId {
                 entries.removeAll { $0.id == updated.id }
             } else if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
@@ -3158,10 +3123,9 @@ final class MainWindowViewModel: ObservableObject {
         let movedCount = (try? entryRepository.moveEntries(ids: uniqueIds, toProjectId: targetProjectId)) ?? 0
         if movedCount > 0 {
             let movedIdSet = Set(uniqueIds)
-            if !inlineDraftEntryId.isEmpty, movedIdSet.contains(inlineDraftEntryId) {
-                isSyncingInlineDraftProgrammatically = true
-                inlineDraftProjectId = targetProjectId
-                isSyncingInlineDraftProgrammatically = false
+            if movedIdSet.contains(inlineDraftEntryId),
+               let updated = try? entryRepository.fetchById(inlineDraftEntryId) {
+                rebaseInlineDraft(onto: updated)
             }
             if selectedProjectId != Self.allProjectsSelection && selectedProjectId != targetProjectId {
                 entries.removeAll { movedIdSet.contains($0.id) }
@@ -3183,16 +3147,10 @@ final class MainWindowViewModel: ObservableObject {
     func updateEntryType(_ entry: Entry, toType newType: String) {
         let latest = flushAndResolveLatestEntry(entry)
         guard latest.type != newType else { return }
-        var updated = latest
-        updated.type = newType
-        updated.updatedAt = Date()
         do {
-            try entryRepository.update(updated, recordVersion: false)
-            if inlineDraftEntryId == updated.id {
-                isSyncingInlineDraftProgrammatically = true
-                inlineDraftType = newType
-                isSyncingInlineDraftProgrammatically = false
-            }
+            try entryRepository.setType(id: latest.id, type: newType)
+            let updated = try entryRepository.fetchById(latest.id) ?? latest
+            rebaseInlineDraft(onto: updated)
             if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                 entries[idx] = updated
                 refreshEntryFacets()
@@ -3212,14 +3170,11 @@ final class MainWindowViewModel: ObservableObject {
         let nextState = !latest.isCompleted
         do {
             try entryRepository.setCompleted(id: latest.id, isCompleted: nextState)
-            if inlineDraftEntryId == latest.id {
-                isSyncingInlineDraftProgrammatically = true
-                inlineDraftIsCompleted = nextState
-                isSyncingInlineDraftProgrammatically = false
+            if let updated = try entryRepository.fetchById(latest.id) {
+                rebaseInlineDraft(onto: updated)
             }
             if let idx = entries.firstIndex(where: { $0.id == latest.id }) {
-                entries[idx].isCompleted = nextState
-                entries[idx].updatedAt = Date()
+                entries[idx] = try entryRepository.fetchById(latest.id) ?? entries[idx]
                 refreshEntryFacets()
                 refreshDisplayedEntries()
             }
@@ -3293,6 +3248,9 @@ final class MainWindowViewModel: ObservableObject {
             case .updated(let persisted):
                 updated = persisted
             }
+            if inlineDraftEntryId == updated.id {
+                inlineBaseline = updated
+            }
             if shouldRecordVersion && didChangeContent {
                 inlineSessionVersionedEntryId = updated.id
                 recordInlineVersionSnapshotTimestamp(for: updated.id)
@@ -3318,12 +3276,13 @@ final class MainWindowViewModel: ObservableObject {
 
             if hadEntryInMemory {
                 refreshEntryFacets()
+                let previousIndex = displayedEntries.firstIndex { $0.id == selectedEntryId }
                 let newDisplayed = sortedVisibleEntries()
                 if displayedEntries != newDisplayed {
                     displayedEntries = newDisplayed
                 }
                 if let selectedEntryId, !displayedEntries.contains(where: { $0.id == selectedEntryId }) {
-                    self.selectedEntryId = displayedEntries.first?.id
+                    self.selectedEntryId = neighborEntryId(at: previousIndex)
                 }
                 postEntriesDidChangeSkippingSelfReload(projectChanged: projectChanged)
             } else {
@@ -3336,9 +3295,8 @@ final class MainWindowViewModel: ObservableObject {
             return true
         } catch {
             PPLogger.entry.error("Failed to save inline entry: \(error.localizedDescription)")
-            if !isAutoSave {
-                bannerMessage = "保存修改失败，请重试。"
-            }
+            inlineAutoSaveState = .failed
+            bannerMessage = "保存修改失败，内容仍保留在编辑区，请重试。"
             return false
         }
     }
@@ -3377,7 +3335,7 @@ final class MainWindowViewModel: ObservableObject {
         if projectChanged {
             refreshProjectEntryCounts()
         }
-        refreshReferenceEntries()
+        refreshReferenceEntriesIfVisible()
         scheduleAutoCloudSyncIfNeeded()
     }
 
@@ -3418,8 +3376,8 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func createQuickEntryFromClipboard(intoProjectId targetProjectId: String, type: Constants.EntryType = .prompt) {
-        guard let rawText = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rawText.isEmpty else {
+        guard let rawText = NSPasteboard.general.string(forType: .string),
+              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             bannerMessage = "当前剪贴板中没有可用的文本内容。"
             return
         }
@@ -3490,7 +3448,7 @@ final class MainWindowViewModel: ObservableObject {
             .store(in: &cancellables)
 
         appState.$panelContentSize
-            .receive(on: DispatchQueue.main)
+            .throttle(for: .milliseconds(120), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] value in
                 self?.panelContentSize = value
             }
@@ -3533,7 +3491,7 @@ final class MainWindowViewModel: ObservableObject {
                 guard let self, self.suppressSelfEntriesReloadCount == 0 else { return }
                 self.scheduleEntriesRefresh(delayMs: 0)
                 self.refreshProjectEntryCounts()
-                self.refreshReferenceEntries()
+                self.refreshReferenceEntriesIfVisible()
                 self.scheduleAutoCloudSyncIfNeeded()
             }
             .store(in: &cancellables)
@@ -3542,14 +3500,16 @@ final class MainWindowViewModel: ObservableObject {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.scheduleEntriesRefresh(delayMs: 0)
-                self.refreshReferenceEntries()
+                self.refreshReferenceEntriesIfVisible()
             }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: .executionLogsDidChange)
             .sink { [weak self] _ in
-                self?.refreshLogs()
-                self?.refreshOperationalStatus()
+                // 窗口没打开时不必刷新；`load()` 会在下次打开时取最新数据。
+                guard let self, self.appState.isMainWindowVisible else { return }
+                self.refreshLogs()
+                self.refreshOperationalStatus()
             }
             .store(in: &cancellables)
 

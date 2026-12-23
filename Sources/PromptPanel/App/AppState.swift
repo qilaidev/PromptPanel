@@ -20,7 +20,8 @@ final class AppState: ObservableObject {
     @Published var isPanelVisible: Bool = false
     @Published var isPanelPinned: Bool = false
     @Published var panelContentSize: NSSize = Constants.panelContentSize
-    @Published var panelWindowOrigin: NSPoint?
+    /// 不用 `@Published`：没有界面依赖它，而拖动面板时它每帧都变，会让所有观察者跟着重绘。
+    var panelWindowOrigin: NSPoint?
     @Published var panelShowFooter: Bool = true
     @Published var panelCompactRows: Bool = false
     @Published var appTheme: AppTheme = .system

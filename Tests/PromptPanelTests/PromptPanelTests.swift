@@ -1489,13 +1489,13 @@ public enum CoreTestSuite {
             try check(!nonArchivedOnly.contains(where: { $0.id == archivedEntry.id }))
             try check(nonArchivedOnly.contains(where: { $0.id == secondUnfinished.id }))
 
-            // 3. deleteCompleted(projectId:) scoped & global
-            let scopedDeleted = try entryRepo.deleteCompleted(projectId: inbox.id)
+            // 3. deleteCompleted(ids:) only touches the listed ids, and only when they are completed
+            let scopedDeleted = try entryRepo.deleteCompleted(ids: try entryRepo.fetchByProject(inbox.id).map(\.id))
             try check(scopedDeleted == 2, "Expected 2 completed entries soft-deleted in inbox")
             try check(try entryRepo.fetchByProject(inbox.id).map(\.id) == [secondUnfinished.id])
             try check(try entryRepo.fetchById(activeCompleted.id) != nil, "Completed entry in another project must remain untouched")
 
-            let globalDeleted = try entryRepo.deleteCompleted(projectId: nil)
+            let globalDeleted = try entryRepo.deleteCompleted(ids: [activeCompleted.id])
             try check(globalDeleted == 1, "Expected remaining 1 completed entry soft-deleted globally")
             try check(try entryRepo.fetchById(activeCompleted.id) == nil)
         }
@@ -1943,7 +1943,10 @@ public enum CoreTestSuite {
             viewModel.hideCompletedEntries = false
             try check(viewModel.displayedEntries.contains(where: { $0.id == createdTodo.id }))
 
-            let clearedCount = viewModel.clearCompletedEntriesInVisibleScope()
+            viewModel.requestClearCompletedEntries()
+            try check(viewModel.pendingClearCompletedIds == [createdTodo.id])
+            try check(try entryRepo.fetchById(createdTodo.id) != nil, "Nothing may be deleted before the user confirms")
+            let clearedCount = viewModel.confirmClearCompletedEntries()
             try check(clearedCount == 1)
             try check(try entryRepo.fetchById(createdTodo.id) == nil)
             try check(try entryRepo.fetchById(createdNote.id) != nil)
@@ -2023,14 +2026,17 @@ public enum CoreTestSuite {
 
             let traySaved = try unwrap(
                 AppDelegate.saveQuickNoteFromClipboard(
-                    clipboardText: "菜单栏一键剪贴板便签 #tray",
+                    clipboardText: "#include <stdio.h>\n    int  x;  // #tray\n",
                     projectRepository: projectRepo,
                     entryRepository: entryRepo
                 )
             )
             try check(traySaved.projectId == inboxProject.id)
             try check(traySaved.type == Constants.EntryType.note.rawValue)
-            try check(traySaved.tags == ["tray"])
+            try check(
+                traySaved.content == "#include <stdio.h>\n    int  x;  // #tray\n" && traySaved.tags.isEmpty,
+                "Clipboard text must be stored verbatim, without stripping hashtags or whitespace"
+            )
             try check(
                 try AppDelegate.saveQuickNoteFromClipboard(
                     clipboardText: "   \n  ",
@@ -2177,13 +2183,9 @@ public enum CoreTestSuite {
             }
 
             mainVM.inlineDraftTitle = "高频输入标题 A"
-            mainVM.handleInlineFieldEdit()
             mainVM.inlineDraftContent = "高频输入正文第一段"
-            mainVM.handleInlineFieldEdit()
             mainVM.inlineDraftContent = "高频输入正文第一段 + 第二段"
-            mainVM.handleInlineFieldEdit()
             mainVM.inlineDraftTagsText = "perf, isolated"
-            mainVM.handleInlineFieldEdit()
 
             try check(mainVMWillChangeCount == 0, "Inline keystrokes must emit 0 MainWindowViewModel.objectWillChange events")
             try check(inlineSessionWillChangeCount > 0, "InlineEditorSession must publish local draft updates to PreviewPane")
@@ -2250,7 +2252,7 @@ public enum CoreTestSuite {
             )
             try entryRepo.create(archivedDone)
             try entryRepo.create(activeDone)
-            let cleanedActiveOnly = try entryRepo.deleteCompleted(projectId: nil, excludeArchivedProjects: true)
+            let cleanedActiveOnly = try entryRepo.deleteCompleted(ids: try entryRepo.fetchAll(excludeArchivedProjects: true).map(\.id))
             try check(cleanedActiveOnly == 1)
             try check(try entryRepo.fetchById(activeDone.id) == nil)
             try check(try entryRepo.fetchById(archivedDone.id) != nil, "Archived completed entry must remain untouched")
@@ -2430,7 +2432,7 @@ public enum CoreTestSuite {
                 try entryRepo.create(todo)
                 try entryRepo.setCompleted(id: todo.id, isCompleted: true)
             }
-            let deletedTodos = try entryRepo.deleteCompleted()
+            let deletedTodos = try entryRepo.deleteCompleted(ids: try entryRepo.fetchAll().map(\.id))
             try check(deletedTodos == 3)
             recordedRequests.removeAll()
             _ = try await syncService.syncNow(endpoint: endpoint, apiKey: token)

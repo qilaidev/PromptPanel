@@ -247,6 +247,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
+    /// 安装更新前已经问过一次，退出时不再重复询问。
+    private var isTerminationConfirmed = false
+
+    /// 编辑弹窗里的内容只存在内存中，直接退出会丢掉整篇草稿，先让用户确认。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isTerminationConfirmed || confirmDiscardingEntryDraft() ? .terminateNow : .terminateCancel
+    }
+
+    private func confirmDiscardingEntryDraft() -> Bool {
+        guard mainWindowViewModel?.entryDraft?.hasUnsavedChanges == true else { return true }
+        openMainWindow(targetTab: .library)
+        let alert = NSAlert()
+        alert.messageText = "词条还没有保存"
+        alert.informativeText = "退出后，编辑窗口中尚未保存的内容会丢失。"
+        alert.addButton(withTitle: "继续编辑")
+        alert.addButton(withTitle: "放弃并退出").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         mainWindowViewModel?.flushPendingChangesBeforeTermination()
         if let mainWindowKeyMonitor {
@@ -381,6 +400,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updaterService.autoUpdateEnabled = (try? settingsRepository.isAutoUpdateEnabled()) ?? false
         updaterService.syncEndpointProvider = { [weak self] in
             (try? self?.settingsRepository?.getCloudSyncEndpoint()) ?? ""
+        }
+        updaterService.confirmTerminationHandler = { [weak self] in
+            guard let self else { return true }
+            self.isTerminationConfirmed = self.confirmDiscardingEntryDraft()
+            return self.isTerminationConfirmed
         }
         updaterService.preInstallBackupHandler = { [weak self] in
             self?.mainWindowViewModel?.flushPendingInlineChangesIfNeeded()
@@ -618,25 +642,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         projectRepository: ProjectRepository,
         entryRepository: EntryRepository
     ) throws -> Entry? {
-        let rawText = clipboardText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !rawText.isEmpty else {
-            return nil
-        }
-        let (cleanedContent, extractedTags) = MainWindowViewModel.extractQuickCaptureContentAndTags(from: rawText)
-        guard !cleanedContent.isEmpty else {
+        // 剪贴板内容原样保存，不解析 `#标签`，否则代码的缩进和 `#include` 之类的行会被改坏。
+        guard let rawText = clipboardText,
+              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
         let targetProjectId = (try? projectRepository.fetchInbox())?.id
             ?? (try? projectRepository.fetchById(Constants.inboxProjectId))?.id
             ?? (try? projectRepository.fetchDefault())?.id
             ?? Constants.inboxProjectId
-        let title = MainWindowViewModel.deriveEntryTitle(from: cleanedContent, fallback: "剪贴板便签")
+        let title = MainWindowViewModel.deriveEntryTitle(from: rawText, fallback: "剪贴板便签")
         let entry = Entry(
             projectId: targetProjectId,
             title: title,
-            content: cleanedContent,
-            type: Constants.EntryType.note.rawValue,
-            tags: extractedTags
+            content: rawText,
+            type: Constants.EntryType.note.rawValue
         )
         try entryRepository.create(entry, changeNote: "菜单栏剪贴板速记")
         return entry
@@ -841,14 +861,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private static func makeWindowChromeColor() -> NSColor {
-        NSColor(name: nil) { appearance in
-            appearance.isDark
-                ? NSColor(srgbRed: 23 / 255, green: 24 / 255, blue: 28 / 255, alpha: 1)   // Constants.VisualStyle.surface (#17181c)
-                : NSColor(srgbRed: 248 / 255, green: 249 / 255, blue: 251 / 255, alpha: 1) // Constants.VisualStyle.surface (#f8f9fb)
-        }
-    }
-
     private func openMainWindow(targetTab: MainWindowViewModel.Tab? = nil) {
         if let targetTab {
             mainWindowViewModel.selectedTab = targetTab
@@ -856,7 +868,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if mainWindow == nil {
             let contentView = MainWindowView(viewModel: mainWindowViewModel)
             let defaultSize = Self.fittedMainWindowContentSize()
-            let windowChromeColor = Self.makeWindowChromeColor()
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: defaultSize.width, height: defaultSize.height),
                 styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -864,6 +875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 defer: false
             )
             window.title = Constants.appName
+            WindowChrome.apply(to: window)
             window.appearance = appState.appTheme.nsAppearance
             window.contentMinSize = NSSize(
                 width: min(Constants.MainWindowLayout.minContentSize.width, defaultSize.width),
@@ -874,11 +886,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.isRestorable = false
             window.animationBehavior = .none
-            window.titlebarAppearsTransparent = true
-            window.titlebarSeparatorStyle = .none
-            window.isMovableByWindowBackground = true
-            window.backgroundColor = windowChromeColor
-            window.isOpaque = true
             window.delegate = self
             mainWindow = window
             installMainWindowKeyMonitorIfNeeded()
@@ -903,12 +910,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 defer: false
             )
             window.title = "\(Constants.appName) · 参考词库"
+            WindowChrome.apply(to: window)
             window.appearance = appState.appTheme.nsAppearance
-            window.titlebarAppearsTransparent = true
-            window.titlebarSeparatorStyle = .none
-            window.backgroundColor = Self.makeWindowChromeColor()
-            window.isOpaque = true
-            window.contentMinSize = NSSize(width: 500, height: 520)
+            window.contentMinSize = NSSize(width: 540, height: 560)
             if let mainFrame = mainWindow?.frame {
                 let candidateOrigin = NSPoint(x: mainFrame.maxX + 16, y: mainFrame.minY + 40)
                 if let targetScreen = mainWindow?.screen
@@ -936,6 +940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             referenceWindow?.appearance = appState.appTheme.nsAppearance
         }
+        mainWindowViewModel.isReferenceWindowVisible = true
         mainWindowViewModel.refreshClipboardPreview()
         mainWindowViewModel.refreshReferenceEntries(immediate: true)
         appState.isMainWindowVisible = true
@@ -1080,6 +1085,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.runModal()
     }
 
+    /// 标题栏里的空工具栏只用来撑高度；全屏时让它跟菜单栏一起收起，不盖住自绘顶栏。
+    /// `.autoHideToolbar` 必须和全屏、自动隐藏菜单栏一起设置，否则 AppKit 会抛异常。
+    func window(
+        _ window: NSWindow,
+        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions {
+        proposedOptions.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               window == mainWindow || window == referenceWindow else {
@@ -1087,6 +1101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if window == mainWindow {
             mainWindowViewModel?.commitPendingInlineChangesIfNeeded()
+        } else {
+            mainWindowViewModel?.isReferenceWindowVisible = false
         }
         let mainStillVisible = (window != mainWindow) && (mainWindow?.isVisible == true)
         let refStillVisible = (window != referenceWindow) && (referenceWindow?.isVisible == true)

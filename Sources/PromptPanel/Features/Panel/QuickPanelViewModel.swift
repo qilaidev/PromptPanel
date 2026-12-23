@@ -315,10 +315,10 @@ final class QuickPanelViewModel: ObservableObject {
         permissionService.refresh()
         clearTransientStatus(reapplyBase: false)
         applyBaseStatus()
-        if !query.isEmpty {
-            isSuppressingQueryDidSet = true
-            query = ""
-            isSuppressingQueryDidSet = false
+        // 写到一半的便签/待办要留着：点到别处面板就会自动收起，重新打开时不该丢掉正文。
+        // 普通搜索词仍然清空；按 Esc 关闭视为主动放弃，见 `handleEscape`。
+        if !query.isEmpty, quickCaptureDraft?.hasContent != true {
+            clearQuerySilently()
         }
         if activeKindFilter != .all {
             isSuppressingFilterDidSet = true
@@ -378,7 +378,14 @@ final class QuickPanelViewModel: ObservableObject {
             isScopeDropdownOpen = false
             return
         }
+        clearQuerySilently()
         closePanel()
+    }
+
+    private func clearQuerySilently() {
+        isSuppressingQueryDidSet = true
+        query = ""
+        isSuppressingQueryDidSet = false
     }
 
     func closePanel() {
@@ -572,8 +579,14 @@ final class QuickPanelViewModel: ObservableObject {
         NotificationCenter.default.publisher(for: .projectsDidChange)
             .sink { [weak self] _ in
                 guard let self else { return }
+                // 后台同步也会发这个通知。只有当前范围真的变了才重置选中项，
+                // 否则用户正在用方向键挑选时会突然跳回第一条，回车就贴错内容。
+                let previousScope = self.currentProjectId
                 self.loadProjects(preserveAllProjectsScope: true)
-                self.scheduleEntriesRefresh(delayMs: 0, reason: .scopeChanged)
+                self.scheduleEntriesRefresh(
+                    delayMs: 0,
+                    reason: self.currentProjectId == previousScope ? .dataChanged : .scopeChanged
+                )
             }
             .store(in: &cancellables)
 
@@ -829,15 +842,13 @@ final class QuickPanelViewModel: ObservableObject {
 
     func toggleEntryPinned(_ entry: Entry) {
         guard let entryRepository else { return }
-        var updated = entry
-        updated.isPinned.toggle()
-        updated.updatedAt = Date()
+        let nextState = !entry.isPinned
         do {
-            try entryRepository.update(updated, recordVersion: false)
+            try entryRepository.setPinned(id: entry.id, isPinned: nextState)
             NotificationCenter.default.post(name: .entriesDidChange, object: self)
             scheduleEntriesRefresh(delayMs: 0, reason: .dataChanged)
             setTransientStatus(
-                updated.isPinned ? "已置顶：\(updated.title)" : "已取消置顶：\(updated.title)",
+                nextState ? "已置顶：\(entry.title)" : "已取消置顶：\(entry.title)",
                 tone: .info
             )
         } catch {
@@ -1220,26 +1231,7 @@ final class QuickPanelViewModel: ObservableObject {
 
     /// Extracts all `#tag` tokens from free-form capture text while preserving multi-line structure.
     nonisolated static func extractAllTags(from text: String) -> (cleanedText: String, tags: [String]) {
-        var rawTags: [String] = []
-        var cleanedLines: [String] = []
-
-        for line in text.components(separatedBy: .newlines) {
-            var lineWords: [String] = []
-            for token in line.split(whereSeparator: { $0.isWhitespace }) {
-                if token.hasPrefix("#"), token.count > 1, !token.dropFirst().hasPrefix("#") {
-                    rawTags.append(String(token.dropFirst()))
-                } else {
-                    lineWords.append(String(token))
-                }
-            }
-            cleanedLines.append(lineWords.joined(separator: " "))
-        }
-
-        let normalizedTags = Entry.normalizeTags(rawTags)
-        let joined = cleanedLines
-            .joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
+        let (joined, normalizedTags) = HashtagExtractor.extract(from: text)
         if joined.isEmpty, !normalizedTags.isEmpty {
             return (normalizedTags.joined(separator: " "), normalizedTags)
         }

@@ -12,7 +12,12 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Constants.Layout.sectionSpacing) {
                 HStack(alignment: .center, spacing: 12) {
-                    SettingsAreaPicker(selection: $viewModel.selectedSettingsArea)
+                    PPSegmentedPicker(
+                        options: SettingsArea.allCases.map {
+                            .init(value: $0, title: $0.title, systemImage: $0.systemImage)
+                        },
+                        selection: viewModel.selectedSettingsArea
+                    ) { viewModel.selectedSettingsArea = $0 }
                     Spacer(minLength: 8)
                     SettingsHealthSummaryInline(viewModel: viewModel)
                 }
@@ -23,10 +28,11 @@ struct SettingsView: View {
 
                 selectedAreaContent
             }
-            .padding(.horizontal, 16)
-            .padding(.top, Design.Space.lg)
-            .padding(.bottom, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, Constants.Layout.sectionInset)
+            // 窗口拉得很宽时不再把每行的标签和开关扯到两端。
+            .frame(maxWidth: 1120)
+            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         .background(Constants.VisualStyle.bg)
@@ -40,12 +46,12 @@ struct SettingsView: View {
                 SettingsColumn {
                     GeneralSettingsSection(viewModel: viewModel)
                     PanelBehaviorSection(viewModel: viewModel)
-                    GlobalHotkeysSection()
+                    PermissionSection(viewModel: viewModel)
                 }
 
                 SettingsColumn {
+                    GlobalHotkeysSection()
                     CloudSyncSection(viewModel: viewModel)
-                    PermissionSection(viewModel: viewModel)
                 }
             }
         case .maintenance:
@@ -96,55 +102,6 @@ enum SettingsArea: String, CaseIterable, Identifiable {
     }
 }
 
-private struct SettingsAreaPicker: View {
-    @Binding var selection: SettingsArea
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(SettingsArea.allCases) { area in
-                option(for: area)
-            }
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Constants.VisualStyle.surfaceRaised)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
-    }
-
-    private func option(for area: SettingsArea) -> some View {
-        let isActive = selection == area
-        return Button {
-            selection = area
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: area.systemImage)
-                    .font(.icon(.small))
-                Text(area.title)
-                    .font(.ui(.body, weight: .medium))
-            }
-            .foregroundStyle(isActive ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
-            .padding(.horizontal, 12)
-            .frame(height: Constants.Layout.compactControlHeight)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? Constants.VisualStyle.accentDim : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(isActive ? Constants.VisualStyle.accentBorder : Color.clear, lineWidth: Constants.Layout.hairline)
-            )
-            .hoverHighlight(cornerRadius: 6, isEnabled: !isActive)
-            .roundedHitTarget(cornerRadius: 6)
-        }
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-    }
-}
-
 // MARK: - Shared primitives
 
 private struct SettingsColumn<Content: View>: View {
@@ -184,7 +141,8 @@ struct SettingsCard<Content: View, Accessory: View>: View {
                 Spacer(minLength: Design.Space.md)
                 accessory()
             }
-            .frame(minHeight: Constants.Layout.compactControlHeight - 4)
+            // 与图标按钮同高，带不带附加按钮的卡片标题都落在同一条线上。
+            .frame(minHeight: Constants.Layout.compactControlHeight)
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
@@ -239,11 +197,12 @@ struct SettingsBanner: View {
                     Image(systemName: "xmark")
                         .font(.icon(.micro, weight: .semibold))
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 22, height: 22)
+                        .hoverHighlight(cornerRadius: 5)
                         .roundedHitTarget(cornerRadius: 5)
                 }
                 .buttonStyle(.plain)
-                .help("关闭提示")
+                .ppHelp("关闭提示")
             }
         }
         .padding(.horizontal, Design.Space.lg)
@@ -337,15 +296,18 @@ private struct SettingsHealthSummaryInline: View {
                 .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textQuaternary)
             Text("v" + Constants.appVersionDisplay)
-                .font(.ui(.caption, weight: .medium, mono: true))
+                .font(.ui(.caption))
+                .monospacedDigit()
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var summaryText: String {
-        let statusPrefix = viewModel.hasAccessibilityPermission ? "已授权" : "未授权"
-        let backupText = viewModel.storageHealthSnapshot.map { "备份 \($0.backupCount)" } ?? "备份 --"
-        return "\(statusPrefix) · \(backupText)"
+        let status = viewModel.hasAccessibilityPermission ? "辅助功能已授权" : "辅助功能未授权"
+        // 备份数还没读出来时就不写，不显示「--」占位。
+        guard let snapshot = viewModel.storageHealthSnapshot else { return status }
+        return "\(status) · 本地备份 \(snapshot.backupCount) 份"
     }
 }
 
@@ -372,14 +334,6 @@ private struct SettingsHealthIssueBanner: View {
             RoundedRectangle(cornerRadius: Constants.Layout.sectionCornerRadius, style: .continuous)
                 .strokeBorder(issue.color.opacity(0.28), lineWidth: Constants.Layout.hairline)
         )
-    }
-}
-
-struct SettingsSectionHeader: View {
-    let title: String
-
-    var body: some View {
-        SectionHeading(title)
     }
 }
 
@@ -411,7 +365,7 @@ struct SettingsRow<Control: View>: View {
         HStack(alignment: .center, spacing: Design.Space.lg) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(.ui(.title, weight: .medium))
+                    .font(.ui(.body))
                     .foregroundStyle(Constants.VisualStyle.text)
                 if let hint {
                     Text(hint)
@@ -424,59 +378,13 @@ struct SettingsRow<Control: View>: View {
             control
         }
         .padding(.vertical, dense ? Design.Space.xs : Design.Space.sm)
+        .frame(minHeight: dense ? 30 : 38)
         .overlay(alignment: .bottom) {
             if showsDivider {
                 Rectangle()
                     .fill(Constants.VisualStyle.divider)
                     .frame(height: Constants.Layout.hairline)
             }
-        }
-    }
-}
-
-struct SettingsPillButton: View {
-    let title: String
-    let systemImage: String?
-    let tone: Tone
-    let fillsAvailableWidth: Bool
-    let action: () -> Void
-
-    enum Tone {
-        case neutral
-        case primary
-        case danger
-    }
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        tone: Tone = .neutral,
-        fillsAvailableWidth: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.tone = tone
-        self.fillsAvailableWidth = fillsAvailableWidth
-        self.action = action
-    }
-
-    var body: some View {
-        PPActionButton(
-            title,
-            systemImage: systemImage,
-            variant: mappedVariant,
-            size: .compact,
-            fillsAvailableWidth: fillsAvailableWidth,
-            action: action
-        )
-    }
-
-    private var mappedVariant: PPActionButton.Variant {
-        switch tone {
-        case .primary: return .primary
-        case .neutral: return .secondary
-        case .danger: return .danger
         }
     }
 }
@@ -489,16 +397,20 @@ private struct GeneralSettingsSection: View {
     var body: some View {
         SettingsCard("通用") {
             SettingsRow(label: "主题") {
-                ThemeSegmentedPicker(selection: Binding(
-                    get: { viewModel.appTheme },
-                    set: { viewModel.setAppTheme($0) }
-                ))
+                PPSegmentedPicker(
+                    options: AppTheme.allCases.map {
+                        .init(value: $0, title: $0.title, systemImage: $0.systemImageName)
+                    },
+                    selection: viewModel.appTheme
+                ) { viewModel.setAppTheme($0) }
             }
             SettingsRow(label: "默认排序") {
-                EntrySortSegmentedPicker(selection: Binding(
-                    get: { viewModel.entrySortMode },
-                    set: { viewModel.entrySortMode = $0 }
-                ))
+                PPSegmentedPicker(
+                    options: MainWindowViewModel.EntrySortMode.allCases.map {
+                        .init(value: $0, title: $0.title)
+                    },
+                    selection: viewModel.entrySortMode
+                ) { viewModel.entrySortMode = $0 }
             }
             SettingsRow(label: "登录时启动") {
                 Toggle("", isOn: Binding(
@@ -549,7 +461,7 @@ private struct GlobalHotkeysSection: View {
         SettingsCard("全局快捷键", accessory: {
             Text("每项最多 \(GlobalHotkeyAction.maxBindings) 个 · 仅本机生效")
                 .font(.ui(.caption))
-                .foregroundStyle(Constants.VisualStyle.textQuaternary)
+                .foregroundStyle(Constants.VisualStyle.textTertiary)
         }) {
             ForEach(GlobalHotkeyAction.allCases) { action in
                 SettingsRow(
@@ -561,100 +473,6 @@ private struct GlobalHotkeysSection: View {
                 }
             }
         }
-    }
-}
-
-private struct ThemeSegmentedPicker: View {
-    @Binding var selection: AppTheme
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(AppTheme.allCases) { theme in
-                option(for: theme)
-            }
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Constants.VisualStyle.inputFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
-    }
-
-    private func option(for theme: AppTheme) -> some View {
-        let isActive = selection == theme
-        return Button {
-            selection = theme
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: theme.systemImageName)
-                    .font(.icon(.small))
-                Text(theme.title)
-                    .font(.ui(.body, weight: .medium))
-            }
-            .foregroundStyle(isActive ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
-            .padding(.horizontal, Design.Space.md)
-            .frame(height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(isActive ? Constants.VisualStyle.segmentActiveFill : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(isActive ? Constants.VisualStyle.border : Color.clear, lineWidth: Constants.Layout.hairline)
-            )
-            .hoverHighlight(cornerRadius: 5, isEnabled: !isActive)
-            .roundedHitTarget(cornerRadius: 5)
-        }
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
-    }
-}
-
-private struct EntrySortSegmentedPicker: View {
-    @Binding var selection: MainWindowViewModel.EntrySortMode
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(MainWindowViewModel.EntrySortMode.allCases) { mode in
-                option(for: mode)
-            }
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Constants.VisualStyle.inputFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
-    }
-
-    private func option(for mode: MainWindowViewModel.EntrySortMode) -> some View {
-        let isActive = selection == mode
-        return Button {
-            selection = mode
-        } label: {
-            Text(mode.title)
-                .font(.ui(.body, weight: .medium))
-                .foregroundStyle(isActive ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
-                .padding(.horizontal, Design.Space.md)
-                .frame(height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isActive ? Constants.VisualStyle.segmentActiveFill : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(isActive ? Constants.VisualStyle.border : Color.clear, lineWidth: Constants.Layout.hairline)
-                )
-                .hoverHighlight(cornerRadius: 5, isEnabled: !isActive)
-                .roundedHitTarget(cornerRadius: 5)
-        }
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
     }
 }
 
@@ -735,7 +553,7 @@ private struct PanelSizeControls: View {
             ) {
                 viewModel.resetPanelContentSize()
             }
-            .help("恢复默认面板尺寸 (560 × 700)")
+            .ppHelp("恢复默认面板尺寸 (560 × 700)")
         }
     }
 
@@ -745,7 +563,8 @@ private struct PanelSizeControls: View {
                 .font(.ui(.caption, weight: .medium))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
             Text("\(value.wrappedValue)")
-                .font(.ui(.body, weight: .medium, mono: true))
+                .font(.ui(.body))
+                .monospacedDigit()
                 .foregroundStyle(Constants.VisualStyle.text)
                 .frame(width: 34, alignment: .trailing)
             Stepper("", value: value, in: bounds, step: 20)
@@ -826,11 +645,11 @@ private struct PermissionSection: View {
             Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                 .font(.icon(.micro, weight: .semibold))
             Text(granted ? "已授权" : "未授权")
-                .font(.ui(.body, weight: .medium))
+                .font(.ui(.caption, weight: .medium))
         }
         .foregroundStyle(color)
         .padding(.horizontal, 7)
-        .padding(.vertical, 2)
+        .frame(height: 22)
         .background(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(dim)
@@ -852,7 +671,7 @@ private struct OperationOverviewSection: View {
             }
         } content: {
             SettingsRow(label: "当前版本", dense: true) {
-                valueText(Constants.appVersionDisplay, monospaced: true)
+                valueText(Constants.appVersionDisplay)
             }
             SettingsRow(label: "更新状态", dense: true) {
                 Text(viewModel.updaterStatusMessage)
@@ -932,9 +751,10 @@ private struct OperationOverviewSection: View {
         }
     }
 
-    private func valueText(_ value: String, monospaced: Bool = false) -> some View {
+    private func valueText(_ value: String) -> some View {
         Text(value)
-            .font(.ui(.body, weight: .medium, mono: monospaced))
+            .font(.ui(.body))
+            .monospacedDigit()
             .foregroundStyle(Constants.VisualStyle.textSecondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -957,7 +777,7 @@ private struct OperationOverviewSection: View {
                 .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
             Text(value)
-                .font(.ui(.body, weight: .semibold, mono: true))
+                .font(.ui(.body, weight: .semibold))
                 .foregroundStyle(accentValue ? Constants.VisualStyle.danger : Constants.VisualStyle.text)
                 .monospacedDigit()
         }
@@ -1029,7 +849,7 @@ private struct MaintenanceSection: View {
 
     private var footnote: String {
         if let task = viewModel.activeMaintenanceTask {
-            return "正在\(task)…"
+            return task.hasPrefix("正在") ? task : "正在\(task)…"
         }
         return "导入前自动备份；手动备份不会自动清理"
     }
@@ -1166,7 +986,7 @@ private struct ExecutionLogRow: View {
             HStack(spacing: Design.Space.lg) {
                 metaField(title: "目标应用", value: log.frontAppBundleId ?? "未知", mono: true)
                 if let durationText {
-                    metaField(title: "耗时", value: durationText, mono: true)
+                    metaField(title: "耗时", value: durationText)
                 }
                 metaField(title: "权限", value: log.hasAccessibility ? "已授权" : "未授权")
                 metaField(title: "自动粘贴", value: log.pasteAttempted ? (log.pasteSuccess ? "成功" : "失败") : "未尝试")
@@ -1243,19 +1063,11 @@ private struct CloudSyncSection: View {
     }
 
     @FocusState private var focusedField: CloudSyncField?
-    private var _savedEndpoint = SwiftUI.State(initialValue: "")
-    private var _savedApiKey = SwiftUI.State(initialValue: "")
     private var _isShowingTrashRecoverySheet = SwiftUI.State(initialValue: false)
     private var _isShowingForceOverwriteAlert = SwiftUI.State(initialValue: false)
 
-    private var savedEndpoint: String {
-        get { _savedEndpoint.wrappedValue }
-        nonmutating set { _savedEndpoint.wrappedValue = newValue }
-    }
-
-    private var savedApiKey: String {
-        get { _savedApiKey.wrappedValue }
-        nonmutating set { _savedApiKey.wrappedValue = newValue }
+    init(viewModel: MainWindowViewModel) {
+        self.viewModel = viewModel
     }
 
     private var isShowingTrashRecoverySheet: Bool {
@@ -1281,13 +1093,13 @@ private struct CloudSyncSection: View {
     }
 
     private var hasUnsavedConfig: Bool {
-        viewModel.cloudSyncEndpoint != savedEndpoint || viewModel.cloudSyncApiKey != savedApiKey
+        viewModel.hasUnsavedCloudSyncConfig
     }
 
     private var autoSyncModeDescription: String {
         viewModel.cloudSyncEnabled
-            ? "已开启自动双向同步：启动、切回前台、本地修改 2 秒后及每 45 秒自动检查云端，先拉取合并远端变更，再推送本地新变更"
-            : "当前为手动同步模式：不会后台自动传输；仅在点击“立即双向同步”时先拉取远端新变更合并，再推送本地修改"
+            ? "启动、切回前台、修改后 2 秒以及每 45 秒自动同步一次"
+            : "已关闭，只在点「立即双向同步」时同步"
     }
 
     private var channelDisplayName: String {
@@ -1301,11 +1113,12 @@ private struct CloudSyncSection: View {
         return isConfigured ? "本地或 iCloud 文件" : "未配置通道"
     }
 
-    private var effectiveRevisionText: String {
+    /// 一次都没同步过时不能说「与云端一致」，只报本地有没有待推送的修改。
+    private var versionStatusText: String {
         if let rev = viewModel.cloudRemoteRevision ?? viewModel.lastSyncReport?.remoteRevision, rev > 0 {
-            return "r\(rev)"
+            return "云端 r\(rev) · \(localDeltaStatusText)"
         }
-        return "待首次对齐"
+        return viewModel.hasPendingLocalChanges ? "等待首次同步 · \(localDeltaStatusText)" : "等待首次同步"
     }
 
     private var localDeltaStatusText: String {
@@ -1318,20 +1131,30 @@ private struct CloudSyncSection: View {
 
     var body: some View {
         SettingsCard("云端同步") {
-            SyncStatusBadge(state: viewModel.syncBadgeState)
+            if viewModel.syncBadgeState != .unconfigured {
+                SyncStatusBadge(state: viewModel.syncBadgeState, compact: true)
+            }
         } content: {
-            SettingsRow(
-                label: "自动同步",
-                hint: autoSyncModeDescription,
-                showsDivider: false
-            ) {
-                Toggle("", isOn: Binding(
-                    get: { viewModel.cloudSyncEnabled },
-                    set: { viewModel.setCloudSyncEnabled($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+            // 没填同步地址时，开关、状态和同步按钮都没有意义，只留说明和填写框。
+            if isConfigured {
+                SettingsRow(
+                    label: "自动同步",
+                    hint: autoSyncModeDescription,
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { viewModel.cloudSyncEnabled },
+                        set: { viewModel.setCloudSyncEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+            } else {
+                Text("在多台 Mac 和手机之间同步词条。可以填自建服务地址，也可以选 iCloud 云盘里的文件。")
+                    .font(.ui(.caption))
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if viewModel.isSyncAuthPaused {
@@ -1339,8 +1162,10 @@ private struct CloudSyncSection: View {
                     .padding(.top, Design.Space.xs)
             }
 
-            telemetryOverviewCard
-                .padding(.top, Design.Space.sm)
+            if isConfigured {
+                telemetryOverviewCard
+                    .padding(.top, Design.Space.sm)
+            }
 
             VStack(alignment: .leading, spacing: Design.Space.sm) {
                 HStack(alignment: .center) {
@@ -1348,30 +1173,21 @@ private struct CloudSyncSection: View {
                         .font(.ui(.caption, weight: .medium))
                         .foregroundStyle(Constants.VisualStyle.textSecondary)
                     Spacer()
-                    Button {
+                    PPActionButton("选择本地文件…", systemImage: "folder", variant: .ghost) {
                         viewModel.chooseCloudSyncFileLocation()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "folder")
-                                .font(.icon(.micro))
-                            Text("选择本地文件…")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.accent)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .hoverHighlight(cornerRadius: 4)
                     }
-                    .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 4))
+                    .fixedSize()
+                    // 幽灵按钮没有底色，抵掉自身内边距后文字才和下方输入框右缘对齐。
+                    .padding(.trailing, -Design.Space.md)
                 }
 
-                TextField("https://... 或本地文件路径", text: $viewModel.cloudSyncEndpoint)
+                TextField("同步地址", text: $viewModel.cloudSyncEndpoint, prompt: Text("https://… 或本地文件路径"))
                     .textFieldStyle(.plain)
                     .font(.ui(.caption, mono: true))
                     .foregroundStyle(Constants.VisualStyle.text)
                     .focused($focusedField, equals: .endpoint)
                     .padding(.horizontal, Design.Space.md)
-                    .frame(height: 26)
+                    .frame(height: Constants.Layout.regularControlHeight)
                     .focusableInputSurface(isFocused: focusedField == .endpoint, cornerRadius: 6)
                     .onSubmit {
                         commitCloudSyncConfig()
@@ -1402,31 +1218,21 @@ private struct CloudSyncSection: View {
                         .font(.ui(.caption, weight: .medium))
                         .foregroundStyle(Constants.VisualStyle.textSecondary)
                     Spacer()
-                    Button {
+                    PPActionButton("生成 Token", systemImage: "key", variant: .ghost) {
                         viewModel.generateNewCloudSyncToken()
-                        syncSavedConfigSnapshot()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "key")
-                                .font(.icon(.micro))
-                            Text("生成 Token")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.accent)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .hoverHighlight(cornerRadius: 4)
                     }
-                    .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 4))
+                    .fixedSize()
+                    // 幽灵按钮没有底色，抵掉自身内边距后文字才和下方输入框右缘对齐。
+                    .padding(.trailing, -Design.Space.md)
                 }
 
-                SecureField("不少于 12 位字符（本地文件同步可留空）", text: $viewModel.cloudSyncApiKey)
+                SecureField("访问令牌", text: $viewModel.cloudSyncApiKey, prompt: Text("不少于 12 位字符（本地文件同步可留空）"))
                     .textFieldStyle(.plain)
                     .font(.ui(.caption, mono: true))
                     .foregroundStyle(Constants.VisualStyle.text)
                     .focused($focusedField, equals: .apiKey)
                     .padding(.horizontal, Design.Space.md)
-                    .frame(height: 26)
+                    .frame(height: Constants.Layout.regularControlHeight)
                     .focusableInputSurface(isFocused: focusedField == .apiKey, cornerRadius: 6)
                     .onSubmit {
                         commitCloudSyncConfig()
@@ -1434,108 +1240,18 @@ private struct CloudSyncSection: View {
 
                 configPersistenceBar
 
-                VStack(alignment: .leading, spacing: Design.Space.xs) {
-                    PPActionButton(
-                        "立即双向同步",
-                        systemImage: "arrow.triangle.2.circlepath",
-                        variant: .primary,
-                        size: .regular,
-                        fillsAvailableWidth: true
-                    ) {
-                        commitCloudSyncConfig(showBanner: false)
-                        viewModel.syncCloudNow()
-                    }
-                    .disabled(isBusy || !isConfigured)
-                    .help("先拉取云端更新并合并冲突，再推送本地新变更")
-
-                    Text("先拉取云端更新并合并冲突，再推送本地新变更")
-                        .font(.ui(.micro))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        .padding(.horizontal, 2)
-                }
-                .padding(.top, 2)
-
-                HStack(spacing: Design.Space.xs) {
-                    PPActionButton("测试连接", systemImage: "bolt.horizontal.circle", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        commitCloudSyncConfig(showBanner: false)
-                        viewModel.testCloudSyncConnection()
-                    }
-                    .disabled(isBusy || !isConfigured)
-
-                    PPActionButton("扫码配对手机", systemImage: "qrcode", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        commitCloudSyncConfig(showBanner: false)
-                        viewModel.openMobilePairingQRSheet()
-                    }
-                    .disabled(!isConfigured)
-
-                    PPActionButton("复制手机配置", systemImage: "iphone.and.arrow.forward", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        commitCloudSyncConfig(showBanner: false)
-                        viewModel.copyMobileSyncBundleToClipboard()
-                    }
-                    .disabled(!isConfigured)
+                if isConfigured {
+                    syncActions
                 }
 
-                HStack(spacing: Design.Space.xs) {
-                    Menu {
-                        Button("仅从云端拉取合并到本地") {
-                            commitCloudSyncConfig(showBanner: false)
-                            viewModel.pullCloudOnly()
-                        }
-                        .disabled(isBusy || !isConfigured)
-
-                        Button("查看最近 30 天已删除（按条恢复）") {
-                            viewModel.refreshRecentSoftDeletedEntries()
-                            isShowingTrashRecoverySheet = true
-                        }
-
-                        Divider()
-
-                        Button("强制以本机覆盖云端…", role: .destructive) {
-                            isShowingForceOverwriteAlert = true
-                        }
-                        .disabled(isBusy || !isConfigured)
-
-                        Divider()
-
-                        Button("复制服务端部署命令") {
-                            viewModel.copyOpenSourceDeployCommand()
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "slider.horizontal.below.rectangle")
-                                .font(.icon(.small, weight: .medium))
-                            Text("高级操作")
-                                .font(.ui(.caption, weight: .medium))
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.down")
-                                .font(.icon(.nano, weight: .semibold))
-                                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        }
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
-                        .padding(.horizontal, 9)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Constants.Layout.compactControlHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.tintSubtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                        )
-                        .hoverHighlight(cornerRadius: 6)
-                    }
-                    .menuStyle(.borderlessButton)
-                }
+                advancedMenu
             }
             .padding(.top, Design.Space.md)
         }
-        .onAppear {
-            syncSavedConfigSnapshot()
-        }
-        .onChange(of: viewModel.bannerMessage) { _, message in
-            if message == "云端同步配置已保存。" || message == "已生成 Token 并复制到剪贴板。" {
-                syncSavedConfigSnapshot()
+        .onDisappear {
+            // 可能只填了一半，不能替用户保存；输入框里的内容会留着，回来可以接着填。
+            if viewModel.hasUnsavedCloudSyncConfig {
+                viewModel.bannerMessage = "同步配置还没有保存，仍在使用原来的配置。"
             }
         }
         .sheet(isPresented: $viewModel.isShowingMobilePairingQR) {
@@ -1553,6 +1269,100 @@ private struct CloudSyncSection: View {
         } message: {
             Text("此操作将以当前 Mac 的本地数据作为唯一基准覆盖云端快照，并软删云端多出的非内置分组与词条。操作前请确认其他设备没有尚未合并的修改。")
         }
+    }
+
+    @ViewBuilder
+    private var syncActions: some View {
+        VStack(alignment: .leading, spacing: Design.Space.sm) {
+            PPActionButton(
+                "立即双向同步",
+                systemImage: "arrow.triangle.2.circlepath",
+                variant: .primary,
+                size: .regular,
+                fillsAvailableWidth: true
+            ) {
+                commitCloudSyncConfig(showBanner: false)
+                viewModel.syncCloudNow()
+            }
+            .disabled(isBusy)
+            .help("先拉取云端更新并合并冲突，再推送本地新变更")
+
+            HStack(spacing: Design.Space.xs) {
+                PPActionButton("测试连接", systemImage: "bolt.horizontal.circle", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
+                    commitCloudSyncConfig(showBanner: false)
+                    viewModel.testCloudSyncConnection()
+                }
+                .disabled(isBusy || !isConfigured)
+
+                PPActionButton("扫码配对手机", systemImage: "qrcode", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
+                    commitCloudSyncConfig(showBanner: false)
+                    viewModel.openMobilePairingQRSheet()
+                }
+                .disabled(!isConfigured)
+
+                PPActionButton("复制手机配置", systemImage: "iphone.and.arrow.forward", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
+                    commitCloudSyncConfig(showBanner: false)
+                    viewModel.copyMobileSyncBundleToClipboard()
+                }
+                .disabled(!isConfigured)
+            }
+        }
+    }
+
+    /// 没配置同步也要能打开：删除后的恢复入口就在这里，其他弹窗的说明都指向它。
+    private var advancedMenu: some View {
+        Menu {
+            Button("仅从云端拉取合并到本地") {
+                commitCloudSyncConfig(showBanner: false)
+                viewModel.pullCloudOnly()
+            }
+            .disabled(isBusy || !isConfigured)
+
+            Button("查看最近 30 天已删除（按条恢复）") {
+                viewModel.refreshRecentSoftDeletedEntries()
+                isShowingTrashRecoverySheet = true
+            }
+
+            Divider()
+
+            Button("强制以本机覆盖云端…", role: .destructive) {
+                isShowingForceOverwriteAlert = true
+            }
+            .disabled(isBusy || !isConfigured)
+
+            Divider()
+
+            Button("复制服务端部署命令") {
+                viewModel.copyOpenSourceDeployCommand()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "slider.horizontal.below.rectangle")
+                    .font(.icon(.small, weight: .medium))
+                Text("高级操作")
+                    .font(.ui(.caption, weight: .medium))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.icon(.nano, weight: .semibold))
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+            }
+            .foregroundStyle(Constants.VisualStyle.text)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity)
+            .frame(height: Constants.Layout.compactControlHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Constants.VisualStyle.tintMedium)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Constants.VisualStyle.borderStrong, lineWidth: Constants.Layout.hairline)
+            )
+            .hoverHighlight(cornerRadius: 6)
+        }
+        .menuStyle(.button)
+        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
+        .menuIndicator(.hidden)
     }
 
     private var authPausedBanner: some View {
@@ -1591,7 +1401,7 @@ private struct CloudSyncSection: View {
         let report = viewModel.lastSyncReport
         return VStack(alignment: .leading, spacing: Design.Space.sm) {
             HStack(spacing: 6) {
-                Text("同步状态与遥测概览")
+                Text("同步状态")
                     .font(.ui(.caption, weight: .semibold))
                     .foregroundStyle(Constants.VisualStyle.textSecondary)
                 Spacer(minLength: 0)
@@ -1611,15 +1421,13 @@ private struct CloudSyncSection: View {
             VStack(alignment: .leading, spacing: 5) {
                 telemetryRow(
                     label: "通道与设备",
-                    value: "\(channelDisplayName) · \(report?.deviceId ?? "本机待生成")",
-                    monospaced: true
+                    value: [channelDisplayName, report?.deviceId].compactMap { $0 }.joined(separator: " · ")
                 )
 
                 telemetryRow(
                     label: "版本与状态",
-                    value: "云端 \(effectiveRevisionText) · \(localDeltaStatusText)",
-                    valueColor: viewModel.hasPendingLocalChanges ? Constants.VisualStyle.warn : Constants.VisualStyle.textSecondary,
-                    monospaced: true
+                    value: versionStatusText,
+                    valueColor: viewModel.hasPendingLocalChanges ? Constants.VisualStyle.warn : Constants.VisualStyle.textSecondary
                 )
 
                 if let report {
@@ -1682,14 +1490,13 @@ private struct CloudSyncSection: View {
                 Circle()
                     .fill(hasUnsavedConfig ? Constants.VisualStyle.warn : Constants.VisualStyle.textQuaternary)
                     .frame(width: 5, height: 5)
-                Text(hasUnsavedConfig ? "配置未保存" : (isConfigured ? "配置已保存" : "填写同步地址后保存"))
+                Text(hasUnsavedConfig ? "有修改未保存" : (isConfigured ? "配置已保存" : "填写同步地址后保存"))
                     .font(.ui(.caption, weight: hasUnsavedConfig ? .medium : .regular))
                     .foregroundStyle(hasUnsavedConfig ? Constants.VisualStyle.warn : Constants.VisualStyle.textTertiary)
             }
             Spacer(minLength: 0)
             PPActionButton(
                 "保存配置",
-                systemImage: "checkmark",
                 variant: hasUnsavedConfig ? .primary : .secondary,
                 size: .compact
             ) {
@@ -1703,16 +1510,16 @@ private struct CloudSyncSection: View {
     private func telemetryRow(
         label: String,
         value: String,
-        valueColor: Color = Constants.VisualStyle.textSecondary,
-        monospaced: Bool = false
+        valueColor: Color = Constants.VisualStyle.textSecondary
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
                 .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
-                .frame(width: 66, alignment: .leading)
+                .frame(width: 72, alignment: .leading)
             Text(value)
-                .font(.ui(.caption, weight: .medium, mono: monospaced))
+                .font(.ui(.caption))
+                .monospacedDigit()
                 .foregroundStyle(valueColor)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -1754,12 +1561,6 @@ private struct CloudSyncSection: View {
 
     private func commitCloudSyncConfig(showBanner: Bool = true) {
         viewModel.saveCloudSyncSettings(showBanner: showBanner)
-        syncSavedConfigSnapshot()
-    }
-
-    private func syncSavedConfigSnapshot() {
-        savedEndpoint = viewModel.cloudSyncEndpoint
-        savedApiKey = viewModel.cloudSyncApiKey
     }
 }
 
@@ -1768,6 +1569,11 @@ private struct SoftDeletedEntriesRecoverySheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var _selectedIds = SwiftUI.State(initialValue: Set<String>())
+
+    init(viewModel: MainWindowViewModel) {
+        self.viewModel = viewModel
+    }
+
     private var selectedIds: Set<String> {
         get { _selectedIds.wrappedValue }
         nonmutating set { _selectedIds.wrappedValue = newValue }
@@ -1789,7 +1595,8 @@ private struct SoftDeletedEntriesRecoverySheet: View {
                     .foregroundStyle(Constants.VisualStyle.text)
                 if !viewModel.recentSoftDeletedEntries.isEmpty {
                     Text("\(viewModel.recentSoftDeletedEntries.count) 条")
-                        .font(.ui(.caption, weight: .medium, mono: true))
+                        .font(.ui(.caption))
+                        .monospacedDigit()
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
                 }
                 Spacer(minLength: 0)
@@ -1801,7 +1608,7 @@ private struct SoftDeletedEntriesRecoverySheet: View {
                 }
             }
 
-            Text("按需勾选单条或多条已删除词条进行恢复；已恢复的词条会在下次同步时安全同步到云端，不再无差别复活全历史墓碑。")
+            Text("勾选要找回的词条后恢复。恢复的词条会在下次同步时一并传到云端。")
                 .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1847,7 +1654,8 @@ private struct SoftDeletedEntriesRecoverySheet: View {
                     }
 
                     Text("已选 \(selectedIds.count) 项")
-                        .font(.ui(.caption, mono: true))
+                        .font(.ui(.caption))
+                        .monospacedDigit()
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
                 }
 
@@ -1911,7 +1719,7 @@ private struct SoftDeletedEntriesRecoverySheet: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text("删于 \(PPRelativeTimeFormatter.relativeString(from: item.deletedAt))")
-                        .font(.ui(.micro, mono: true))
+                        .font(.ui(.micro))
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
                 }
 
@@ -1961,7 +1769,16 @@ private struct MobilePairingQRSheet: View {
         viewModel.makeMobileSyncBundleJSON(pretty: false) ?? ""
     }
 
-    private var qrImage: NSImage? {
+    /// 只在打开时生成一次；放在 `body` 里计算会让每次刷新都重新渲染二维码。
+    private let _qrImage: SwiftUI.State<NSImage?>
+    private var qrImage: NSImage? { _qrImage.wrappedValue }
+
+    init(viewModel: MainWindowViewModel) {
+        self.viewModel = viewModel
+        _qrImage = SwiftUI.State(initialValue: nil)
+    }
+
+    private static func makeQRImage(payloadJSON: String) -> NSImage? {
         guard !payloadJSON.isEmpty else { return nil }
         let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
@@ -2069,5 +1886,8 @@ private struct MobilePairingQRSheet: View {
         .padding(18)
         .frame(width: 500)
         .background(Constants.VisualStyle.surfaceRaised)
+        .onAppear {
+            _qrImage.wrappedValue = Self.makeQRImage(payloadJSON: payloadJSON)
+        }
     }
 }

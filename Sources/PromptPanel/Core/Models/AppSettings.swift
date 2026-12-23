@@ -34,9 +34,8 @@ enum SyncMetadataKey {
     static let lastSyncSummary = "last_sync_summary"
     static let lastSyncReportJson = "last_sync_report_json"
     static let pendingAllowMassDelete = "pending_allow_mass_delete"
-    static let highWaterActiveEntries = "high_water_active_entries"
-    static let lastSyncedActiveEntries = "last_synced_active_entries"
-    static let lastSyncedActiveProjects = "last_synced_active_projects"
+    static let pendingUserDeleteCount = "pending_user_delete_count"
+    static let lastSyncedFileHash = "last_synced_file_hash"
 }
 
 enum CloudSyncActionMode: String, Codable, Equatable, Sendable, CaseIterable {

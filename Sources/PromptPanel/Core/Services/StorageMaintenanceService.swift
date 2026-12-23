@@ -294,7 +294,12 @@ final class StorageMaintenanceService: @unchecked Sendable {
             guard let reason else {
                 return true
             }
-            return url.lastPathComponent.contains("-\(reason)-")
+            // 文件名形如 promptpanel-<时间>-<原因>-<8 位随机>.sqlite，只比对结尾的原因字段。
+            // 用 contains 会让 "sync" 同时命中 "sync-guard"，普通同步备份的清理会删掉防丢备份。
+            let stem = url.deletingPathExtension().lastPathComponent
+            guard let suffixStart = stem.lastIndex(of: "-") else { return false }
+            let head = stem[..<suffixStart]
+            return head.hasSuffix("-\(reason)")
         }
         return try urls.sorted { lhs, rhs in
             let lhsDate = try lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast

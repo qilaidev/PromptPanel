@@ -272,6 +272,8 @@ final class HotkeyService {
         guard !userDefaults.bool(forKey: togglePanelShortcutMigrationFlagKey) else {
             return
         }
+        // 迁移只判断一次。若只在真正迁移后才记录，用户日后主动选回旧组合键时会被再次改掉。
+        defer { userDefaults.set(true, forKey: togglePanelShortcutMigrationFlagKey) }
         guard let currentShortcut = KeyboardShortcuts.Name.togglePanel.shortcut else {
             return
         }
@@ -280,7 +282,6 @@ final class HotkeyService {
         }
 
         KeyboardShortcuts.setShortcut(preferredTogglePanelShortcut, for: .togglePanel)
-        userDefaults.set(true, forKey: togglePanelShortcutMigrationFlagKey)
         PPLogger.hotkey.notice("Migrated legacy toggle-panel hotkey to preferred default")
     }
 }

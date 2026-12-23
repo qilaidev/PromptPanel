@@ -96,6 +96,8 @@ final class UpdaterService: NSObject, ObservableObject {
 
     var syncEndpointProvider: (() -> String)?
     var preInstallBackupHandler: (() -> Void)?
+    /// 安装前询问能否退出应用。必须在启动安装脚本之前问完，脚本只会等旧进程一小段时间。
+    var confirmTerminationHandler: (() -> Bool)?
     var onUpdateStateChanged: ((UpdatePhase) -> Void)?
 
     let configurationState: ConfigurationState
@@ -437,6 +439,10 @@ final class UpdaterService: NSObject, ObservableObject {
             return "当前应用所在目录只读（如磁盘镜像内），已在访达中定位新版本 PromptPanel.app，请拖入「应用程序」完成替换。"
         }
 
+        guard confirmTerminationHandler?() ?? true else {
+            return "已暂缓安装，保存词条后可再次点击安装。"
+        }
+
         phase = .installing(version: candidate.version)
         preInstallBackupHandler?()
 
@@ -448,20 +454,37 @@ final class UpdaterService: NSObject, ObservableObject {
         STAGED_APP="$2"
         TARGET_APP="$3"
         STAGE_DIR="$4"
-        for _ in {1..50}; do
+        NEW_APP="${TARGET_APP}.new"
+        OLD_APP="${TARGET_APP}.old"
+
+        # 旧进程没退出就不能动它的 bundle，否则运行中的应用会缺资源。
+        for _ in {1..150}; do
           kill -0 "$OLD_PID" 2>/dev/null || break
           sleep 0.2
         done
-        rm -rf "${TARGET_APP}.old" 2>/dev/null || true
-        if [[ -d "$TARGET_APP" ]]; then
-          mv "$TARGET_APP" "${TARGET_APP}.old" 2>/dev/null || rm -rf "$TARGET_APP"
+        if kill -0 "$OLD_PID" 2>/dev/null; then
+          rm -f "$0"
+          exit 1
         fi
-        if /usr/bin/ditto "$STAGED_APP" "$TARGET_APP"; then
-          rm -rf "${TARGET_APP}.old" "$STAGE_DIR" 2>/dev/null || true
-          /usr/bin/open "$TARGET_APP"
-        else
-          [[ -d "${TARGET_APP}.old" ]] && mv "${TARGET_APP}.old" "$TARGET_APP"
+
+        # 先完整复制到目标所在的卷，再用两次改名切换；任何一步失败都还原旧版本。
+        rm -rf "$NEW_APP"
+        installed=0
+        if /usr/bin/ditto "$STAGED_APP" "$NEW_APP" && /usr/bin/codesign --verify --deep --strict "$NEW_APP"; then
+          [[ -d "$TARGET_APP" ]] && rm -rf "$OLD_APP"
+          if [[ ! -d "$TARGET_APP" ]] || mv "$TARGET_APP" "$OLD_APP"; then
+            if mv "$NEW_APP" "$TARGET_APP"; then
+              installed=1
+            elif [[ -d "$OLD_APP" ]]; then
+              mv "$OLD_APP" "$TARGET_APP"
+            fi
+          fi
         fi
+        rm -rf "$NEW_APP"
+        if [[ "$installed" == 1 ]]; then
+          rm -rf "$OLD_APP" "$STAGE_DIR"
+        fi
+        /usr/bin/open "$TARGET_APP"
         rm -f "$0"
         """
 
@@ -863,6 +886,15 @@ final class UpdaterService: NSObject, ObservableObject {
                bundleId != expectedBundleId {
                 try? fm.removeItem(at: stageRoot)
                 throw NSError(domain: "UpdaterService", code: 35, userInfo: [NSLocalizedDescriptionKey: "更新包 Bundle ID 不匹配"])
+            }
+
+            // 清单里写的版本必须与包内实际版本一致，否则镜像可以用一个签名有效的旧版本冒充新版本。
+            let bundleVersion = plist["CFBundleShortVersionString"] as? String ?? ""
+            let bundleBuild = (plist["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0
+            guard bundleVersion == candidate.version,
+                  candidate.build == 0 || bundleBuild == candidate.build else {
+                try? fm.removeItem(at: stageRoot)
+                throw NSError(domain: "UpdaterService", code: 36, userInfo: [NSLocalizedDescriptionKey: "更新包版本与发布信息不一致，已拦截安装"])
             }
 
             do {

@@ -311,9 +311,20 @@ final class CodeSignAwareCloudSyncSecretStore: CloudSyncSecretStoring, @unchecke
         return trimmed.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII }
     }
 
+    /// 读取抛错说明凭据存在但暂时读不出来，与“从未保存过”是两回事。
+    /// 当成 `.missing` 会让界面显示空白，随后任意一次保存设置都会把仍然有效的令牌删掉。
+    private static func status(of store: CloudSyncSecretStoring) -> CloudSyncSecretLoadStatus {
+        do {
+            return try store.loadSecretStatus()
+        } catch {
+            PPLogger.app.error("Failed to read cloud sync secret: \(error.localizedDescription)")
+            return .accessDenied
+        }
+    }
+
     func loadSecretStatus() throws -> CloudSyncSecretLoadStatus {
         if prefersKeychain {
-            let primaryStatus = (try? keychainStore.loadSecretStatus()) ?? .missing
+            let primaryStatus = Self.status(of: keychainStore)
             switch primaryStatus {
             case .loaded:
                 return primaryStatus
@@ -330,11 +341,11 @@ final class CodeSignAwareCloudSyncSecretStore: CloudSyncSecretStoring, @unchecke
                 return .missing
             }
         } else {
-            let fileStatus = (try? fileStore.loadSecretStatus()) ?? .missing
+            let fileStatus = Self.status(of: fileStore)
             if case .loaded = fileStatus {
                 return fileStatus
             }
-            let legacyKeychainStatus = (try? keychainStore.loadSecretStatus()) ?? .missing
+            let legacyKeychainStatus = Self.status(of: keychainStore)
             switch legacyKeychainStatus {
             case .loaded(let secret):
                 try? fileStore.saveSecret(secret)
@@ -342,7 +353,7 @@ final class CodeSignAwareCloudSyncSecretStore: CloudSyncSecretStoring, @unchecke
             case .accessDenied:
                 return .accessDenied
             case .missing:
-                return .missing
+                return fileStatus
             }
         }
     }

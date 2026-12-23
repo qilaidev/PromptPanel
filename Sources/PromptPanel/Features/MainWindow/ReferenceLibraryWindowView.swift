@@ -39,6 +39,7 @@ struct ReferenceLibraryWindowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            windowHeader
             headerToolbar
 
             Rectangle()
@@ -51,8 +52,25 @@ struct ReferenceLibraryWindowView: View {
                 .fill(Constants.VisualStyle.divider)
                 .frame(height: Constants.Layout.hairline)
 
+            // 提示条原本只在主窗口显示，在这里收藏或复制后看不到任何反馈。
+            if let bannerMessage = viewModel.bannerMessage {
+                SettingsBanner(
+                    message: bannerMessage,
+                    isBusy: viewModel.activeMaintenanceTask != nil,
+                    onDismiss: { viewModel.bannerMessage = nil }
+                )
+                .padding(.horizontal, 14)
+                .padding(.vertical, Design.Space.sm)
+            }
+
             referenceEntriesList
         }
+        // 预览要与点击时真正写入的剪贴板内容一致，窗口重新获得焦点就刷新。
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            viewModel.refreshClipboardPreview()
+        }
+        // 顶栏兼任标题栏，内容要顶到窗口上沿。
+        .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 540, minHeight: 560)
         .background(Constants.VisualStyle.surfaceRaised)
         .tint(Constants.VisualStyle.accent)
@@ -88,6 +106,21 @@ struct ReferenceLibraryWindowView: View {
 
     // MARK: - Top Toolbar (Source Filter, Search & Target Project)
 
+    private var windowHeader: some View {
+        HStack(spacing: Design.Space.md) {
+            Text("参考词库")
+                .font(.ui(.body, weight: .semibold))
+                .foregroundStyle(Constants.VisualStyle.text)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            targetProjectMenu
+        }
+        .padding(.leading, WindowChrome.trafficLightInset)
+        .padding(.trailing, Design.Space.xl)
+        .frame(height: Constants.Layout.headerHeight)
+        .background(Constants.VisualStyle.surface)
+    }
+
     private var headerToolbar: some View {
         HStack(spacing: 8) {
             sourceFilterMenu
@@ -96,7 +129,7 @@ struct ReferenceLibraryWindowView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.icon(.small))
                     .foregroundStyle(isSearchFocused ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
-                TextField("搜索标题、内容或标签…", text: $viewModel.referenceSearchText)
+                TextField("搜索标题、内容或标签", text: $viewModel.referenceSearchText, prompt: Text("搜索标题、内容或标签"))
                     .textFieldStyle(.plain)
                     .font(.ui(.body))
                     .foregroundStyle(Constants.VisualStyle.text)
@@ -112,17 +145,16 @@ struct ReferenceLibraryWindowView: View {
                             .hoverHighlight(cornerRadius: 4)
                     }
                     .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 4))
-                    .help("清空搜索")
+                    .ppHelp("清空搜索")
                 }
             }
             .padding(.horizontal, 8)
             .frame(height: Constants.Layout.regularControlHeight)
             .focusableInputSurface(isFocused: isSearchFocused, cornerRadius: 6)
-
-            targetProjectMenu
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Design.Space.xl)
+        .padding(.top, Design.Space.xs)
+        .padding(.bottom, Design.Space.lg)
         .background(Constants.VisualStyle.surface)
     }
 
@@ -171,9 +203,9 @@ struct ReferenceLibraryWindowView: View {
                 }
             }
         } label: {
-            toolbarMenuPill(prefix: "来源", title: sourceFilterLabel, maxWidth: 146)
+            toolbarMenuPill(prefix: "来源", title: sourceFilterLabel, maxWidth: 160)
         }
-        .menuStyle(.borderlessButton)
+        .ppMenu()
         .help("筛选来源分组：\(sourceFilterLabel)")
     }
 
@@ -213,37 +245,32 @@ struct ReferenceLibraryWindowView: View {
                 }
             }
         } label: {
-            toolbarMenuPill(prefix: "目标", title: targetProjectLabel, maxWidth: 152)
+            toolbarMenuPill(prefix: "存入", title: targetProjectLabel, maxWidth: 200)
         }
-        .menuStyle(.borderlessButton)
+        .ppMenu()
         .help("目标存入与克隆分组：\(targetProjectLabel)")
     }
 
     private func toolbarMenuPill(prefix: String, title: String, maxWidth: CGFloat) -> some View {
         HStack(spacing: 5) {
             Text(prefix)
-                .font(.ui(.caption, weight: .medium))
+                .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
             Text(title)
                 .font(.ui(.body, weight: .medium))
                 .foregroundStyle(Constants.VisualStyle.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 2)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.icon(.nano, weight: .semibold))
+            Image(systemName: "chevron.down")
+                .font(.icon(.micro, weight: .semibold))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
         }
         .padding(.horizontal, 9)
-        .frame(minWidth: 112, maxWidth: maxWidth)
-        .frame(height: Constants.Layout.regularControlHeight)
+        .frame(maxWidth: maxWidth)
+        .frame(height: Constants.Layout.compactControlHeight)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Constants.VisualStyle.inputFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
+                .fill(Constants.VisualStyle.tintMedium)
         )
         .hoverHighlight(cornerRadius: 6)
     }
@@ -261,36 +288,23 @@ struct ReferenceLibraryWindowView: View {
 
     private var clipboardQuickImportStrip: some View {
         let fullTargetName = viewModel.projectName(for: effectiveTargetProjectId)
-        let compactTargetName = Self.compactProjectLabel(fullTargetName)
 
         return HStack(spacing: 8) {
             Image(systemName: "doc.on.clipboard")
-                .font(.icon(.small, weight: .semibold))
-                .foregroundStyle(Constants.VisualStyle.accent)
-            Text("剪贴板")
-                .font(.ui(.caption, weight: .semibold))
-                .foregroundStyle(Constants.VisualStyle.text)
+                .font(.icon(.small))
+                .foregroundStyle(Constants.VisualStyle.textTertiary)
+                .accessibilityLabel(Text("剪贴板"))
 
             Text(
                 viewModel.clipboardPreviewText.isEmpty
-                    ? "剪贴板为空"
+                    ? "剪贴板里没有文字"
                     : viewModel.clipboardPreviewText.replacingOccurrences(of: "\n", with: " ")
             )
-            .font(.ui(.caption, mono: true))
+            .font(.ui(.caption))
             .foregroundStyle(viewModel.clipboardPreviewText.isEmpty ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Constants.VisualStyle.inputFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-            )
 
             QuietIconButton(systemImage: "arrow.clockwise", help: "刷新剪贴板内容") {
                 viewModel.refreshClipboardPreview()
@@ -298,15 +312,14 @@ struct ReferenceLibraryWindowView: View {
 
             if !viewModel.clipboardPreviewText.isEmpty {
                 if let inbox = viewModel.inboxProject, !inbox.isArchived {
-                    PPActionButton("记入待办", systemImage: "checklist", variant: .secondary, size: .compact) {
+                    PPActionButton("记入待办", variant: .secondary, size: .compact) {
                         viewModel.createQuickEntryFromClipboard(intoProjectId: inbox.id, type: .todo)
                         viewModel.refreshReferenceEntries()
                     }
                 }
 
                 PPActionButton(
-                    "存入「\(compactTargetName)」",
-                    systemImage: "plus",
+                    "存为词条",
                     variant: .primary,
                     size: .compact
                 ) {
@@ -316,12 +329,12 @@ struct ReferenceLibraryWindowView: View {
                     )
                     viewModel.refreshReferenceEntries()
                 }
-                .frame(maxWidth: 168)
+                .fixedSize()
                 .help("将剪贴板内容存入「\(fullTargetName)」")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Design.Space.xl)
+        .padding(.vertical, Design.Space.md)
         .background(Constants.VisualStyle.surface)
     }
 
@@ -349,7 +362,7 @@ struct ReferenceLibraryWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(viewModel.referenceEntries) { entry in
                             ReferenceEntryRow(
                                 entry: entry,
@@ -365,21 +378,13 @@ struct ReferenceLibraryWindowView: View {
                                     viewModel.refreshClipboardPreview()
                                 }
                             )
-                            Rectangle()
-                                .fill(Constants.VisualStyle.divider)
-                                .frame(height: Constants.Layout.hairline)
                         }
                     }
+                    .padding(Design.Space.sm)
                 }
                 .background(Constants.VisualStyle.surfaceRaised)
             }
         }
-    }
-
-    static func compactProjectLabel(_ name: String, maxCharacters: Int = 8) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > maxCharacters else { return trimmed }
-        return String(trimmed.prefix(maxCharacters)) + "…"
     }
 }
 
@@ -392,70 +397,49 @@ private struct ReferenceEntryRow: View {
     let onCopy: () -> Void
 
     var body: some View {
-        let compactTarget = ReferenceLibraryWindowView.compactProjectLabel(targetName)
-        let cloneTitle = isAlreadyInTarget ? "再次克隆" : "克隆到「\(compactTarget)」"
+        // 目标分组已经显示在顶栏，每行不再重复一遍。
+        let cloneTitle = isAlreadyInTarget ? "再次克隆" : "克隆"
         let cloneHelp = isAlreadyInTarget ? "再次克隆到「\(targetName)」" : "克隆到「\(targetName)」"
 
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(ReferenceLibraryWindowView.compactProjectLabel(sourceName, maxCharacters: 10))
-                        .font(.ui(.micro, weight: .medium))
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Constants.VisualStyle.tintMedium)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                        )
-                        .help(sourceName)
-
-                    Text(entry.title)
-                        .font(.ui(.body, weight: .semibold))
-                        .foregroundStyle(Constants.VisualStyle.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 4)
-
-                    Text("\(entry.useCount)次 · \(EntryDateFormat.shortDay(entry.createdAt))")
-                        .font(.ui(.micro, mono: true))
-                        .monospacedDigit()
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+                Text(entry.title)
+                    .font(.ui(.title, weight: .medium))
+                    .foregroundStyle(Constants.VisualStyle.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
                 Text(entry.content)
-                    .font(.ui(.caption))
+                    .font(.ui(.body))
                     .foregroundStyle(Constants.VisualStyle.textSecondary)
                     .lineLimit(2)
                     .truncationMode(.tail)
+
+                Text("\(sourceName) · 使用 \(entry.useCount) 次 · \(EntryDateFormat.shortDay(entry.createdAt))")
+                    .font(.ui(.micro))
+                    .monospacedDigit()
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 6) {
-                PPActionButton("复制", variant: .secondary, size: .compact, action: onCopy)
+                PPActionButton("复制", variant: .ghost, size: .compact, action: onCopy)
 
                 PPActionButton(
                     cloneTitle,
-                    systemImage: "plus.square.on.square",
-                    variant: .primary,
+                    variant: isAlreadyInTarget ? .secondary : .soft,
                     size: .compact,
                     action: onCloneToTarget
                 )
-                .frame(maxWidth: 164)
                 .disabled(targetName.isEmpty)
                 .help(cloneHelp)
             }
             .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .hoverHighlight(cornerRadius: 0)
+        .padding(.horizontal, Design.Space.md)
+        .padding(.vertical, 9)
+        .hoverHighlight(cornerRadius: Design.rowCornerRadius)
     }
 }

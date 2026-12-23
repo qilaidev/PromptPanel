@@ -182,6 +182,9 @@ struct CloudSyncEnvelope: Codable, Equatable {
     let forceOverwrite: Bool?
     let conflict: Bool?
     let rebased: Bool?
+    /// 仅文件/iCloud 通道使用：用户确认过的删除（词条与分组 id）。
+    /// 文件会被每台设备反复重写，一次性的 `allowMassDelete` 传不到第三台设备，所以要逐条记下来。
+    let confirmedDeletionIds: [String]?
 
     init(
         schemaVersion: Int = CloudSyncEnvelope.currentSchemaVersion,
@@ -199,7 +202,8 @@ struct CloudSyncEnvelope: Codable, Equatable {
         strictConflict: Bool? = nil,
         forceOverwrite: Bool? = nil,
         conflict: Bool? = nil,
-        rebased: Bool? = nil
+        rebased: Bool? = nil,
+        confirmedDeletionIds: [String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.deviceId = deviceId
@@ -217,6 +221,7 @@ struct CloudSyncEnvelope: Codable, Equatable {
         self.forceOverwrite = forceOverwrite
         self.conflict = conflict
         self.rebased = rebased
+        self.confirmedDeletionIds = confirmedDeletionIds
     }
 
     enum CodingKeys: String, CodingKey {
@@ -236,6 +241,7 @@ struct CloudSyncEnvelope: Codable, Equatable {
         case forceOverwrite
         case conflict
         case rebased
+        case confirmedDeletionIds
     }
 
     private enum SnakeCodingKeys: String, CodingKey {
@@ -306,6 +312,7 @@ struct CloudSyncEnvelope: Codable, Equatable {
             ?? (try? snakeContainer.decodeIfPresent(Bool.self, forKey: .forceOverwrite))
         self.conflict = try? container.decodeIfPresent(Bool.self, forKey: .conflict)
         self.rebased = try? container.decodeIfPresent(Bool.self, forKey: .rebased)
+        self.confirmedDeletionIds = try? container.decodeIfPresent([String].self, forKey: .confirmedDeletionIds)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -327,6 +334,9 @@ struct CloudSyncEnvelope: Codable, Equatable {
         }
         if forceOverwrite == true {
             try container.encode(true, forKey: .forceOverwrite)
+        }
+        if let confirmedDeletionIds, !confirmedDeletionIds.isEmpty {
+            try container.encode(confirmedDeletionIds, forKey: .confirmedDeletionIds)
         }
     }
 }
@@ -446,7 +456,6 @@ final class CloudSyncService: @unchecked Sendable {
     private let urlSession: URLSession
     private let syncLock = NSLock()
     private var isSyncOperationInFlight = false
-    private var armedAllowMassDelete = false
     private var cachedDeviceId: String?
 
     init(
@@ -459,18 +468,16 @@ final class CloudSyncService: @unchecked Sendable {
         self.urlSession = urlSession
     }
 
+    /// 记录“用户主动批量删除”的授权。写进数据库，推送成功后才清除；
+    /// 只放在内存里的话，一次断网或重启就会让服务端把这批删除当成异常拦下。
     func armAllowMassDeleteForNextSync() {
-        syncLock.lock()
-        armedAllowMassDelete = true
-        syncLock.unlock()
-    }
-
-    private func consumeArmedAllowMassDelete() -> Bool {
-        syncLock.lock()
-        defer { syncLock.unlock() }
-        let wasArmed = armedAllowMassDelete
-        armedAllowMassDelete = false
-        return wasArmed
+        do {
+            try dbQueue.write { db in
+                try Self.saveMeta(db, key: SyncMetadataKey.pendingAllowMassDelete, value: "1", date: Date())
+            }
+        } catch {
+            PPLogger.app.error("Failed to persist mass-delete authorization: \(error.localizedDescription)")
+        }
     }
 
     private func acquireSyncSlot() throws {
@@ -569,7 +576,7 @@ final class CloudSyncService: @unchecked Sendable {
             let lastRev = Self.fetchIntMeta(db, key: SyncMetadataKey.lastSyncedRevision)
             let lastContentFP = Self.fetchStringMeta(db, key: SyncMetadataKey.lastSyncedContentFingerprint)
             let currentContentFP = try Self.computeLocalContentFingerprint(in: db)
-            let usageDirty = Self.fetchStringMeta(db, key: SyncMetadataKey.usageDirty) == "1"
+            let usageDirty = (Self.fetchIntMeta(db, key: SyncMetadataKey.usageDirty) ?? 0) > 0
             let seqDelta = max(0, localSeq - lastSyncedSeq)
             let hasContentChanges = seqDelta > 0
                 || (lastContentFP != nil && lastContentFP != currentContentFP)
@@ -602,12 +609,49 @@ final class CloudSyncService: @unchecked Sendable {
 
     // MARK: - Envelope Export & Merge
 
+    /// 同步数据只精确到毫秒，而同一毫秒从数据库和 JSON 解析出来会有极小的浮点误差，
+    /// 直接用 `>` 比较会把没变过的记录当成“更新”。
+    private static func isNewer(_ lhs: Date, than rhs: Date) -> Bool {
+        lhs.timeIntervalSince(rhs) > 0.0005
+    }
+
+    /// 强制推送后，服务端会抬高记录的更新时间以压过其他设备。本机必须跟着记下来，
+    /// 否则紧接着的编辑时间戳仍低于云端，下次同步就会被还原。推送途中又改过的记录保持领先。
+    private func adoptServerTimestamps(from server: CloudSyncEnvelope, pushed: CloudSyncEnvelope) throws {
+        try dbQueue.write { db in
+            func adopt(table: String, server: [(String, Date)], pushed: [(String, Date)]) throws {
+                let sentAt = Dictionary(pushed, uniquingKeysWith: { first, _ in first })
+                for (id, serverDate) in server {
+                    guard let sent = sentAt[id], Self.isNewer(serverDate, than: sent),
+                          let local = try Date.fetchOne(db, sql: "SELECT updated_at FROM \(table) WHERE id = ?", arguments: [id]) else {
+                        continue
+                    }
+                    let adopted = Self.isNewer(local, than: sent)
+                        ? max(local, serverDate.addingTimeInterval(0.001))
+                        : serverDate
+                    try db.execute(sql: "UPDATE \(table) SET updated_at = ? WHERE id = ?", arguments: [adopted, id])
+                }
+            }
+            try adopt(
+                table: "entries",
+                server: server.entries.map { ($0.id, $0.updatedAt) },
+                pushed: pushed.entries.map { ($0.id, $0.updatedAt) }
+            )
+            try adopt(
+                table: "projects",
+                server: server.projects.map { ($0.id, $0.updatedAt) },
+                pushed: pushed.projects.map { ($0.id, $0.updatedAt) }
+            )
+        }
+    }
+
     func buildLocalEnvelope(
         exportedAt: Date = Date(),
         allowMassDelete: Bool = false,
         expectedRevision: Int? = nil,
         strictConflict: Bool = false,
-        forceOverwrite: Bool = false
+        forceOverwrite: Bool = false,
+        knownConfirmedDeletionIds: Set<String>? = nil
     ) throws -> CloudSyncEnvelope {
         let currentDeviceId = try deviceId()
         return try dbQueue.read { db in
@@ -620,6 +664,11 @@ final class CloudSyncService: @unchecked Sendable {
             let versions = try EntryVersion
                 .order(EntryVersion.Columns.createdAt.asc, EntryVersion.Columns.versionNumber.asc)
                 .fetchAll(db)
+            let confirmedDeletionIds = knownConfirmedDeletionIds.map { known in
+                (entries.filter { $0.deletedAt != nil }.map(\.id) + projects.filter { $0.deletedAt != nil }.map(\.id))
+                    .filter { allowMassDelete || known.contains($0) }
+                    .sorted()
+            }
             return CloudSyncEnvelope(
                 deviceId: currentDeviceId,
                 exportedAt: exportedAt,
@@ -629,38 +678,22 @@ final class CloudSyncService: @unchecked Sendable {
                 allowMassDelete: allowMassDelete ? true : nil,
                 expectedRevision: expectedRevision,
                 strictConflict: strictConflict ? true : nil,
-                forceOverwrite: forceOverwrite ? true : nil
+                forceOverwrite: forceOverwrite ? true : nil,
+                confirmedDeletionIds: confirmedDeletionIds
             )
         }
     }
 
-    func computeLocalStateFingerprint() throws -> String {
-        try dbQueue.read { db in
-            let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT
-                        (SELECT COUNT(*) FROM projects) AS p_count,
-                        (SELECT COALESCE(MAX(updated_at), '') FROM projects) AS p_max_upd,
-                        (SELECT COUNT(*) FROM entries) AS e_count,
-                        (SELECT COALESCE(MAX(updated_at), '') FROM entries) AS e_max_upd,
-                        (SELECT COALESCE(MAX(last_used_at), '') FROM entries) AS e_max_used,
-                        (SELECT COALESCE(SUM(use_count), 0) FROM entries) AS e_sum_use,
-                        (SELECT COUNT(*) FROM entry_versions) AS v_count,
-                        (SELECT COALESCE(MAX(created_at), '') FROM entry_versions) AS v_max_created
-                    """
-            )
-            guard let row else { return "empty" }
-            let pCount: Int = row["p_count"]
-            let pMaxUpd: String = row["p_max_upd"]
-            let eCount: Int = row["e_count"]
-            let eMaxUpd: String = row["e_max_upd"]
-            let eMaxUsed: String = row["e_max_used"]
-            let eSumUse: Int = row["e_sum_use"]
-            let vCount: Int = row["v_count"]
-            let vMaxCreated: String = row["v_max_created"]
-            return "\(pCount)|\(pMaxUpd)|\(eCount)|\(eMaxUpd)|\(eMaxUsed)|\(eSumUse)|\(vCount)|\(vMaxCreated)"
-        }
+    /// 在内容指纹之外再加上使用统计，用来判断文件通道是否需要重写。
+    private static func computeLocalStateFingerprint(contentFingerprint: String, in db: Database) throws -> String {
+        let row = try Row.fetchOne(
+            db,
+            sql: "SELECT COALESCE(MAX(last_used_at), '') AS max_used, COALESCE(SUM(use_count), 0) AS sum_use FROM entries"
+        )
+        guard let row else { return "empty" }
+        let maxUsed: String = row["max_used"]
+        let sumUse: Int = row["sum_use"]
+        return "\(contentFingerprint)|\(maxUsed)|\(sumUse)"
     }
 
     private static func computeLocalContentFingerprint(in db: Database) throws -> String {
@@ -686,31 +719,30 @@ final class CloudSyncService: @unchecked Sendable {
         return "\(pCount)|\(pMaxUpd)|\(eCount)|\(eMaxUpd)|\(vCount)|\(vMaxCreated)"
     }
 
-    func computeLocalContentFingerprint() throws -> String {
-        try dbQueue.read { db in
-            try Self.computeLocalContentFingerprint(in: db)
-        }
-    }
-
     /// Merges a remote sync envelope into the local database using Last-Write-Wins on `updatedAt`,
     /// while automatically archiving any overwritten local entry content into `entry_versions`,
-    /// blocking abnormal mass-tombstone wipes via a high-water-mark circuit breaker, and
+    /// blocking abnormal mass-tombstone wipes via a ratio circuit breaker, and
     /// migrating active entries whose parent project was soft-deleted remotely to the active default group.
+    ///
+    /// `fromServer` 表示数据来自同步服务端。服务端在接收推送时已经判断过批量删除是否异常，
+    /// 它下发的删除就是确认过的结果；客户端若再拦一次，会把用户在另一台设备上主动删掉的词条全部推回云端。
+    /// 文件/iCloud 通道没有服务端把关，仍由本机按比例拦截。
     @discardableResult
     func mergeRemoteEnvelope(
         _ envelope: CloudSyncEnvelope,
+        fromServer: Bool = false,
         allowMassDeletions: Bool = false,
         syncedAt: Date = Date()
     ) throws -> CloudSyncSummary {
-        let effectiveAllowMassDeletions = allowMassDeletions || (envelope.allowMassDelete == true)
+        let confirmedDeletionIds = Set(envelope.confirmedDeletionIds ?? [])
+        let effectiveAllowMassDeletions = fromServer || allowMassDeletions || (envelope.allowMassDelete == true)
 
         // Pre-flight inspection (read-only) to evaluate circuit breaker & throttled backup triggers
         let preflight = try dbQueue.read { db -> (
             localActiveEntries: Int,
             remoteDeletingEntries: Int,
             remoteDeletingProjects: Int,
-            remoteHasMutatingChanges: Bool,
-            highWaterEntries: Int
+            remoteHasMutatingChanges: Bool
         ) in
             let localProjects = try Project.fetchAll(db)
             let localProjectsById = Dictionary(uniqueKeysWithValues: localProjects.map { ($0.id, $0) })
@@ -719,12 +751,6 @@ final class CloudSyncService: @unchecked Sendable {
 
             // Exclude completed todos from mass-deletion breaker to match server semantics
             let localActiveEntries = localEntries.filter { $0.deletedAt == nil && !$0.isCompleted }.count
-            let highWaterRaw = try String.fetchOne(
-                db,
-                sql: "SELECT value FROM sync_metadata WHERE key = ?",
-                arguments: [SyncMetadataKey.highWaterActiveEntries]
-            )
-            let highWaterEntries = max(Int(highWaterRaw ?? "") ?? 0, localActiveEntries)
 
             var remoteDeletingEntries = 0
             var remoteDeletingProjects = 0
@@ -732,7 +758,7 @@ final class CloudSyncService: @unchecked Sendable {
 
             for remoteProject in envelope.projects {
                 if let localProject = localProjectsById[remoteProject.id] {
-                    if remoteProject.updatedAt > localProject.updatedAt {
+                    if Self.isNewer(remoteProject.updatedAt, than: localProject.updatedAt) {
                         remoteHasMutatingChanges = true
                         if localProject.deletedAt == nil && remoteProject.deletedAt != nil && !localProject.isSystemProtected {
                             remoteDeletingProjects += 1
@@ -745,12 +771,13 @@ final class CloudSyncService: @unchecked Sendable {
 
             for remoteEntry in envelope.entries {
                 if let localEntry = localEntriesById[remoteEntry.id] {
-                    if remoteEntry.updatedAt > localEntry.updatedAt {
+                    if Self.isNewer(remoteEntry.updatedAt, than: localEntry.updatedAt) {
                         remoteHasMutatingChanges = true
                         if localEntry.deletedAt == nil
                             && !localEntry.isCompleted
                             && remoteEntry.deletedAt != nil
-                            && !remoteEntry.isCompleted {
+                            && !remoteEntry.isCompleted
+                            && !confirmedDeletionIds.contains(remoteEntry.id) {
                             remoteDeletingEntries += 1
                         }
                     }
@@ -763,8 +790,7 @@ final class CloudSyncService: @unchecked Sendable {
                 localActiveEntries: localActiveEntries,
                 remoteDeletingEntries: remoteDeletingEntries,
                 remoteDeletingProjects: remoteDeletingProjects,
-                remoteHasMutatingChanges: remoteHasMutatingChanges,
-                highWaterEntries: highWaterEntries
+                remoteHasMutatingChanges: remoteHasMutatingChanges
             )
         }
 
@@ -777,11 +803,6 @@ final class CloudSyncService: @unchecked Sendable {
                 return true
             }
             if active >= 2 && deleting == active {
-                return true
-            }
-            if preflight.highWaterEntries >= Constants.syncMassDeleteMinEntryCount,
-               deleting >= 2,
-               (active - deleting) < Int(Double(preflight.highWaterEntries) * 0.5) {
                 return true
             }
             return false
@@ -828,14 +849,15 @@ final class CloudSyncService: @unchecked Sendable {
             // 1. Merge Projects
             for remoteProject in envelope.projects {
                 if let localProject = projectsById[remoteProject.id] {
-                    if remoteProject.updatedAt > localProject.updatedAt {
+                    if Self.isNewer(remoteProject.updatedAt, than: localProject.updatedAt) {
                         var merged = remoteProject
                         if localProject.isSystemProtected {
                             merged.isDefault = localProject.isDefault
                             merged.groupKind = localProject.groupKind
                             merged.isArchived = false
                             merged.deletedAt = nil
-                        } else if localProject.deletedAt == nil && remoteProject.deletedAt != nil && shouldBlockMassDeletions {
+                        } else if localProject.deletedAt == nil && remoteProject.deletedAt != nil
+                            && shouldBlockMassDeletions && !confirmedDeletionIds.contains(remoteProject.id) {
                             merged = localProject
                             merged.deletedAt = nil
                             merged.updatedAt = max(syncedAt, remoteProject.updatedAt.addingTimeInterval(1))
@@ -875,6 +897,31 @@ final class CloudSyncService: @unchecked Sendable {
                 versionsByEntryId[version.entryId, default: []].append(version)
             }
 
+            // 远端自带的历史必须先于词条合并导入：否则下面会先为同一段文字补一份本地快照，
+            // 随后真正的历史版本又被当成重复内容丢弃，版本号与来源都会错乱。
+            let remoteVersionsByEntryId = Dictionary(grouping: envelope.versions, by: \.entryId)
+            func importRemoteVersions(forEntryId entryId: String) throws {
+                for remoteVersion in remoteVersionsByEntryId[entryId] ?? [] where !versionIds.contains(remoteVersion.id) {
+                    let existing = versionsByEntryId[entryId] ?? []
+                    var imported = remoteVersion
+                    if existing.contains(where: { $0.versionNumber == remoteVersion.versionNumber }) {
+                        if existing.contains(where: { $0.content == remoteVersion.content && $0.title == remoteVersion.title }) {
+                            continue
+                        }
+                        imported.versionNumber = (existing.map(\.versionNumber).max() ?? 0) + 1
+                    }
+                    try recordVersionInMemoryAndDB(imported)
+                    mergedVersions += 1
+                }
+            }
+            for entryId in remoteVersionsByEntryId.keys where entriesById[entryId] != nil {
+                try importRemoteVersions(forEntryId: entryId)
+            }
+
+            func hasRecordedText(entryId: String, title: String, content: String) -> Bool {
+                (versionsByEntryId[entryId] ?? []).contains { $0.content == content && $0.title == title }
+            }
+
             // 2. Merge Entries with Conflict-to-Version-History & Mass-Deletion Circuit Breaker protection
             for var remoteEntry in envelope.entries {
                 if let mappedId = remappedProjectIds[remoteEntry.projectId] {
@@ -885,7 +932,11 @@ final class CloudSyncService: @unchecked Sendable {
                 }
 
                 if let localEntry = entriesById[remoteEntry.id] {
-                    if remoteEntry.updatedAt > localEntry.updatedAt {
+                    // 时间戳完全相同而内容不同时，所有客户端统一以服务端为准，否则各设备会一直各执一词。
+                    let serverWinsTie = fromServer
+                        && abs(remoteEntry.updatedAt.timeIntervalSince(localEntry.updatedAt)) < 0.0005
+                        && Self.hasEditableDifference(localEntry, remoteEntry)
+                    if Self.isNewer(remoteEntry.updatedAt, than: localEntry.updatedAt) || serverWinsTie {
                         let isRemoteDeletion = localEntry.deletedAt == nil && remoteEntry.deletedAt != nil
                         let hasContentConflict = localEntry.content != remoteEntry.content
                             || localEntry.title != remoteEntry.title
@@ -893,9 +944,8 @@ final class CloudSyncService: @unchecked Sendable {
                         if hasContentConflict || isRemoteDeletion {
                             let existingVersions = versionsByEntryId[localEntry.id] ?? []
                             var nextVersion = existingVersions.map(\.versionNumber).max() ?? 0
-                            let latestLocalSnapshot = existingVersions.max { $0.versionNumber < $1.versionNumber }
 
-                            if latestLocalSnapshot?.content != localEntry.content || latestLocalSnapshot?.title != localEntry.title {
+                            if !hasRecordedText(entryId: localEntry.id, title: localEntry.title, content: localEntry.content) {
                                 nextVersion += 1
                                 let localBackup = EntryVersion(
                                     entryId: localEntry.id,
@@ -909,7 +959,9 @@ final class CloudSyncService: @unchecked Sendable {
                                 conflictsPreserved += 1
                             }
 
-                            if hasContentConflict && remoteEntry.deletedAt == nil {
+                            if hasContentConflict,
+                               remoteEntry.deletedAt == nil,
+                               !hasRecordedText(entryId: remoteEntry.id, title: remoteEntry.title, content: remoteEntry.content) {
                                 nextVersion += 1
                                 let remoteSnapshot = EntryVersion(
                                     entryId: remoteEntry.id,
@@ -935,7 +987,8 @@ final class CloudSyncService: @unchecked Sendable {
                         }()
 
                         let isCompletedTodo = localEntry.isCompleted || remoteEntry.isCompleted
-                        if isRemoteDeletion && shouldBlockMassDeletions && !isCompletedTodo {
+                        if isRemoteDeletion && shouldBlockMassDeletions && !isCompletedTodo
+                            && !confirmedDeletionIds.contains(remoteEntry.id) {
                             var healedLocal = localEntry
                             healedLocal.deletedAt = nil
                             healedLocal.useCount = mergedUseCount
@@ -969,12 +1022,8 @@ final class CloudSyncService: @unchecked Sendable {
                         let hasContentConflict = localEntry.content != remoteEntry.content
                             || localEntry.title != remoteEntry.title
                         if hasContentConflict {
-                            let existingVersions = versionsByEntryId[localEntry.id] ?? []
-                            let alreadyRecorded = existingVersions.contains {
-                                $0.content == remoteEntry.content && $0.title == remoteEntry.title
-                            }
-                            if !alreadyRecorded {
-                                let maxVer = existingVersions.map(\.versionNumber).max() ?? 0
+                            if !hasRecordedText(entryId: localEntry.id, title: remoteEntry.title, content: remoteEntry.content) {
+                                let maxVer = (versionsByEntryId[localEntry.id] ?? []).map(\.versionNumber).max() ?? 0
                                 let remoteHistoricalSnapshot = EntryVersion(
                                     entryId: localEntry.id,
                                     versionNumber: maxVer + 1,
@@ -1014,6 +1063,7 @@ final class CloudSyncService: @unchecked Sendable {
                 } else {
                     try remoteEntry.insert(db)
                     entriesById[remoteEntry.id] = remoteEntry
+                    try importRemoteVersions(forEntryId: remoteEntry.id)
                     if remoteEntry.deletedAt == nil {
                         try EntryRepository.syncTagsIndex(entryId: remoteEntry.id, tags: remoteEntry.tags, in: db)
                         entriesCreated += 1
@@ -1061,37 +1111,7 @@ final class CloudSyncService: @unchecked Sendable {
                 }
             }
 
-            // 4. Merge Explicit Remote Version History (in-memory O(1) lookups)
-            for remoteVersion in envelope.versions {
-                guard entriesById[remoteVersion.entryId] != nil else { continue }
-                guard !versionIds.contains(remoteVersion.id) else { continue }
-                let existingVersions = versionsByEntryId[remoteVersion.entryId] ?? []
-                let existsByNumber = existingVersions.contains { $0.versionNumber == remoteVersion.versionNumber }
-                if !existsByNumber {
-                    try recordVersionInMemoryAndDB(remoteVersion)
-                    mergedVersions += 1
-                } else {
-                    let alreadyHasSameText = existingVersions.contains {
-                        $0.content == remoteVersion.content && $0.title == remoteVersion.title
-                    }
-                    if !alreadyHasSameText {
-                        let maxVer = existingVersions.map(\.versionNumber).max() ?? 0
-                        var renumbered = remoteVersion
-                        renumbered.versionNumber = maxVer + 1
-                        try recordVersionInMemoryAndDB(renumbered)
-                        mergedVersions += 1
-                    }
-                }
-            }
-
-            // 5. Persist High-Water Mark & Sync Metadata
-            let currentActiveEntries = entriesById.values.filter { $0.deletedAt == nil }.count
-            let currentActiveProjects = projectsById.values.filter { $0.deletedAt == nil }.count
-            let updatedHighWater = max(preflight.highWaterEntries, currentActiveEntries)
-            try Self.saveMeta(db, key: SyncMetadataKey.highWaterActiveEntries, value: String(updatedHighWater), date: syncedAt)
-            try Self.saveMeta(db, key: SyncMetadataKey.lastSyncedActiveEntries, value: String(currentActiveEntries), date: syncedAt)
-            try Self.saveMeta(db, key: SyncMetadataKey.lastSyncedActiveProjects, value: String(currentActiveProjects), date: syncedAt)
-
+            // 4. Persist Sync Metadata
             let protectionSuffix = (protectedEntriesCount + protectedProjectsCount) > 0
                 ? "，防丢拦截保护 \(protectedEntriesCount) 条/\(protectedProjectsCount) 组"
                 : ""
@@ -1171,11 +1191,21 @@ final class CloudSyncService: @unchecked Sendable {
             }
 
             if restoredCount > 0 {
-                let currentSeq = Self.fetchIntMeta(db, key: SyncMetadataKey.localMutationSeq) ?? 0
-                try Self.saveMeta(db, key: SyncMetadataKey.localMutationSeq, value: String(currentSeq + 1), date: restoredAt)
+                try EntryRepository.incrementLocalMutationSeq(in: db, now: restoredAt)
             }
             return restoredCount
         }
+    }
+
+    private static func hasEditableDifference(_ lhs: Entry, _ rhs: Entry) -> Bool {
+        lhs.title != rhs.title
+            || lhs.content != rhs.content
+            || lhs.projectId != rhs.projectId
+            || lhs.type != rhs.type
+            || lhs.isPinned != rhs.isPinned
+            || lhs.isCompleted != rhs.isCompleted
+            || lhs.tags != rhs.tags
+            || (lhs.deletedAt == nil) != (rhs.deletedAt == nil)
     }
 
     // MARK: - Local Soft-Delete & History Self-Healing Recovery
@@ -1250,6 +1280,9 @@ final class CloudSyncService: @unchecked Sendable {
                 }
             }
 
+            if projectsRestored + entriesRestored > 0 {
+                try EntryRepository.incrementLocalMutationSeq(in: db, now: restoredAt)
+            }
             return (projectsRestored: projectsRestored, entriesRestored: entriesRestored)
         }
     }
@@ -1319,7 +1352,7 @@ final class CloudSyncService: @unchecked Sendable {
         }
 
         let startedAt = DispatchTime.now().uptimeNanoseconds
-        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+        if Self.isHTTPEndpoint(trimmed) {
             guard var components = URLComponents(string: trimmed) else {
                 throw CloudSyncError.invalidEndpoint(trimmed)
             }
@@ -1452,7 +1485,7 @@ final class CloudSyncService: @unchecked Sendable {
             modeLabel: isAutoSync ? "自动同步" : "手动模式",
             actionMode: actionMode,
             direction: summary.direction,
-            channelKind: endpoint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http") ? "https" : "local-file",
+            channelKind: Self.isHTTPEndpoint(endpoint.trimmingCharacters(in: .whitespacesAndNewlines)) ? "https" : "local-file",
             deviceId: devId,
             remoteRevision: summary.remoteRevision,
             pulledProjectsCreated: summary.projectsCreated,
@@ -1487,11 +1520,10 @@ final class CloudSyncService: @unchecked Sendable {
             throw CloudSyncError.endpointNotConfigured
         }
 
-        let armedMassDelete = consumeArmedAllowMassDelete()
-        let pendingMassDelete = try hasPendingAllowMassDelete()
-        let effectiveAllowMassDelete = allowMassDelete || armedMassDelete || pendingMassDelete || (actionMode == .forcePushLocal)
+        // 该授权只对“推出去”的删除有效，不用来放行远端传来的删除。
+        let effectiveAllowMassDelete = try allowMassDelete || hasPendingAllowMassDelete() || actionMode == .forcePushLocal
 
-        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+        if Self.isHTTPEndpoint(trimmed) {
             guard var components = URLComponents(string: trimmed) else {
                 throw CloudSyncError.invalidEndpoint(trimmed)
             }
@@ -1530,6 +1562,12 @@ final class CloudSyncService: @unchecked Sendable {
         }
     }
 
+    /// URL 协议名不区分大小写；只认小写前缀会把 `HTTPS://…` 当成本地文件路径。
+    static func isHTTPEndpoint(_ endpoint: String) -> Bool {
+        let lower = endpoint.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    }
+
     private func hasPendingAllowMassDelete() throws -> Bool {
         try dbQueue.read { db in
             let raw = try String.fetchOne(
@@ -1562,7 +1600,10 @@ final class CloudSyncService: @unchecked Sendable {
         let lastSyncedTargetKey: String?
         let lastSyncedContentFP: String?
         let lastSyncedStateFP: String?
-        let usageDirty: Bool
+        /// 使用记录的递增计数，0 表示没有待同步的使用数据。
+        let usageDirtyCount: Int
+        let lastSyncedFileHash: String?
+        var usageDirty: Bool { usageDirtyCount > 0 }
         let currentContentFP: String
         let currentStateFP: String
     }
@@ -1575,34 +1616,10 @@ final class CloudSyncService: @unchecked Sendable {
             let lastTarget = Self.fetchStringMeta(db, key: SyncMetadataKey.lastSyncedTargetKey)
             let lastContentFP = Self.fetchStringMeta(db, key: SyncMetadataKey.lastSyncedContentFingerprint)
             let lastStateFP = Self.fetchStringMeta(db, key: SyncMetadataKey.lastSyncedFingerprint)
-            let usageDirty = Self.fetchStringMeta(db, key: SyncMetadataKey.usageDirty) == "1"
+            let usageDirtyCount = Self.fetchIntMeta(db, key: SyncMetadataKey.usageDirty) ?? 0
+            let lastFileHash = Self.fetchStringMeta(db, key: SyncMetadataKey.lastSyncedFileHash)
             let currentContentFP = try Self.computeLocalContentFingerprint(in: db)
-            let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT
-                        (SELECT COUNT(*) FROM projects) AS p_count,
-                        (SELECT COALESCE(MAX(updated_at), '') FROM projects) AS p_max_upd,
-                        (SELECT COUNT(*) FROM entries) AS e_count,
-                        (SELECT COALESCE(MAX(updated_at), '') FROM entries) AS e_max_upd,
-                        (SELECT COALESCE(MAX(last_used_at), '') FROM entries) AS e_max_used,
-                        (SELECT COALESCE(SUM(use_count), 0) FROM entries) AS e_sum_use,
-                        (SELECT COUNT(*) FROM entry_versions) AS v_count,
-                        (SELECT COALESCE(MAX(created_at), '') FROM entry_versions) AS v_max_created
-                    """
-            )
-            let currentStateFP: String = {
-                guard let row else { return "empty" }
-                let pCount: Int = row["p_count"]
-                let pMaxUpd: String = row["p_max_upd"]
-                let eCount: Int = row["e_count"]
-                let eMaxUpd: String = row["e_max_upd"]
-                let eMaxUsed: String = row["e_max_used"]
-                let eSumUse: Int = row["e_sum_use"]
-                let vCount: Int = row["v_count"]
-                let vMaxCreated: String = row["v_max_created"]
-                return "\(pCount)|\(pMaxUpd)|\(eCount)|\(eMaxUpd)|\(eMaxUsed)|\(eSumUse)|\(vCount)|\(vMaxCreated)"
-            }()
+            let currentStateFP = try Self.computeLocalStateFingerprint(contentFingerprint: currentContentFP, in: db)
             return LocalSyncCursorState(
                 localSeq: localSeq,
                 lastSyncedSeq: lastSyncedSeq,
@@ -1610,7 +1627,8 @@ final class CloudSyncService: @unchecked Sendable {
                 lastSyncedTargetKey: lastTarget,
                 lastSyncedContentFP: lastContentFP,
                 lastSyncedStateFP: lastStateFP,
-                usageDirty: usageDirty,
+                usageDirtyCount: usageDirtyCount,
+                lastSyncedFileHash: lastFileHash,
                 currentContentFP: currentContentFP,
                 currentStateFP: currentStateFP
             )
@@ -1631,12 +1649,29 @@ final class CloudSyncService: @unchecked Sendable {
         advanceSyncCursorToSeq: Int?,
         advanceSyncContentFP: String?,
         advanceSyncStateFP: String?,
-        clearUsageDirty: Bool,
+        clearUsageDirtyIfCount: Int?,
         clearPendingMassDelete: Bool,
+        syncedFileHash: String? = nil,
         errorMessage: String? = nil
     ) throws -> CloudSyncReport {
         let encoder = Self.makeEncoder()
         return try dbQueue.write { db in
+            // 换了同步目标，旧目标的游标就不再有意义；留着会让本机误以为内容早已推送到新目标。
+            if Self.fetchStringMeta(db, key: SyncMetadataKey.lastSyncedTargetKey) != targetKey {
+                try db.execute(
+                    sql: "DELETE FROM sync_metadata WHERE key IN (?, ?, ?, ?, ?)",
+                    arguments: [
+                        SyncMetadataKey.lastSyncedMutationSeq,
+                        SyncMetadataKey.lastSyncedContentFingerprint,
+                        SyncMetadataKey.lastSyncedFingerprint,
+                        SyncMetadataKey.lastSyncedRevision,
+                        SyncMetadataKey.lastSyncedFileHash,
+                    ]
+                )
+            }
+            if let syncedFileHash {
+                try Self.saveMeta(db, key: SyncMetadataKey.lastSyncedFileHash, value: syncedFileHash, date: summary.syncedAt)
+            }
             if let seq = advanceSyncCursorToSeq {
                 try Self.saveMeta(db, key: SyncMetadataKey.lastSyncedMutationSeq, value: String(seq), date: summary.syncedAt)
             }
@@ -1650,13 +1685,14 @@ final class CloudSyncService: @unchecked Sendable {
             if let rev = remoteRevision {
                 try Self.saveMeta(db, key: SyncMetadataKey.lastSyncedRevision, value: String(rev), date: summary.syncedAt)
             }
-            if clearUsageDirty {
+            if let sentCount = clearUsageDirtyIfCount,
+               (Self.fetchIntMeta(db, key: SyncMetadataKey.usageDirty) ?? 0) == sentCount {
                 try Self.saveMeta(db, key: SyncMetadataKey.usageDirty, value: "0", date: summary.syncedAt)
             }
             if clearPendingMassDelete {
                 try db.execute(
-                    sql: "DELETE FROM sync_metadata WHERE key IN (?, 'pending_user_delete_count')",
-                    arguments: [SyncMetadataKey.pendingAllowMassDelete]
+                    sql: "DELETE FROM sync_metadata WHERE key IN (?, ?)",
+                    arguments: [SyncMetadataKey.pendingAllowMassDelete, SyncMetadataKey.pendingUserDeleteCount]
                 )
             }
 
@@ -1748,6 +1784,16 @@ final class CloudSyncService: @unchecked Sendable {
         return try readResult.get()
     }
 
+    /// 旧版本客户端只写整份授权标记，此时文件里的所有删除都视为已确认。
+    private static func confirmedDeletionIds(in envelope: CloudSyncEnvelope) -> Set<String> {
+        var ids = Set(envelope.confirmedDeletionIds ?? [])
+        if envelope.allowMassDelete == true {
+            ids.formUnion(envelope.entries.filter { $0.deletedAt != nil }.map(\.id))
+            ids.formUnion(envelope.projects.filter { $0.deletedAt != nil }.map(\.id))
+        }
+        return ids
+    }
+
     private func syncViaFile(
         fileURL: URL,
         apiKey: String = "",
@@ -1772,8 +1818,58 @@ final class CloudSyncService: @unchecked Sendable {
 
         let initialRead = try coordinatedReadFile(at: fileURL)
         var baselineHash = initialRead.sha256
+        var syncedFileHash = initialRead.sha256
+
+        // 文件自上次同步后没变、本机也没有新改动：无需解密和合并整个词库。
+        if actionMode == .smartBidirectional,
+           !hasLocalChangesBeforeSync,
+           !allowMassDelete,
+           isAutoSync || !preCursor.usageDirty,
+           let hash = initialRead.sha256,
+           hash == preCursor.lastSyncedFileHash {
+            let idle = CloudSyncSummary(
+                projectsCreated: 0,
+                projectsUpdated: 0,
+                entriesCreated: 0,
+                entriesUpdated: 0,
+                conflictsPreservedInVersions: 0,
+                actionMode: actionMode,
+                direction: .alignedNoChange,
+                syncedAt: Date()
+            )
+            let report = try buildAndPersistReport(
+                isAutoSync: isAutoSync,
+                actionMode: actionMode,
+                direction: .alignedNoChange,
+                channelKind: "local-file",
+                deviceId: devId,
+                remoteRevision: nil,
+                summary: idle,
+                pushedChangesCount: 0,
+                skippedPushReason: "云端与本地均无新变更",
+                targetKey: targetKey,
+                advanceSyncCursorToSeq: nil,
+                advanceSyncContentFP: nil,
+                advanceSyncStateFP: nil,
+                clearUsageDirtyIfCount: nil,
+                clearPendingMassDelete: false
+            )
+            return CloudSyncSummary(
+                projectsCreated: 0,
+                projectsUpdated: 0,
+                entriesCreated: 0,
+                entriesUpdated: 0,
+                conflictsPreservedInVersions: 0,
+                actionMode: actionMode,
+                direction: .alignedNoChange,
+                report: report,
+                syncedAt: report.syncedAt
+            )
+        }
+
         var summary: CloudSyncSummary
         var remoteHadFewerActiveEntries = false
+        var knownConfirmedDeletionIds: Set<String> = []
         let remoteWasMissingOrEmpty = (initialRead.data == nil || initialRead.data?.isEmpty == true)
 
         if actionMode == .forcePushLocal {
@@ -1791,12 +1887,14 @@ final class CloudSyncService: @unchecked Sendable {
             do {
                 let openedData = try CloudSyncCrypto.openEnvelopeData(rawData, apiKey: apiKey)
                 let remoteEnvelope = try decoder.decode(CloudSyncEnvelope.self, from: openedData)
+                knownConfirmedDeletionIds = Self.confirmedDeletionIds(in: remoteEnvelope)
+                summary = try mergeRemoteEnvelope(remoteEnvelope)
+                // 合并之后再比较：刚接受的删除不算“文件缺内容”，否则每次收到删除都会多重写一遍文件。
                 let localActiveCount = try dbQueue.read { db in
                     try Entry.filter(Entry.Columns.deletedAt == nil).fetchCount(db)
                 }
                 let remoteActiveCount = remoteEnvelope.entries.filter { $0.deletedAt == nil }.count
                 remoteHadFewerActiveEntries = remoteActiveCount < localActiveCount
-                summary = try mergeRemoteEnvelope(remoteEnvelope, allowMassDeletions: allowMassDelete)
             } catch let syncErr as CloudSyncError {
                 throw syncErr
             } catch {
@@ -1805,7 +1903,7 @@ final class CloudSyncService: @unchecked Sendable {
                 )
             }
         } else {
-            summary = try mergeRemoteEnvelope(buildLocalEnvelope(), allowMassDeletions: allowMassDelete)
+            summary = try mergeRemoteEnvelope(buildLocalEnvelope())
         }
 
         let postMergeCursor = try readLocalSyncCursorState()
@@ -1847,32 +1945,22 @@ final class CloudSyncService: @unchecked Sendable {
                         if diskHash != baselineHash {
                             let opened = try CloudSyncCrypto.openEnvelopeData(diskData, apiKey: apiKey)
                             let newerRemote = try decoder.decode(CloudSyncEnvelope.self, from: opened)
-                            let remerge = try self.mergeRemoteEnvelope(newerRemote, allowMassDeletions: allowMassDelete)
-                            summary = CloudSyncSummary(
-                                projectsCreated: summary.projectsCreated + remerge.projectsCreated,
-                                projectsUpdated: summary.projectsUpdated + remerge.projectsUpdated,
-                                entriesCreated: summary.entriesCreated + remerge.entriesCreated,
-                                entriesUpdated: summary.entriesUpdated + remerge.entriesUpdated,
-                                entriesDeleted: summary.entriesDeleted + remerge.entriesDeleted,
-                                mergedUsageUpdates: summary.mergedUsageUpdates + remerge.mergedUsageUpdates,
-                                mergedVersions: summary.mergedVersions + remerge.mergedVersions,
-                                conflictsPreservedInVersions: summary.conflictsPreservedInVersions + remerge.conflictsPreservedInVersions,
-                                orphansMigrated: summary.orphansMigrated + remerge.orphansMigrated,
-                                protectedEntriesCount: summary.protectedEntriesCount + remerge.protectedEntriesCount,
-                                protectedProjectsCount: summary.protectedProjectsCount + remerge.protectedProjectsCount,
-                                syncedAt: remerge.syncedAt
-                            )
+                            knownConfirmedDeletionIds.formUnion(Self.confirmedDeletionIds(in: newerRemote))
+                            let remerge = try self.mergeRemoteEnvelope(newerRemote)
+                            summary = Self.combineSummaries(summary, remerge)
                             baselineHash = diskHash
                         }
                     }
 
                     let mergedEnvelope = try self.buildLocalEnvelope(
-                        allowMassDelete: allowMassDelete,
-                        forceOverwrite: actionMode == .forcePushLocal
+                        allowMassDelete: allowMassDelete || self.hasPendingAllowMassDelete(),
+                        forceOverwrite: actionMode == .forcePushLocal,
+                        knownConfirmedDeletionIds: knownConfirmedDeletionIds
                     )
                     let encoded = try encoder.encode(mergedEnvelope)
                     let sealed = try CloudSyncCrypto.sealEnvelopeData(encoded, apiKey: apiKey)
                     try sealed.write(to: writeURL, options: .atomic)
+                    syncedFileHash = Self.sha256Hex(sealed)
                     writeResult = .success(mergedEnvelope.entries.count + mergedEnvelope.projects.count)
                 } catch {
                     writeResult = .failure(error)
@@ -1887,7 +1975,8 @@ final class CloudSyncService: @unchecked Sendable {
         }
 
         let afterWriteCursor = try readLocalSyncCursorState()
-        let noConcurrentEditDuringWrite = (afterWriteCursor.localSeq == postMergeCursor.localSeq)
+        // 仅拉取时本机改动并没有送出去，游标不能前进，否则这些改动以后再也不会被推送。
+        let canAdvanceCursor = actionMode != .pullOnly && afterWriteCursor.localSeq == postMergeCursor.localSeq
         let direction: CloudSyncDirection = {
             if actionMode == .forcePushLocal { return .forcedLocalOverwrite }
             if actionMode == .pullOnly { return .pulledOnly }
@@ -1908,11 +1997,12 @@ final class CloudSyncService: @unchecked Sendable {
             pushedChangesCount: pushedChangesCount,
             skippedPushReason: skippedReason,
             targetKey: targetKey,
-            advanceSyncCursorToSeq: (shouldWriteFile && noConcurrentEditDuringWrite) ? postMergeCursor.localSeq : (shouldWriteFile ? nil : postMergeCursor.localSeq),
-            advanceSyncContentFP: (shouldWriteFile && noConcurrentEditDuringWrite) ? postMergeCursor.currentContentFP : (shouldWriteFile ? nil : postMergeCursor.currentContentFP),
-            advanceSyncStateFP: (shouldWriteFile && noConcurrentEditDuringWrite) ? postMergeCursor.currentStateFP : nil,
-            clearUsageDirty: shouldWriteFile && noConcurrentEditDuringWrite,
-            clearPendingMassDelete: allowMassDelete && shouldWriteFile
+            advanceSyncCursorToSeq: canAdvanceCursor ? postMergeCursor.localSeq : nil,
+            advanceSyncContentFP: canAdvanceCursor ? afterWriteCursor.currentContentFP : nil,
+            advanceSyncStateFP: (canAdvanceCursor && shouldWriteFile) ? afterWriteCursor.currentStateFP : nil,
+            clearUsageDirtyIfCount: (canAdvanceCursor && shouldWriteFile) ? postMergeCursor.usageDirtyCount : nil,
+            clearPendingMassDelete: canAdvanceCursor && shouldWriteFile,
+            syncedFileHash: actionMode == .pullOnly ? nil : syncedFileHash
         )
 
         return CloudSyncSummary(
@@ -2035,7 +2125,7 @@ final class CloudSyncService: @unchecked Sendable {
                                 advanceSyncCursorToSeq: cursorNow.localSeq,
                                 advanceSyncContentFP: cursorNow.currentContentFP,
                                 advanceSyncStateFP: cursorNow.currentStateFP,
-                                clearUsageDirty: false,
+                                clearUsageDirtyIfCount: nil,
                                 clearPendingMassDelete: false
                             )
                             return CloudSyncSummary(
@@ -2052,7 +2142,7 @@ final class CloudSyncService: @unchecked Sendable {
                             )
                         }
                     } else {
-                        summary = try mergeRemoteEnvelope(remoteEnvelope, allowMassDeletions: allowMassDelete)
+                        summary = try mergeRemoteEnvelope(remoteEnvelope, fromServer: true)
                     }
                 } catch let syncErr as CloudSyncError {
                     throw syncErr
@@ -2063,7 +2153,7 @@ final class CloudSyncService: @unchecked Sendable {
                 }
             } else {
                 remoteServerWasEmptyOr404 = true
-                summary = try mergeRemoteEnvelope(buildLocalEnvelope(), allowMassDeletions: allowMassDelete)
+                summary = try mergeRemoteEnvelope(buildLocalEnvelope())
             }
         }
 
@@ -2085,19 +2175,18 @@ final class CloudSyncService: @unchecked Sendable {
         var pushedChangesCount = 0
         var skippedPushReason: String? = actionMode == .pullOnly ? "仅拉取模式，未推送本地" : nil
         var seqCapturedBeforePost = postMergeCursor.localSeq
-        var contentFPCapturedBeforePost = postMergeCursor.currentContentFP
-        var stateFPCapturedBeforePost = postMergeCursor.currentStateFP
+        var usageCountCapturedBeforePost = postMergeCursor.usageDirtyCount
 
         if shouldPush {
             // 2. Conditional Push (POST) with strictConflict + 409 Pull-Merge-Retry loop (max 2 retries)
             for attempt in 0..<3 {
                 let beforePostCursor = try readLocalSyncCursorState()
                 seqCapturedBeforePost = beforePostCursor.localSeq
-                contentFPCapturedBeforePost = beforePostCursor.currentContentFP
-                stateFPCapturedBeforePost = beforePostCursor.currentStateFP
+                usageCountCapturedBeforePost = beforePostCursor.usageDirtyCount
 
+                // 授权要在构建信封时重新读取：用户可能在拉取期间刚清理了一批词条。
                 let mergedEnvelope = try buildLocalEnvelope(
-                    allowMassDelete: allowMassDelete,
+                    allowMassDelete: allowMassDelete || hasPendingAllowMassDelete(),
                     expectedRevision: remoteRevision,
                     strictConflict: actionMode == .smartBidirectional && remoteRevision != nil,
                     forceOverwrite: actionMode == .forcePushLocal
@@ -2124,7 +2213,7 @@ final class CloudSyncService: @unchecked Sendable {
                         let openedConflict = try CloudSyncCrypto.openEnvelopeData(postData, apiKey: apiKey)
                         let conflictEnv = try decoder.decode(CloudSyncEnvelope.self, from: openedConflict)
                         remoteRevision = conflictEnv.serverRevision ?? conflictEnv.revision ?? remoteRevision
-                        let conflictPass = try mergeRemoteEnvelope(conflictEnv, allowMassDeletions: allowMassDelete)
+                        let conflictPass = try mergeRemoteEnvelope(conflictEnv, fromServer: true)
                         summary = Self.combineSummaries(summary, conflictPass)
                     }
                     continue
@@ -2144,8 +2233,10 @@ final class CloudSyncService: @unchecked Sendable {
                         if let rev = serverMergedEnvelope.serverRevision ?? serverMergedEnvelope.revision {
                             remoteRevision = rev
                         }
-                        if actionMode != .forcePushLocal {
-                            let secondPass = try mergeRemoteEnvelope(serverMergedEnvelope, allowMassDeletions: allowMassDelete)
+                        if actionMode == .forcePushLocal {
+                            try adoptServerTimestamps(from: serverMergedEnvelope, pushed: mergedEnvelope)
+                        } else {
+                            let secondPass = try mergeRemoteEnvelope(serverMergedEnvelope, fromServer: true)
                             summary = Self.combineSummaries(summary, secondPass)
                         }
                     } catch let syncErr as CloudSyncError {
@@ -2163,22 +2254,8 @@ final class CloudSyncService: @unchecked Sendable {
         }
 
         let afterSyncCursor = try readLocalSyncCursorState()
-        let noConcurrentEditDuringPost = (afterSyncCursor.localSeq == seqCapturedBeforePost)
-            && (afterSyncCursor.currentContentFP == contentFPCapturedBeforePost || !shouldPush)
-
-        let advanceSeq: Int? = {
-            if !shouldPush {
-                return (actionMode == .pullOnly) ? nil : afterSyncCursor.localSeq
-            }
-            return noConcurrentEditDuringPost ? seqCapturedBeforePost : nil
-        }()
-        let advanceContentFP: String? = {
-            if !shouldPush {
-                return (actionMode == .pullOnly) ? nil : afterSyncCursor.currentContentFP
-            }
-            return noConcurrentEditDuringPost ? afterSyncCursor.currentContentFP : nil
-        }()
-        let advanceStateFP: String? = (shouldPush && noConcurrentEditDuringPost) ? afterSyncCursor.currentStateFP : (shouldPush ? nil : stateFPCapturedBeforePost)
+        // 每次本机编辑都会让 localSeq 递增，而合并服务端返回的数据不会，所以只看它就能分辨途中有没有新编辑。
+        let canAdvanceCursor = actionMode != .pullOnly && afterSyncCursor.localSeq == seqCapturedBeforePost
 
         let direction: CloudSyncDirection = {
             if actionMode == .forcePushLocal { return .forcedLocalOverwrite }
@@ -2200,11 +2277,11 @@ final class CloudSyncService: @unchecked Sendable {
             pushedChangesCount: pushedChangesCount,
             skippedPushReason: skippedPushReason,
             targetKey: targetKey,
-            advanceSyncCursorToSeq: advanceSeq,
-            advanceSyncContentFP: advanceContentFP,
-            advanceSyncStateFP: advanceStateFP,
-            clearUsageDirty: shouldPush && noConcurrentEditDuringPost,
-            clearPendingMassDelete: allowMassDelete && shouldPush
+            advanceSyncCursorToSeq: canAdvanceCursor ? seqCapturedBeforePost : nil,
+            advanceSyncContentFP: canAdvanceCursor ? afterSyncCursor.currentContentFP : nil,
+            advanceSyncStateFP: canAdvanceCursor ? afterSyncCursor.currentStateFP : nil,
+            clearUsageDirtyIfCount: (canAdvanceCursor && shouldPush) ? usageCountCapturedBeforePost : nil,
+            clearPendingMassDelete: canAdvanceCursor && shouldPush
         )
 
         return CloudSyncSummary(
@@ -2391,7 +2468,8 @@ final class CloudSyncService: @unchecked Sendable {
 
     static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // 不加缩进：信封会原样写入云盘文件并计入服务端的请求体上限，缩进只会白白增大体积。
+        encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
             try container.encode(Self.iso8601WithFractionalSeconds.string(from: date))

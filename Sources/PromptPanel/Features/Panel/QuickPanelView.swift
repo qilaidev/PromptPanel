@@ -5,6 +5,17 @@ import SwiftUI
 struct QuickPanelView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var viewModel: QuickPanelViewModel
+    private let _isCompactHeader = SwiftUI.State(initialValue: false)
+
+    init(viewModel: QuickPanelViewModel) {
+        self.viewModel = viewModel
+    }
+
+    /// 窄于这个宽度时头部收起次要文字。内容的最小宽度会反过来撑开面板，
+    /// 所以头部必须在最窄的 440pt 下也放得下，不能边打字边把窗口撑宽。
+    private static let compactHeaderWidth: CGFloat = 548
+
+    private var isCompactHeader: Bool { _isCompactHeader.wrappedValue }
 
     private var isContentInteractionBlocked: Bool {
         viewModel.isScopeDropdownOpen || viewModel.isPreviewPresented
@@ -71,6 +82,11 @@ struct QuickPanelView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width < Self.compactHeaderWidth
+        } action: { isCompact in
+            _isCompactHeader.wrappedValue = isCompact
+        }
         .background(panelSurface)
         .preferredColorScheme(appState.appTheme.preferredColorScheme)
         .animation(.easeOut(duration: 0.14), value: viewModel.isScopeDropdownOpen)
@@ -92,19 +108,16 @@ struct QuickPanelView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: Design.Space.sm) {
+        HStack(alignment: .center, spacing: Design.Space.md) {
             projectScopePill
-
-            Rectangle()
-                .fill(Constants.VisualStyle.divider)
-                .frame(width: Constants.Layout.hairline, height: 14)
 
             if let draft = viewModel.quickCaptureDraft {
                 quickCaptureModeBadge(draft)
-            } else {
+            } else if !isCompactHeader {
                 Image(systemName: "magnifyingglass")
                     .font(.icon(.base))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .accessibilityHidden(true)
             }
 
             KeyAwareSearchField(
@@ -122,16 +135,18 @@ struct QuickPanelView: View {
                 onEscape: viewModel.handleEscape,
                 onFocusResolved: viewModel.handleSearchFieldFocus
             )
-            .frame(minWidth: 132, maxWidth: .infinity)
+            .frame(minWidth: isCompactHeader ? 88 : 132, maxWidth: .infinity)
 
-            headerQuickCaptureControls
-
-            pinButton
-            settingsButton
-            closeButton
+            HStack(spacing: Design.Space.xxs) {
+                headerQuickCaptureControls
+                pinButton
+                settingsButton
+                closeButton
+            }
         }
-        .padding(.horizontal, Design.Space.lg)
-        .padding(.vertical, Design.Space.sm)
+        .padding(.leading, Design.Space.lg)
+        .padding(.trailing, Design.Space.sm)
+        .frame(height: 46)
         .background(
             Color.clear
                 .contentShape(Rectangle())
@@ -143,44 +158,46 @@ struct QuickPanelView: View {
         )
     }
 
+    /// 头部右侧统一用无边框按钮：强调色和边框都留给结果列表里的选中行。
     @ViewBuilder
     private var headerQuickCaptureControls: some View {
         if viewModel.query.isEmpty {
-            HeaderGhostButton(systemImage: "square.and.pencil", title: "写便签") {
-                viewModel.startQuickCapture(type: .note)
+            if isCompactHeader {
+                QuietIconButton(systemImage: "square.and.pencil", help: "写便签：打字回车即存（也可输入 ; 开头）") {
+                    viewModel.startQuickCapture(type: .note)
+                }
+            } else {
+                PPActionButton("写便签", systemImage: "square.and.pencil", variant: .ghost) {
+                    viewModel.startQuickCapture(type: .note)
+                }
+                .fixedSize()
+                .help("进入便签输入模式，打字回车即存（也可输入 ; 开头）")
             }
-            .help("进入便签输入模式，打字回车即存（也可输入 ; 开头）")
 
             if viewModel.hasClipboardText {
-                HeaderGhostButton(systemImage: "doc.on.clipboard", title: nil) {
+                QuietIconButton(systemImage: "doc.on.clipboard", help: "把剪贴板内容存为便签") {
                     viewModel.quickCreateNoteFromClipboard()
                 }
-                .help("把剪贴板内容存为便签")
             }
         } else {
-            if viewModel.quickCaptureDraft == nil {
-                HeaderGhostButton(systemImage: "note.text", title: nil, shortcut: "⇧↩") {
+            // 窄面板里先让出位置给输入内容，⇧Enter / ⌥Enter 仍然可用。
+            if viewModel.quickCaptureDraft == nil, !isCompactHeader {
+                PPActionButton("便签", variant: .ghost) {
                     viewModel.quickCreateEntryFromPanel(type: .note)
                 }
+                .fixedSize()
                 .help("把当前输入存为便签（⇧Enter）")
 
-                HeaderGhostButton(systemImage: "checklist", title: nil, shortcut: "⌥↩") {
+                PPActionButton("待办", variant: .ghost) {
                     viewModel.quickCreateEntryFromPanel(type: .todo)
                 }
+                .fixedSize()
                 .help("把当前输入存为待办（⌥Enter）")
             }
 
-            Button {
+            QuietIconButton(systemImage: "xmark.circle.fill", help: "清除输入") {
                 viewModel.query = ""
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.icon(.small))
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
-                    .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
-                    .roundedHitTarget(cornerRadius: 5)
             }
-            .buttonStyle(.plain)
-            .help("清除输入")
         }
     }
 
@@ -189,29 +206,22 @@ struct QuickPanelView: View {
         return HStack(spacing: 4) {
             Image(systemName: isTodo ? "checklist" : "note.text")
                 .font(.icon(.small, weight: .semibold))
-            Text(draft.modeBadgeText)
+            Text(isCompactHeader ? (isTodo ? "待办" : "便签") : draft.modeBadgeText)
                 .font(.ui(.caption, weight: .semibold))
         }
             .foregroundStyle(isTodo ? Constants.VisualStyle.warn : Constants.VisualStyle.accent)
             .padding(.horizontal, 8)
-            .frame(height: Constants.Layout.compactControlHeight - 2)
+            .frame(height: Constants.Layout.compactControlHeight)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
                     .fill(isTodo ? Constants.VisualStyle.warnDim : Constants.VisualStyle.accentDim)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(
-                        isTodo ? Constants.VisualStyle.warn.opacity(0.32) : Constants.VisualStyle.accentBorder,
-                        lineWidth: Constants.Layout.hairline
-                    )
             )
             .fixedSize()
     }
 
     private var searchPlaceholder: String {
-        let name = currentScopeDisplayName
-        return "搜索 \(name) 或 #标签"
+        // 当前分组已经写在左侧按钮上，占位文字不再重复。
+        isCompactHeader ? "搜索" : "搜索标题、内容或 #标签"
     }
 
     private var currentProject: Project? {
@@ -240,14 +250,14 @@ struct QuickPanelView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: currentScopeIconName)
-                    .font(.icon(.micro))
+                    .font(.icon(.small))
                     .foregroundStyle(Constants.VisualStyle.accent)
                 Text(currentScopeDisplayName)
                     .font(.ui(.body, weight: .medium))
                     .foregroundStyle(Constants.VisualStyle.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 88, alignment: .leading)
+                    .frame(maxWidth: isCompactHeader ? 84 : 104, alignment: .leading)
                 Image(systemName: viewModel.isScopeDropdownOpen ? "chevron.up" : "chevron.down")
                     .font(.icon(.micro, weight: .semibold))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
@@ -258,15 +268,8 @@ struct QuickPanelView: View {
                 RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
                     .fill(
                         viewModel.isScopeDropdownOpen
-                            ? Constants.VisualStyle.surfaceHover
-                            : Constants.VisualStyle.tintSubtle
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
-                    .strokeBorder(
-                        viewModel.isScopeDropdownOpen ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border,
-                        lineWidth: Constants.Layout.hairline
+                            ? Constants.VisualStyle.surfaceActive
+                            : Constants.VisualStyle.tintMedium
                     )
             )
             .hoverHighlight(cornerRadius: Design.rowCornerRadius, isEnabled: !viewModel.isScopeDropdownOpen)
@@ -275,6 +278,7 @@ struct QuickPanelView: View {
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: Design.rowCornerRadius))
         .fixedSize()
         .help("点击切换分组 · Tab 键快速轮换")
+        .accessibilityLabel(Text("当前分组：\(currentScopeDisplayName)"))
     }
 
     private var scopeDropdownCard: some View {
@@ -334,21 +338,11 @@ struct QuickPanelView: View {
                 .fill(Constants.VisualStyle.divider)
                 .frame(height: Constants.Layout.hairline)
 
-            HStack(spacing: 4) {
-                Image(systemName: "hand.point.up.left")
-                    .font(.icon(.micro))
-                Text("点击切换分组 · Tab 键快速轮换")
-                    .font(.ui(.micro))
-            }
-            .foregroundStyle(Constants.VisualStyle.textTertiary)
-            .padding(.horizontal, Design.Space.md)
-            .padding(.vertical, 6)
+            hint(keys: "Tab", label: "依次切换分组")
+                .padding(.horizontal, Design.Space.lg)
+                .padding(.vertical, Design.Space.md)
         }
-        .frame(width: 224)
-        .background(
-            RoundedRectangle(cornerRadius: Design.cardCornerRadius, style: .continuous)
-                .fill(Constants.VisualStyle.surfaceRaised)
-        )
+        .frame(width: 240)
         .themedShadow(.popover, cornerRadius: Design.cardCornerRadius)
     }
 
@@ -356,9 +350,10 @@ struct QuickPanelView: View {
         Text(title)
             .font(.ui(.micro, weight: .semibold))
             .foregroundStyle(Constants.VisualStyle.textTertiary)
-            .padding(.horizontal, Design.Space.sm)
-            .padding(.top, Design.Space.xs)
-            .padding(.bottom, 1)
+            .padding(.horizontal, Design.Space.md)
+            .padding(.top, Design.Space.md)
+            .padding(.bottom, Design.Space.xxs)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func scopeDropdownItem(id: String, name: String, iconName: String) -> some View {
@@ -397,70 +392,39 @@ struct QuickPanelView: View {
             }
 
             Spacer(minLength: 0)
-
-            HStack(spacing: 4) {
-                KbdLabel(text: "Tab")
-                Text("切分组")
-                    .font(.ui(.caption))
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
-                    .lineLimit(1)
-            }
-            .fixedSize()
         }
         .padding(.horizontal, Design.Space.lg)
-        .padding(.vertical, 5)
+        .padding(.vertical, Design.Space.sm)
     }
 
     // MARK: - Window Controls
 
     private var pinButton: some View {
-        Button {
+        QuietIconButton(
+            systemImage: appState.isPanelPinned ? "pin.fill" : "pin",
+            tint: appState.isPanelPinned ? Constants.VisualStyle.warn : nil,
+            help: appState.isPanelPinned ? "取消固定（⌘P）" : "固定面板（⌘P）"
+        ) {
             viewModel.togglePanelPinned()
-        } label: {
-            Image(systemName: appState.isPanelPinned ? "pin.fill" : "pin")
-                .font(.icon(.small))
-                .foregroundStyle(appState.isPanelPinned ? Constants.VisualStyle.warn : Constants.VisualStyle.textTertiary)
-                .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(appState.isPanelPinned ? Constants.VisualStyle.warnDim : Color.clear)
-                )
-                .roundedHitTarget(cornerRadius: 5)
         }
-        .buttonStyle(.plain)
-        .help(appState.isPanelPinned ? "取消固定（⌘P）" : "固定面板（⌘P）")
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(appState.isPanelPinned ? Constants.VisualStyle.warnDim : Color.clear)
+        )
     }
 
     /// The panel hides its titlebar buttons, and click-outside does not dismiss
     /// a pinned panel — without this there is no pointer-only way to close it.
     private var closeButton: some View {
-        Button {
+        QuietIconButton(systemImage: "xmark", help: "关闭面板（Esc）") {
             viewModel.closePanel()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.icon(.small, weight: .semibold))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
-                .hoverHighlight(cornerRadius: 5)
-                .roundedHitTarget(cornerRadius: 5)
         }
-        .buttonStyle(.plain)
-        .help("关闭面板（Esc）")
     }
 
     private var settingsButton: some View {
-        Button {
+        QuietIconButton(systemImage: "gearshape", help: "打开词库与设置") {
             viewModel.openSettings()
-        } label: {
-            Image(systemName: "gearshape")
-                .font(.icon(.small))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
-                .hoverHighlight(cornerRadius: 5)
-                .roundedHitTarget(cornerRadius: 5)
         }
-        .buttonStyle(.plain)
-        .help("打开词库与设置")
     }
 
     // MARK: - Quick Capture Live Preview Card
@@ -468,7 +432,6 @@ struct QuickPanelView: View {
     private func quickCapturePreviewBody(_ draft: QuickPanelViewModel.QuickCaptureDraft) -> some View {
         let isTodo = draft.type == .todo
         let accentColor = isTodo ? Constants.VisualStyle.warn : Constants.VisualStyle.accent
-        let accentFill = isTodo ? Constants.VisualStyle.warnDim : Constants.VisualStyle.accentDim
 
         return ScrollView {
             VStack(alignment: .leading, spacing: Design.Space.md) {
@@ -481,58 +444,34 @@ struct QuickPanelView: View {
                         .font(.ui(.body, weight: .semibold))
                         .foregroundStyle(Constants.VisualStyle.text)
 
-                    Text("→ 速记与待办")
-                        .font(.ui(.micro, weight: .medium))
-                        .foregroundStyle(accentColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(accentFill)
-                        )
+                    Text("存入「速记与待办」")
+                        .font(.ui(.caption))
+                        .foregroundStyle(Constants.VisualStyle.textTertiary)
+                        .lineLimit(1)
 
                     Spacer(minLength: 0)
 
-                    Button {
+                    PPActionButton(
+                        isTodo ? "切换为便签" : "切换为待办",
+                        systemImage: "arrow.left.arrow.right",
+                        variant: .ghost
+                    ) {
                         viewModel.startQuickCapture(type: isTodo ? .note : .todo)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.left.arrow.right")
-                                .font(.icon(.nano, weight: .semibold))
-                            Text(isTodo ? "切换为便签" : "切换为待办")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
-                        .padding(.horizontal, 8)
-                        .frame(height: Constants.Layout.regularControlHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.tintSubtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                        )
-                        .hoverHighlight(cornerRadius: 6)
-                        .roundedHitTarget(cornerRadius: 6)
                     }
-                    .buttonStyle(.plain)
+                    .fixedSize()
                     .help(isTodo ? "切换为便签输入模式" : "切换为待办输入模式")
 
-                    PrimaryActionButton(
-                        title: "保存 ⏎",
-                        systemImage: nil,
-                        shortcut: nil
-                    ) {
+                    PPActionButton("保存", shortcut: "↩", variant: .primary) {
                         viewModel.executeSelection(force: true, triggerSource: .pointerClick)
                     }
+                    .fixedSize()
                     .disabled(!draft.hasContent)
-                    .opacity(draft.hasContent ? 1 : 0.5)
                     .help(isTodo ? "保存待办（Enter）" : "保存便签（Enter）")
                 }
 
-                Divider()
-                    .overlay(Constants.VisualStyle.divider)
+                Rectangle()
+                    .fill(Constants.VisualStyle.divider)
+                    .frame(height: Constants.Layout.hairline)
 
                 if draft.hasContent {
                     VStack(alignment: .leading, spacing: Design.Space.xs) {
@@ -543,54 +482,43 @@ struct QuickPanelView: View {
 
                         Text(draft.cleanedContent)
                             .font(.ui(.title))
+                            .lineSpacing(4)
                             .foregroundStyle(Constants.VisualStyle.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
                     Text(isTodo
-                         ? "继续输入待办内容，按 Enter 直接存入「速记与待办」（支持 #标签 自动归类）…"
-                         : "继续输入便签内容，按 Enter 直接存入「速记与待办」（支持 #标签 自动归类）…")
+                         ? "在上方输入待办内容，按 Enter 保存"
+                         : "在上方输入便签内容，按 Enter 保存")
                         .font(.ui(.body))
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
                         .padding(.vertical, Design.Space.sm)
                 }
 
                 HStack(spacing: Design.Space.xs) {
-                    if !draft.tags.isEmpty {
+                    if draft.tags.isEmpty {
+                        Text("输入 #标签 会自动归类")
+                            .font(.ui(.caption))
+                            .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    } else {
                         ForEach(draft.tags, id: \.self) { tag in
                             Text("#\(tag)")
-                                .font(.ui(.micro, weight: .medium))
+                                .font(.ui(.caption, weight: .medium))
                                 .foregroundStyle(Constants.VisualStyle.accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(Constants.VisualStyle.accentDim)
-                                )
                         }
-                    } else {
-                        Text("提示：在文本中加入 #标签 可自动提取标签")
-                            .font(.ui(.micro))
-                            .foregroundStyle(Constants.VisualStyle.textTertiary)
                     }
 
                     Spacer(minLength: 0)
 
                     if draft.hasContent {
-                        Button {
+                        PPActionButton(
+                            isTodo ? "改存为便签" : "改存为待办",
+                            shortcut: isTodo ? "⇧↩" : "⌥↩",
+                            variant: .ghost
+                        ) {
                             viewModel.quickCreateEntryFromPanel(type: isTodo ? .note : .todo)
-                        } label: {
-                            Text(isTodo ? "改存为便签 (⇧↩)" : "改存为待办 (⌥↩)")
-                                .font(.ui(.caption, weight: .medium))
-                                .foregroundStyle(Constants.VisualStyle.textSecondary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(Constants.VisualStyle.tintSubtle)
-                                )
                         }
-                        .buttonStyle(.plain)
+                        .fixedSize()
                     }
                 }
             }
@@ -618,10 +546,10 @@ struct QuickPanelView: View {
     private var resultsList: some View {
         let hoverEnabled = !isContentInteractionBlocked
         return GeometryReader { listGeometry in
-            let rowWidth = max(listGeometry.size.width - Design.Space.xs * 2, 0)
+            let rowWidth = max(listGeometry.size.width - Design.Space.md * 2, 0)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVStack(spacing: 1) {
                         if viewModel.entries.isEmpty, viewModel.isLoadingEntries {
                             loadingState
                         } else if viewModel.entries.isEmpty {
@@ -667,8 +595,8 @@ struct QuickPanelView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, Design.Space.xs)
-                    .padding(.vertical, Design.Space.xs)
+                    .padding(.horizontal, Design.Space.md)
+                    .padding(.vertical, Design.Space.sm)
                 }
                 .scrollIndicators(.hidden)
                 .onChange(of: viewModel.scrollSelectionRevision) { _, _ in
@@ -707,24 +635,12 @@ struct QuickPanelView: View {
                             .font(.ui(.caption, weight: .semibold))
                     }
                     .foregroundStyle(resolvedType.accentColor)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Constants.VisualStyle.tintMedium)
-                    )
 
                     Text(projectLabel)
-                        .font(.ui(.caption, weight: .medium))
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
+                        .font(.ui(.caption))
+                        .foregroundStyle(Constants.VisualStyle.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Constants.VisualStyle.tintSubtle)
-                        )
 
                     if entry.isPinned {
                         Image(systemName: "pin.fill")
@@ -744,11 +660,11 @@ struct QuickPanelView: View {
                         }
                         .foregroundStyle(Constants.VisualStyle.textSecondary)
                         .padding(.horizontal, 6)
-                        .frame(height: 22)
-                        .hoverHighlight(cornerRadius: 5)
-                        .roundedHitTarget(cornerRadius: 5)
+                        .frame(height: Constants.Layout.compactControlHeight)
+                        .hoverHighlight(cornerRadius: 6)
+                        .roundedHitTarget(cornerRadius: 6)
                     }
-                    .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
+                    .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
                 }
                 .padding(.horizontal, Design.Space.xl)
                 .padding(.vertical, Design.Space.md)
@@ -765,18 +681,12 @@ struct QuickPanelView: View {
 
                         if !entry.tags.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: Design.Space.xs) {
+                                HStack(spacing: Design.Space.md) {
                                     ForEach(entry.tags, id: \.self) { tag in
                                         Text("#\(tag)")
-                                            .font(.ui(.micro, weight: .medium))
-                                            .foregroundStyle(Constants.VisualStyle.accent)
+                                            .font(.ui(.caption, weight: .medium))
+                                            .foregroundStyle(Constants.VisualStyle.textTertiary)
                                             .fixedSize()
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .fill(Constants.VisualStyle.accentDim)
-                                            )
                                     }
                                 }
                             }
@@ -785,7 +695,7 @@ struct QuickPanelView: View {
                         Text(entry.content)
                             .font(.ui(.title, mono: resolvedType == .code))
                             .foregroundStyle(Constants.VisualStyle.text)
-                            .lineSpacing(3)
+                            .lineSpacing(5)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -814,8 +724,7 @@ struct QuickPanelView: View {
 
                     PrimaryActionButton(
                         title: "执行",
-                        systemImage: "return",
-                        shortcut: "Enter"
+                        shortcut: "↩"
                     ) {
                         viewModel.executeSelection(force: true, triggerSource: .pointerClick)
                     }
@@ -825,10 +734,6 @@ struct QuickPanelView: View {
                 .overlay(dividerTop, alignment: .top)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: Design.cardCornerRadius, style: .continuous)
-                    .fill(Constants.VisualStyle.surfaceRaised)
-            )
             .themedShadow(.modal, cornerRadius: Design.cardCornerRadius)
             .padding(Design.Space.md)
         }
@@ -844,7 +749,7 @@ struct QuickPanelView: View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
-            Text("正在刷新当前词条…")
+            Text("正在载入…")
                 .font(.ui(.body))
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
         }
@@ -857,201 +762,94 @@ struct QuickPanelView: View {
             Image(systemName: "sparkle.magnifyingglass")
                 .font(.icon(.micro, weight: .semibold))
                 .foregroundStyle(Constants.VisualStyle.accent)
-            Text("当前分组无匹配，已自动扩展至全词库搜索")
-                .font(.ui(.caption, weight: .medium))
+            Text("当前分组没有匹配，以下是全部分组的结果")
+                .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Design.Space.md)
-        .padding(.vertical, Design.Space.xs)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Constants.VisualStyle.accentDim)
-        )
-        .padding(.horizontal, Design.Space.xs)
-        .padding(.bottom, Design.Space.xs)
+        .frame(height: Constants.Layout.compactRowHeight)
+    }
+
+    private var hasQuery: Bool {
+        !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var emptyState: some View {
-        VStack(spacing: Design.Space.md) {
-            Text(emptyStateTitle)
-                .font(.ui(.title))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                .multilineTextAlignment(.center)
+        VStack(spacing: Design.Space.xl) {
+            Image(systemName: hasQuery ? "magnifyingglass" : "tray")
+                .font(.icon(.hero, weight: .light))
+                .foregroundStyle(Constants.VisualStyle.textQuaternary)
+                .accessibilityHidden(true)
+
+            VStack(spacing: Design.Space.xs) {
+                Text(emptyStateTitle)
+                    .font(.ui(.title, weight: .medium))
+                    .foregroundStyle(Constants.VisualStyle.text)
+                Text(emptyStateHint)
+                    .font(.ui(.caption))
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+            }
+            .multilineTextAlignment(.center)
 
             HStack(spacing: Design.Space.sm) {
-                if !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
+                if hasQuery {
+                    PPActionButton("存为便签", shortcut: "⇧↩", variant: .soft) {
                         viewModel.quickCreateEntryFromPanel(type: .note)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "note.text.badge.plus")
-                                .font(.icon(.small))
-                            Text("存为便签 (⇧↩)")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.accent)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.accentDim)
-                        )
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
+                    PPActionButton("存为待办", shortcut: "⌥↩") {
                         viewModel.quickCreateEntryFromPanel(type: .todo)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checklist")
-                                .font(.icon(.small))
-                            Text("存为待办 (⌥↩)")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.warn)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.warnDim)
-                        )
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
+                    PPActionButton("新建词条", shortcut: "⌘N") {
                         viewModel.quickCreateEntryFromPanel(type: viewModel.defaultQuickCreateType)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.icon(.small))
-                            Text("以搜索词直接新建 (⌘N)")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.tintSubtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                        )
                     }
-                    .buttonStyle(.plain)
                 } else {
                     if viewModel.activeKindFilter != .all {
-                        Button {
+                        PPActionButton("查看全部类型", variant: .soft) {
                             viewModel.activeKindFilter = .all
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "line.3.horizontal.decrease.circle")
-                                    .font(.icon(.small))
-                                Text("查看全部类型")
-                                    .font(.ui(.caption, weight: .medium))
-                            }
-                            .foregroundStyle(Constants.VisualStyle.accent)
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Constants.VisualStyle.accentDim)
-                            )
                         }
-                        .buttonStyle(.plain)
                     }
-
-                    Button {
+                    PPActionButton(
+                        "写便签",
+                        systemImage: "square.and.pencil",
+                        variant: viewModel.activeKindFilter == .all ? .soft : .secondary
+                    ) {
                         viewModel.startQuickCapture(type: .note)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.and.pencil")
-                                .font(.icon(.small))
-                            Text("写便签")
-                                .font(.ui(.caption, weight: .semibold))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.accent)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.accentDim)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Constants.VisualStyle.accentBorder, lineWidth: Constants.Layout.hairline)
-                        )
-                        .hoverHighlight(cornerRadius: 6)
-                        .roundedHitTarget(cornerRadius: 6)
                     }
-                    .buttonStyle(.plain)
-
                     if viewModel.hasClipboardText {
-                        Button {
+                        PPActionButton("剪贴板存便签", systemImage: "doc.on.clipboard") {
                             viewModel.quickCreateNoteFromClipboard()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.clipboard")
-                                    .font(.icon(.small))
-                                Text("剪贴板存便签")
-                                    .font(.ui(.caption, weight: .medium))
-                            }
-                            .foregroundStyle(Constants.VisualStyle.textSecondary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Constants.VisualStyle.tintSubtle)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                            )
-                            .hoverHighlight(cornerRadius: 6)
-                            .roundedHitTarget(cornerRadius: 6)
                         }
-                        .buttonStyle(.plain)
                     }
-
-                    Button {
+                    PPActionButton("打开内容库", systemImage: "books.vertical") {
                         viewModel.openSettings()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.and.pencil")
-                                .font(.icon(.small))
-                            Text("打开内容库")
-                                .font(.ui(.caption, weight: .medium))
-                        }
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Constants.VisualStyle.tintSubtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                        )
                     }
-                    .buttonStyle(.plain)
                 }
             }
+            .fixedSize()
         }
-        .frame(maxWidth: .infinity, minHeight: 84)
-        .padding(.vertical, Design.Space.xl)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
     }
 
     private var emptyStateTitle: String {
-        if !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "全词库无匹配词条，按 ⇧Enter 存为便签或 ⌥Enter 存为待办"
+        if hasQuery {
+            return "没有找到匹配的词条"
         }
         if viewModel.activeKindFilter != .all {
-            return "当前筛选「\(viewModel.activeKindFilter.displayName)」暂无词条"
+            return "还没有「\(viewModel.activeKindFilter.displayName)」类型的词条"
         }
-        return "当前分组暂无词条"
+        return "这个分组还没有词条"
+    }
+
+    private var emptyStateHint: String {
+        if hasQuery {
+            return "已搜索全部分组，可以把输入的内容直接存下来"
+        }
+        if viewModel.activeKindFilter != .all {
+            return "换个类型看看，或者先记一条"
+        }
+        return "先记一条便签，或到内容库里整理"
     }
 
     private func scopeBadgeText(for entry: Entry) -> String? {
@@ -1088,8 +886,8 @@ struct QuickPanelView: View {
                 .roundedHitTarget(cornerRadius: 5)
             }
         }
-        .padding(.horizontal, Design.Space.lg)
-        .padding(.vertical, Design.Space.xs)
+        .padding(.horizontal, Design.Space.xl)
+        .padding(.vertical, Design.Space.sm)
         .background(
             Rectangle()
                 .fill(statusBackground(for: tone))
@@ -1141,23 +939,18 @@ struct QuickPanelView: View {
 
     // MARK: - Footer
 
+    /// 方向键选择是列表的通用操作，不再占位；换成头部移下来的 Tab 切分组。
     private var footerHints: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Design.Space.md) {
-                hint(keys: "↑↓", label: "选择")
-                hint(keys: "Enter", label: "执行")
-                hint(keys: showsShortcutNumbers ? "⌘1-9" : "⇧↩", label: showsShortcutNumbers ? "直达" : "记便签")
-                hint(keys: "⌘Y", label: "预览")
+            HStack(spacing: Design.Space.xl) {
+                primaryFooterHints
                 hint(keys: "⌘P", label: appState.isPanelPinned ? "取消固定" : "固定")
                 Spacer(minLength: 0)
                 footerCountLabel
             }
 
-            HStack(spacing: Design.Space.sm) {
-                hint(keys: "Enter", label: "执行")
-                hint(keys: showsShortcutNumbers ? "⌘1-9" : "⇧↩", label: showsShortcutNumbers ? "直达" : "记便签")
-                hint(keys: "⌘Y", label: "预览")
-                hint(keys: "⌘P", label: appState.isPanelPinned ? "取消固定" : "固定")
+            HStack(spacing: Design.Space.lg) {
+                primaryFooterHints
                 Spacer(minLength: 0)
                 footerCountLabel
             }
@@ -1167,10 +960,20 @@ struct QuickPanelView: View {
         .background(Constants.VisualStyle.scrim)
     }
 
+    @ViewBuilder
+    private var primaryFooterHints: some View {
+        hint(keys: "↩", label: "执行")
+        hint(keys: showsShortcutNumbers ? "⌘1-9" : "⇧↩", label: showsShortcutNumbers ? "直达" : "记便签")
+        hint(keys: "⌘Y", label: "预览")
+        hint(keys: "Tab", label: "切分组")
+    }
+
     private var footerCountLabel: some View {
         Text("\(viewModel.entries.count) 条")
-            .font(.ui(.caption, mono: true))
+            .font(.ui(.caption))
+            .monospacedDigit()
             .foregroundStyle(Constants.VisualStyle.textTertiary)
+            .fixedSize()
     }
 
     private func hint(keys: String, label: String) -> some View {
@@ -1178,7 +981,7 @@ struct QuickPanelView: View {
             KbdLabel(text: keys)
             Text(label)
                 .font(.ui(.caption))
-                .foregroundStyle(Constants.VisualStyle.textSecondary)
+                .foregroundStyle(Constants.VisualStyle.textTertiary)
                 .lineLimit(1)
         }
         .fixedSize()
@@ -1190,7 +993,7 @@ struct QuickPanelView: View {
                 material: .hudWindow,
                 blendingMode: .behindWindow,
                 state: .active,
-                tint: Constants.VisualStyle.surface.opacity(0.76),
+                tint: Constants.VisualStyle.panelTint,
                 cornerRadius: Design.windowCornerRadius,
                 borderColor: Constants.VisualStyle.borderStrong
             )
@@ -1267,7 +1070,7 @@ private struct PanelRow: View {
     var body: some View {
         let type = Constants.EntryType.resolve(entry.type)
         let level = Constants.EntryLevel.resolve(useCount: entry.useCount)
-        let rowHeight: CGFloat = isCompact ? 28 : 32
+        let rowHeight = isCompact ? Constants.Layout.compactRowHeight : Constants.Layout.regularRowHeight
         let metrics = RowMetrics(totalWidth: availableWidth)
 
         // Fixed leading columns — number, then one 16pt glyph slot — so titles line
@@ -1275,31 +1078,16 @@ private struct PanelRow: View {
         // used to sit in front of the number and shove the whole row 4pt right.
         HStack(spacing: Design.Space.md) {
             if showNumber {
-                Group {
-                    if index < 9 {
-                        Text("\(index + 1)")
-                            .font(.ui(.micro, weight: isSelected ? .semibold : .medium, mono: true))
-                            .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
-                            .frame(width: 18, height: 18)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(isSelected ? Constants.VisualStyle.accentDim : Constants.VisualStyle.tintSubtle)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .strokeBorder(
-                                        isSelected ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border,
-                                        lineWidth: Constants.Layout.hairline
-                                    )
-                            )
-                    } else {
-                        Text("\(index + 1)")
-                            .font(.ui(.micro, weight: .medium, mono: true))
-                            .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textQuaternary)
-                            .frame(width: 18, height: 18, alignment: .center)
-                    }
-                }
-                .frame(width: 18, height: rowHeight, alignment: .center)
+                // 只有前 9 条能用 ⌘ 数字直达，后面的序号再淡一档。
+                Text("\(index + 1)")
+                    .font(.ui(.caption, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        isSelected
+                            ? Constants.VisualStyle.accent
+                            : (index < 9 ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.textQuaternary)
+                    )
+                    .frame(width: 18, height: rowHeight, alignment: .center)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTap)
             }
@@ -1313,7 +1101,7 @@ private struct PanelRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(entry.isCompleted ? "标记为未完成" : "完成并划掉")
+                .ppHelp(entry.isCompleted ? "标记为未完成" : "完成并划掉")
             } else {
                 Image(systemName: entry.isCompleted ? "checkmark.circle.fill" : type.symbolName)
                     .font(.icon(.base))
@@ -1340,37 +1128,35 @@ private struct PanelRow: View {
 
                         if metrics.showsPreview {
                             Text(entry.previewLine)
-                                .font(.ui(.body))
-                                .foregroundStyle(Constants.VisualStyle.textSecondary)
+                                .font(.ui(.caption))
+                                .foregroundStyle(Constants.VisualStyle.textTertiary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
 
-                    HStack(spacing: Design.Space.xs) {
-                        if entry.useCount > 0 {
-                            Text("\(entry.useCount)次")
-                                .font(.ui(.micro, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(entry.useCount >= 25 ? level.color : Constants.VisualStyle.textTertiary)
-                        }
+                    // 次数与时间各占固定列宽，上下行才能对齐着扫读。
+                    HStack(spacing: Design.Space.sm) {
                         if let scopeBadgeText {
                             Text(scopeBadgeText)
-                                .font(.ui(.micro, weight: .medium))
+                                .font(.ui(.micro))
                                 .foregroundStyle(Constants.VisualStyle.textTertiary)
                                 .lineLimit(1)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    RoundedRectangle(cornerRadius: Constants.Layout.badgeCornerRadius, style: .continuous)
-                                        .fill(Constants.VisualStyle.tintSubtle)
-                                )
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 96, alignment: .trailing)
                         }
+                        Text(entry.useCount > 0 ? "\(entry.useCount)次" : "")
+                            .font(.ui(.micro))
+                            .monospacedDigit()
+                            .foregroundStyle(entry.useCount >= 25 ? level.color : Constants.VisualStyle.textTertiary)
+                            .frame(minWidth: 32, alignment: .trailing)
                         if metrics.showsRecency {
                             Text(recencyLabel)
-                                .font(.ui(.micro, weight: .medium, mono: true))
+                                .font(.ui(.micro))
+                                .monospacedDigit()
                                 .foregroundStyle(isSelected ? Constants.VisualStyle.textSecondary : Constants.VisualStyle.textTertiary)
+                                .frame(minWidth: 30, alignment: .trailing)
                         }
                     }
                     .layoutPriority(2)
@@ -1388,15 +1174,8 @@ private struct PanelRow: View {
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
         }
-        .padding(.leading, Design.Space.sm)
+        .padding(.leading, Design.Space.xs)
         .roundedHitTarget(cornerRadius: Design.rowCornerRadius)
-        .overlay(alignment: .leading) {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(Constants.VisualStyle.accent)
-                    .frame(width: 2.5, height: isCompact ? 14 : 16)
-            }
-        }
         .overlay(alignment: .trailing) {
             if showsQuickActions {
                 quickActionStrip
@@ -1482,15 +1261,12 @@ private struct PanelRow: View {
             Image(systemName: systemImage)
                 .font(.icon(.small))
                 .foregroundStyle(tint)
-                .frame(width: 20, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Constants.VisualStyle.tintSubtle)
-                )
+                .frame(width: 24, height: 22)
+                .hoverHighlight(cornerRadius: 4)
                 .roundedHitTarget(cornerRadius: 4)
         }
-        .buttonStyle(.plain)
-        .help(help)
+        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 4))
+        .ppHelp(help)
     }
 
     private var titleLabel: some View {
@@ -1520,7 +1296,7 @@ private struct PanelRow: View {
             let effectiveWidth = max(totalWidth, 0)
             showsPreview = effectiveWidth >= 460
             showsRecency = effectiveWidth >= 400
-            titleWidth = showsPreview ? min(max(effectiveWidth * 0.28, 145), 250) : nil
+            titleWidth = showsPreview ? min(max(effectiveWidth * 0.34, 160), 300) : nil
         }
     }
 
@@ -1573,8 +1349,8 @@ private struct ScopeDropdownItemRow: View {
                         .foregroundStyle(Constants.VisualStyle.accent)
                 }
             }
-            .padding(.horizontal, Design.Space.sm)
-            .frame(height: 26)
+            .padding(.horizontal, Design.Space.md)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
@@ -1637,28 +1413,33 @@ private struct KindFilterChipButton: View {
                     .font(.ui(.caption, weight: isActive ? .semibold : .medium))
                 if count > 0, filter != .all {
                     Text("\(count)")
-                        .font(.ui(.micro, weight: .medium, mono: true))
-                        .opacity(0.75)
+                        .font(.ui(.micro, weight: .medium))
+                        .monospacedDigit()
+                        .opacity(0.72)
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 22)
+            .frame(height: 24)
             .foregroundStyle(
                 isActive
                     ? Constants.VisualStyle.accent
-                    : (effectiveHovered ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
+                    : (effectiveHovered ? Constants.VisualStyle.text : Constants.VisualStyle.textSecondary)
             )
+            .opacity(count == 0 && !isActive ? 0.55 : 1)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
                         isActive
                             ? Constants.VisualStyle.accentDim
                             : (effectiveHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
                     )
             )
-            .roundedHitTarget(cornerRadius: 5)
+            .roundedHitTarget(cornerRadius: 6)
+            .fixedSize()
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text("\(filter.displayName)，\(count) 条"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .onHover { hovering in
             guard isHoverEnabled else {
                 if isHovered {
@@ -1675,59 +1456,5 @@ private struct KindFilterChipButton: View {
                 isHovered = false
             }
         }
-    }
-}
-
-
-/// Quiet header action: neutral line icon, optional label and keycap. The panel
-/// header used to mix emoji and three accent colours here; the accent now stays
-/// reserved for the selected row so the eye lands on results, not chrome.
-private struct HeaderGhostButton: View {
-    let systemImage: String
-    let title: String?
-    var shortcut: String? = nil
-    let action: () -> Void
-
-    init(systemImage: String, title: String?, shortcut: String? = nil, action: @escaping () -> Void) {
-        self.systemImage = systemImage
-        self.title = title
-        self.shortcut = shortcut
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.icon(.small))
-                if let title {
-                    Text(title)
-                        .font(.ui(.caption, weight: .medium))
-                }
-                if let shortcut {
-                    Text(shortcut)
-                        .font(.ui(.micro, weight: .medium, mono: true))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
-                }
-            }
-            .foregroundStyle(Constants.VisualStyle.textSecondary)
-            .padding(.horizontal, title == nil ? 0 : 7)
-            .frame(
-                minWidth: Constants.Layout.compactControlHeight - 2,
-                minHeight: Constants.Layout.compactControlHeight - 2
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Constants.VisualStyle.tintSubtle)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-            )
-            .hoverHighlight(cornerRadius: 5)
-            .roundedHitTarget(cornerRadius: 5)
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
     }
 }
