@@ -1,6 +1,10 @@
 FROM python:3.12-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends python3-cryptography && rm -rf /var/lib/apt/lists/* \
+# Installed with pip on purpose: Debian's python3-cryptography targets the system interpreter,
+# not the /usr/local/bin/python3 that this image runs.
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && python3 -c "from cryptography.hazmat.primitives.ciphers.aead import AESGCM" \
     && groupadd -r ppsync && useradd -r -g ppsync -d /var/lib/promptpanel-sync -s /sbin/nologin ppsync \
     && mkdir -p /var/lib/promptpanel-sync/namespaces /var/lib/promptpanel-sync/backups /opt/promptpanel-sync \
     && chown -R ppsync:ppsync /var/lib/promptpanel-sync /opt/promptpanel-sync

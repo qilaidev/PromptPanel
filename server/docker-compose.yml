@@ -3,6 +3,7 @@ services:
     build: .
     container_name: promptpanel-sync
     restart: unless-stopped
+    stop_grace_period: 30s
     read_only: true
     tmpfs:
       - /tmp:size=16m

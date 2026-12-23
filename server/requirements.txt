@@ -1,0 +1,2 @@
+# AES-256-GCM for wire and at-rest encryption. Everything else is standard library.
+cryptography>=42,<47

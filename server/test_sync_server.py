@@ -439,6 +439,95 @@ class SyncServerUnitTests(unittest.TestCase):
             conn.close()
 
 
+    def test_equal_timestamp_conflict_keeps_losing_text(self) -> None:
+        conn = srv.init_namespace_db(self.tmp_dir / "namespaces" / "tie.db")
+        try:
+            base = {"id": "e1", "projectId": "p1", "title": "T", "updatedAt": "2026-11-18T00:01:00.000Z"}
+            srv.merge_envelope_into_db(conn, {"entries": [{**base, "content": "from-mac"}]})
+            for _ in range(2):  # a repeated push must not add a second copy
+                stats, env = srv.merge_envelope_into_db(conn, {"entries": [{**base, "content": "from-phone"}]})
+            self.assertEqual(stats["conflictsPreserved"], 0)
+            self.assertEqual(env["entries"][0]["content"], "from-mac")
+            self.assertEqual([v["content"] for v in env["versions"]].count("from-phone"), 1)
+        finally:
+            conn.close()
+
+    def test_force_overwrite_keeps_history_and_requires_backup(self) -> None:
+        db_path = self.tmp_dir / "namespaces" / "forcehist.db"
+        conn = srv.init_namespace_db(db_path)
+        try:
+            ts = "2026-11-18T00:01:00.000Z"
+            srv.merge_envelope_into_db(conn, {"entries": [
+                {"id": "a", "title": "A", "content": "v1", "updatedAt": ts},
+                {"id": "b", "title": "B", "content": "v1", "updatedAt": ts},
+            ]})
+            later = "2026-11-18T00:02:00.000Z"
+            # Usage-style edit that leaves the current text only in the entry row.
+            conn.execute("DELETE FROM kv_records WHERE kind = 'version'")
+            conn.commit()
+            force = {"forceOverwrite": True, "entries": [{"id": "a", "title": "A", "content": "forced", "updatedAt": later}]}
+
+            with mock.patch.object(srv, "rotate_namespace_backup", side_effect=OSError("disk full")):
+                with self.assertRaises(srv.StorageError):
+                    srv.merge_envelope_into_db(conn, force, db_path=db_path, namespace="forcehist")
+            self.assertEqual(srv.load_envelope_from_db(conn)["entries"][0]["content"], "v1")
+
+            _, env = srv.merge_envelope_into_db(conn, force, db_path=db_path, namespace="forcehist")
+            srv.merge_envelope_into_db(conn, force, db_path=db_path, namespace="forcehist")
+            self.assertEqual({(v["entryId"], v["content"]) for v in env["versions"]}, {("a", "v1"), ("b", "v1")})
+            self.assertEqual(len(list((self.tmp_dir / "backups" / "forcehist").glob("pre-drop-*.db"))), 2)
+        finally:
+            conn.close()
+
+    def test_force_overwrite_outranks_previous_server_state(self) -> None:
+        conn = srv.init_namespace_db(self.tmp_dir / "namespaces" / "rank.db")
+        try:
+            newer = {"id": "a", "title": "A", "content": "cloud", "updatedAt": "2026-11-18T00:05:00.000Z"}
+            srv.merge_envelope_into_db(conn, {"entries": [newer]})
+            forced = {"id": "a", "title": "A", "content": "forced", "updatedAt": "2026-11-18T00:01:00.000Z"}
+            srv.merge_envelope_into_db(conn, {"forceOverwrite": True, "entries": [forced]})
+            _, env = srv.merge_envelope_into_db(conn, {"entries": [newer]})  # another device pushes its old copy
+            self.assertEqual(env["entries"][0]["content"], "forced")
+        finally:
+            conn.close()
+
+    def test_first_push_with_history_adds_no_duplicate_snapshots(self) -> None:
+        conn = srv.init_namespace_db(self.tmp_dir / "namespaces" / "hist.db")
+        try:
+            versions = [
+                {"id": f"v{n}", "entryId": "a", "versionNumber": n, "title": "A", "content": f"c{n}", "createdAt": "2026-11-18T00:00:00.000Z"}
+                for n in range(1, 4)
+            ]
+            entry = {"id": "a", "title": "A", "content": "c2", "updatedAt": "2026-11-18T00:01:00.000Z"}
+            srv.merge_envelope_into_db(conn, {"entries": [entry], "versions": versions[:2]})
+            newer = {**entry, "content": "c3", "updatedAt": "2026-11-18T00:02:00.000Z"}
+            stats, env = srv.merge_envelope_into_db(conn, {"entries": [newer], "versions": versions})
+            self.assertEqual(sorted(v["id"] for v in env["versions"]), ["v1", "v2", "v3"])
+            self.assertEqual(stats["conflictsPreserved"], 0)
+        finally:
+            conn.close()
+
+    def test_release_manifest_refresh_is_throttled(self) -> None:
+        with mock.patch.multiple(srv, _CACHED_RELEASE_MANIFEST=None, _LAST_RELEASE_ATTEMPT_MONO=None):
+            with mock.patch.object(srv, "_fetch_url_bytes", side_effect=OSError("offline")) as fetch:
+                for _ in range(3):
+                    with self.assertRaises(RuntimeError):
+                        srv.resolve_latest_release_manifest(force_refresh=True)
+                self.assertEqual(fetch.call_count, 1)
+        body = json.dumps({"tag_name": "v9.9.9", "assets": []}).encode()
+        with mock.patch.multiple(srv, _CACHED_RELEASE_MANIFEST=None, _LAST_RELEASE_ATTEMPT_MONO=None):
+            with mock.patch.object(srv, "_fetch_url_bytes", return_value=body) as fetch:
+                for _ in range(3):
+                    self.assertEqual(srv.resolve_latest_release_manifest(force_refresh=True)["version"], "9.9.9")
+                self.assertEqual(fetch.call_count, 1)
+
+    def test_startup_refuses_silent_plaintext(self) -> None:
+        with mock.patch.object(srv, "AESGCM", None), mock.patch.object(srv, "ALLOW_PLAINTEXT", False):
+            with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit):
+                srv.main()
+            self.assertIn("cryptography", err.getvalue())
+
+
 class SyncServerHTTPTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -572,8 +661,14 @@ class SyncServerHTTPTests(unittest.TestCase):
 
         # Tenant cap
         srv.MAX_TENANTS = 2
-        s1, _, _ = self._request("GET", "/v1/sync", token="tenant-token-0001")
-        s2, _, _ = self._request("GET", "/v1/sync", token="tenant-token-0002")
+        s0, _, _ = self._request("GET", "/v1/sync", token="tenant-token-0000")
+        self.assertEqual(s0, 200)
+        self.assertEqual(list((self.tmp_dir / "namespaces").glob("*.db")), [], "reading must not create a tenant")
+        seed = {"deviceId": "t", "projects": [], "entries": []}
+        s1, _, _ = self._request("POST", "/v1/sync", token="tenant-token-0001", body=seed)
+        s2, _, _ = self._request("POST", "/v1/sync", token="tenant-token-0002", body=seed)
+        s4, _, _ = self._request("POST", "/v1/sync", token="tenant-token-0004", body=seed)
+        self.assertEqual(s4, 403)
         s3, _, err3 = self._request("GET", "/v1/sync", token="tenant-token-0003")
         self.assertEqual(s1, 200)
         self.assertEqual(s2, 200)
@@ -757,6 +852,76 @@ class SyncServerHTTPTests(unittest.TestCase):
         logged = json.loads(buf.getvalue().strip())
         self.assertEqual(logged["client"], "203.0.113.5")
         self.assertIn("ConnectionResetError", logged["message"])
+
+
+    def test_health_is_not_an_unlimited_token_oracle(self) -> None:
+        srv.ALLOWED_TOKENS = ["the-only-valid-token"]
+        srv.AUTH_FAIL_MAX = 3
+        for _ in range(5):  # anonymous probes (container health checks) are never limited
+            self.assertEqual(self._request("GET", "/v1/health")[0], 200)
+        status, _, body = self._request("GET", "/v1/health", token="the-only-valid-token")
+        assert body is not None
+        self.assertEqual((status, body["authenticated"]), (200, True))
+        codes = [self._request("GET", "/v1/health", token="wrong-guess-token")[0] for _ in range(4)]
+        self.assertEqual(codes, [200, 200, 429, 429])
+
+    def test_spoofed_forwarded_for_does_not_evade_rate_limit(self) -> None:
+        srv.AUTH_FAIL_MAX = 2
+        codes = [
+            self._request("GET", "/v1/sync", token="bad", headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.9"})[0]
+            for i in range(3)
+        ]
+        self.assertEqual(codes, [401, 429, 429])
+
+    def test_storage_faults_are_reported_as_server_errors(self) -> None:
+        token = "storage-fault-token"
+        seed = {"entries": [{"id": "e1", "title": "T", "content": "C", "updatedAt": "2026-11-18T00:01:00.000Z"}]}
+        self.assertEqual(self._request("POST", "/v1/sync", token=token, body=seed)[0], 200)
+        with mock.patch.object(srv, "init_namespace_db", side_effect=sqlite3.OperationalError("database is locked")):
+            status, headers, _ = self._request("POST", "/v1/sync", token=token, body=seed)
+        self.assertEqual(status, 503)
+        self.assertIn("Retry-After", headers)
+
+        db_path = next((self.tmp_dir / "namespaces").glob("*.db"))
+        conn = sqlite3.connect(db_path)
+        with conn:
+            conn.execute("UPDATE kv_records SET payload_json = 'garbage' WHERE kind = 'entry'")
+        conn.close()
+        self.assertEqual(self._request("GET", "/v1/sync", token=token)[0], 500)
+        self.assertEqual(self._request("POST", "/v1/sync", token=token, body=seed)[0], 500)
+        self.assertEqual(self._request("POST", "/v1/sync", token=token, body={"entries": "nope"})[0], 400)
+
+    def test_tenant_cap_holds_under_concurrency(self) -> None:
+        srv.MAX_TENANTS = 3
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            codes = list(pool.map(
+                lambda i: self._request("POST", "/v1/sync", token=f"race-tenant-token-{i}", body={"entries": []})[0],
+                range(10),
+            ))
+        self.assertEqual((codes.count(200), codes.count(403)), (3, 7))
+
+    def test_shutdown_waits_for_inflight_requests(self) -> None:
+        server = srv.PromptPanelThreadingHTTPServer(("127.0.0.1", 0), srv.SyncRequestHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        entered, finished = threading.Event(), threading.Event()
+
+        def slow_probe() -> bool:
+            entered.set()
+            threading.Event().wait(0.4)
+            finished.set()
+            return True
+
+        with mock.patch.object(srv, "check_storage_writable", slow_probe):
+            url = f"http://127.0.0.1:{server.server_address[1]}/v1/health"
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(lambda: urllib.request.urlopen(url, timeout=5).status)
+                self.assertTrue(entered.wait(3))
+                server.shutdown()
+                server.server_close()
+                self.assertTrue(finished.is_set())
+                self.assertEqual(future.result(timeout=3), 200)
+        thread.join(timeout=3)
 
 
 if __name__ == "__main__":

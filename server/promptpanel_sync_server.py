@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 PromptPanel Open-Source Cloud Sync Server (v2.0)
-Zero-dependency, high-performance, multi-tenant isolated sync service.
+Multi-tenant isolated sync service on the Python standard library plus `cryptography`.
 
 Features:
 - Token-isolated namespaces: Each Bearer token maps via SHA-256 to an isolated
@@ -26,32 +26,36 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 import uuid
+import zlib
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import parse_qs, urlparse
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-except ImportError as _crypto_exc:  # pragma: no cover
+except ImportError:  # pragma: no cover
     AESGCM = None  # type: ignore[assignment,misc]
 
-SERVER_VERSION = "2.3.1"
+SERVER_VERSION = "2.4.0"
 SCHEMA_VERSION = 2
-MAX_NAMESPACE_LOCK_CACHE = 1024
 HKDF_SALT_V2 = b"PromptPanel-HKDF-Salt-v2"
 HKDF_INFO_AEAD_V2 = b"promptpanel-v2-aes256gcm-key\x01"
 WIRE_AAD_V2 = b"promptpanel-aead-v2"
 DB_ENC_PREFIX = "enc:v2:"
+_CAMEL_BOUNDARY_RE = re.compile(r"(?<!^)(?=[A-Z])")
 _EPOCH_UTC = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 
 
@@ -88,9 +92,16 @@ TRUSTED_PROXIES: set[str] = {"127.0.0.1", "::1"} | {
     p.strip() for p in raw_trusted_proxies.split(",") if p.strip()
 }
 GITHUB_RELEASE_REPO = os.environ.get("PP_SYNC_GITHUB_REPO", "qilaidev/PromptPanel").strip() or "qilaidev/PromptPanel"
+MAX_CONNECTIONS = _parse_env_int("PP_SYNC_MAX_CONNECTIONS", 128, minimum=4, maximum=4096)
+MAX_CONCURRENT_SYNCS = _parse_env_int("PP_SYNC_MAX_CONCURRENT_SYNCS", 4, minimum=1, maximum=256)
+SYNC_SLOT_WAIT_SEC = 10
+ALLOW_PLAINTEXT = os.environ.get("PP_SYNC_ALLOW_PLAINTEXT", "").strip().lower() in ("1", "true", "yes")
+UPDATE_RETRY_INTERVAL_SEC = 60
 UPDATE_CACHE_TTL_SEC = _parse_env_int("PP_SYNC_UPDATE_CACHE_TTL_SEC", 300, minimum=10, maximum=86400)
 
-_NAMESPACE_LOCKS: dict[str, threading.Lock] = {}
+# Fixed lock stripes: bounded memory, and a lock can never be evicted while a thread is about to take it.
+_NAMESPACE_LOCKS = tuple(threading.Lock() for _ in range(256))
+_SYNC_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_SYNCS)
 _GLOBAL_LOCK = threading.Lock()
 _AUTH_RATE_LOCK = threading.Lock()
 _AUTH_FAIL_HISTORY: dict[str, list[float]] = {}
@@ -104,6 +115,7 @@ _TOKEN_DERIVED_CACHE: dict[bytes, tuple[str, bytes]] = {}
 _INITIALIZED_DB_PATHS: set[str] = set()
 _CACHED_RELEASE_MANIFEST: dict[str, Any] | None = None
 _CACHED_RELEASE_FETCHED_MONO: float = 0.0
+_LAST_RELEASE_ATTEMPT_MONO: float | None = None
 _SERVER_START_MONOTONIC = time.monotonic()
 _METRICS: dict[str, int] = {
     "requestsTotal": 0,
@@ -112,7 +124,13 @@ _METRICS: dict[str, int] = {
     "syncErrorsTotal": 0,
     "conflictsPreservedTotal": 0,
     "massDeletionsProtectedTotal": 0,
+    "backupFailuresTotal": 0,
 }
+
+
+def log_event(message: str, level: str = "info", **fields: Any) -> None:
+    record = {"timestamp": utc_now_iso(), "service": "promptpanel-sync-server", "level": level, **fields, "message": message}
+    sys.stderr.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def utc_now_iso() -> str:
@@ -215,18 +233,36 @@ def _record_auth_failure(client_ip: str) -> bool:
         return len(recent) >= AUTH_FAIL_MAX
 
 
-def _check_tenant_capacity(db_path: Path) -> bool:
-    """Return True if db_path already exists or a new tenant DB can be created under PP_SYNC_MAX_TENANTS."""
-    if ALLOWED_TOKENS or db_path.exists():
+def namespace_db_path(namespace: str) -> Path:
+    return DATA_DIR / "namespaces" / f"{namespace}.db"
+
+
+def has_tenant_capacity() -> bool:
+    """Return True if one more tenant database may be created under PP_SYNC_MAX_TENANTS."""
+    if ALLOWED_TOKENS:
         return True
-    ns_dir = DATA_DIR / "namespaces"
+    return sum(1 for _ in (DATA_DIR / "namespaces").glob("*.db")) < MAX_TENANTS
+
+
+def open_tenant_db(db_path: Path) -> sqlite3.Connection:
+    """Open a tenant database, creating it if capacity allows. Check and creation are one atomic step."""
+    if db_path.exists():
+        return init_namespace_db(db_path)
     with _TENANT_CREATE_LOCK:
-        if db_path.exists():
-            return True
-        if not ns_dir.exists():
-            return True
-        existing_count = sum(1 for _ in ns_dir.glob("*.db"))
-        return existing_count < MAX_TENANTS
+        if not db_path.exists() and not has_tenant_capacity():
+            raise RequestError(HTTPStatus.FORBIDDEN, "Tenant capacity limit reached")
+        return init_namespace_db(db_path)
+
+
+@contextmanager
+def sync_slot() -> Iterator[None]:
+    """Bound how many full namespaces are decrypted in memory at the same time."""
+    if not _SYNC_SLOTS.acquire(timeout=SYNC_SLOT_WAIT_SEC):
+        raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Server is busy, please retry", retry_after=5)
+    try:
+        yield
+    finally:
+        _SYNC_SLOTS.release()
 
 
 def _record_metric(key: str, delta: int = 1) -> None:
@@ -242,16 +278,7 @@ def _snapshot_metrics() -> dict[str, int]:
 
 
 def get_namespace_lock(namespace: str) -> threading.Lock:
-    with _GLOBAL_LOCK:
-        lock = _NAMESPACE_LOCKS.get(namespace)
-        if lock is None:
-            if len(_NAMESPACE_LOCKS) >= MAX_NAMESPACE_LOCK_CACHE:
-                unlocked_keys = [k for k, v in _NAMESPACE_LOCKS.items() if not v.locked()]
-                for stale_key in unlocked_keys[: max(1, len(unlocked_keys) // 2)]:
-                    _NAMESPACE_LOCKS.pop(stale_key, None)
-            lock = threading.Lock()
-            _NAMESPACE_LOCKS[namespace] = lock
-        return lock
+    return _NAMESPACE_LOCKS[zlib.crc32(namespace.encode("utf-8")) % len(_NAMESPACE_LOCKS)]
 
 
 def _get_aesgcm(aead_key: bytes) -> Any:
@@ -440,21 +467,12 @@ def init_namespace_db(db_path: Path) -> sqlite3.Connection:
 
 
 def get_sync_revision(conn: sqlite3.Connection) -> int:
-    """Read the monotonic sync_revision from meta in O(1), initializing if absent."""
+    """Read the monotonic sync_revision; init_namespace_db guarantees the row. Never writes or commits."""
     row = conn.execute("SELECT value FROM meta WHERE key = 'sync_revision'").fetchone()
-    if row is not None:
-        try:
-            return max(0, int(row["value"]))
-        except (TypeError, ValueError):
-            pass
-    has_records = conn.execute("SELECT 1 FROM kv_records LIMIT 1").fetchone() is not None
-    init_rev = 1 if has_records else 0
-    with conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('sync_revision', ?)",
-            (str(init_rev),),
-        )
-    return init_rev
+    try:
+        return max(0, int(row["value"]))
+    except (TypeError, ValueError) as exc:
+        raise StorageError("Stored sync_revision is missing or invalid") from exc
 
 
 def load_envelope_from_db(
@@ -462,49 +480,14 @@ def load_envelope_from_db(
     device_id: str = "promptpanel-sync-server",
     aead_key: bytes | None = None,
 ) -> dict[str, Any]:
-    projects: list[dict[str, Any]] = []
-    entries: list[dict[str, Any]] = []
-    versions: list[dict[str, Any]] = []
-    legacy_rows_to_upgrade: list[tuple[str, str, dict[str, Any]]] = []
-
-    for kind, target_list in (("project", projects), ("entry", entries), ("version", versions)):
-        for row in conn.execute(
-            "SELECT id, payload_json FROM kv_records WHERE kind = ? ORDER BY updated_at ASC",
-            (kind,),
-        ):
-            rec_id = str(row["id"])
-            obj, was_encrypted = decrypt_db_record(row["payload_json"], aead_key, kind, rec_id)
-            if kind == "project" and isinstance(obj, dict):
-                obj = _normalize_project_payload(obj)
-            elif kind == "entry" and isinstance(obj, dict):
-                obj = _normalize_entry_payload(obj)
-            elif kind == "version" and isinstance(obj, dict):
-                obj = _normalize_version_payload(obj)
-            target_list.append(obj)
-            if not was_encrypted and aead_key is not None and AESGCM is not None:
-                legacy_rows_to_upgrade.append((kind, rec_id, obj))
-
-    if legacy_rows_to_upgrade and aead_key is not None:
-        with conn:
-            for kind, rec_id, obj in legacy_rows_to_upgrade:
-                enc_val = encrypt_db_record(obj, aead_key, kind, rec_id)
-                conn.execute(
-                    "UPDATE kv_records SET payload_json = ? WHERE kind = ? AND id = ?",
-                    (enc_val, kind, rec_id),
-                )
-
-    rev = get_sync_revision(conn)
-    return {
-        "schemaVersion": SCHEMA_VERSION,
-        "revision": rev,
-        "serverRevision": rev,
-        "serverTime": utc_now_iso(),
-        "deviceId": device_id,
-        "exportedAt": utc_now_iso(),
-        "projects": projects,
-        "entries": entries,
-        "versions": versions,
-    }
+    """Read-only export. Legacy plaintext rows are encrypted by the next merge."""
+    records: dict[str, list[dict[str, Any]]] = {"project": [], "entry": [], "version": []}
+    for row in conn.execute("SELECT kind, id, payload_json FROM kv_records ORDER BY kind, updated_at"):
+        kind = str(row["kind"])
+        if kind in records:
+            obj, _ = _open_stored_record(row["payload_json"], aead_key, kind, str(row["id"]))
+            records[kind].append(obj)
+    return build_envelope(get_sync_revision(conn), records["project"], records["entry"], records["version"], device_id)
 
 
 def count_namespace_stats(db_path: Path) -> tuple[int, int, int]:
@@ -522,13 +505,16 @@ def count_namespace_stats(db_path: Path) -> tuple[int, int, int]:
         conn.close()
 
 
-def rotate_namespace_backup(db_path: Path, namespace: str, is_guard: bool = False) -> None:
+def rotate_namespace_backup(
+    db_path: Path, namespace: str, is_guard: bool = False, min_interval: int | None = None
+) -> None:
     if not db_path.exists():
         return
     backup_dir = DATA_DIR / "backups" / namespace
     backup_dir.mkdir(parents=True, exist_ok=True)
     prefix = "pre-drop" if is_guard else "sync"
-    min_interval = GUARD_BACKUP_MIN_INTERVAL_SEC if is_guard else BACKUP_MIN_INTERVAL_SEC
+    if min_interval is None:
+        min_interval = GUARD_BACKUP_MIN_INTERVAL_SEC if is_guard else BACKUP_MIN_INTERVAL_SEC
     max_keep = MAX_GUARD_BACKUPS_PER_NAMESPACE if is_guard else MAX_BACKUPS_PER_NAMESPACE
 
     existing = sorted(backup_dir.glob(f"{prefix}-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -539,7 +525,7 @@ def rotate_namespace_backup(db_path: Path, namespace: str, is_guard: bool = Fals
         except OSError:
             pass
 
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     target = backup_dir / f"{prefix}-{stamp}.db"
     if not target.exists():
         tmp_target = backup_dir / f".{prefix}-{stamp}-{uuid.uuid4().hex[:8]}.db.tmp"
@@ -572,6 +558,15 @@ def rotate_namespace_backup(db_path: Path, namespace: str, is_guard: bool = Fals
             stale.unlink()
         except OSError:
             pass
+
+
+def try_rotate_backup(db_path: Path, namespace: str, is_guard: bool = False) -> None:
+    """Best-effort backup: a failure must not fail the sync, but it must be visible to the operator."""
+    try:
+        rotate_namespace_backup(db_path, namespace, is_guard=is_guard)
+    except (OSError, sqlite3.Error) as exc:
+        _record_metric("backupFailuresTotal")
+        log_event(f"backup failed for {namespace[:12]}: {type(exc).__name__}: {exc}", level="error")
 
 
 def check_storage_writable() -> bool:
@@ -659,26 +654,37 @@ def _fetch_url_bytes(url: str, timeout: float = 12.0, accept: str = "*/*") -> by
         return resp.read(2 * 1024 * 1024)
 
 
-def resolve_latest_release_manifest(force_refresh: bool = False) -> dict[str, Any]:
-    global _CACHED_RELEASE_MANIFEST, _CACHED_RELEASE_FETCHED_MONO
-    now_mono = time.monotonic()
+def _cached_release_manifest(force_refresh: bool) -> dict[str, Any] | None:
+    """Return a usable cached manifest, or None when GitHub should be asked.
+
+    Anonymous callers can request a refresh, so attempts (also failed ones) are spaced out: GitHub
+    allows only 60 unauthenticated API calls per hour.
+    """
     with _RELEASE_CACHE_LOCK:
-        if (
-            not force_refresh
-            and _CACHED_RELEASE_MANIFEST is not None
-            and (now_mono - _CACHED_RELEASE_FETCHED_MONO) < UPDATE_CACHE_TTL_SEC
-        ):
-            return dict(_CACHED_RELEASE_MANIFEST)
+        now = time.monotonic()
+        recently_tried = (
+            _LAST_RELEASE_ATTEMPT_MONO is not None and now - _LAST_RELEASE_ATTEMPT_MONO < UPDATE_RETRY_INTERVAL_SEC
+        )
+        if _CACHED_RELEASE_MANIFEST is None:
+            if recently_tried:
+                raise RuntimeError("Latest release manifest is unavailable, please retry later")
+            return None
+        fresh = now - _CACHED_RELEASE_FETCHED_MONO < UPDATE_CACHE_TTL_SEC
+        return dict(_CACHED_RELEASE_MANIFEST) if recently_tried or (fresh and not force_refresh) else None
+
+
+def resolve_latest_release_manifest(force_refresh: bool = False) -> dict[str, Any]:
+    global _CACHED_RELEASE_MANIFEST, _CACHED_RELEASE_FETCHED_MONO, _LAST_RELEASE_ATTEMPT_MONO
+    cached = _cached_release_manifest(force_refresh)
+    if cached is not None:
+        return cached
 
     with _MANIFEST_REFRESH_LOCK:
-        now_mono = time.monotonic()
+        cached = _cached_release_manifest(force_refresh)
+        if cached is not None:
+            return cached
         with _RELEASE_CACHE_LOCK:
-            if (
-                not force_refresh
-                and _CACHED_RELEASE_MANIFEST is not None
-                and (now_mono - _CACHED_RELEASE_FETCHED_MONO) < UPDATE_CACHE_TTL_SEC
-            ):
-                return dict(_CACHED_RELEASE_MANIFEST)
+            _LAST_RELEASE_ATTEMPT_MONO = time.monotonic()
 
         local_manifest_path = DATA_DIR / "releases" / "manifest.json"
         api_url = f"https://api.github.com/repos/{GITHUB_RELEASE_REPO}/releases/latest"
@@ -1076,6 +1082,375 @@ def _normalize_version_payload(raw_ver: dict[str, Any]) -> dict[str, Any]:
     return ver
 
 
+_RECORD_NORMALIZERS = {
+    "project": _normalize_project_payload,
+    "entry": _normalize_entry_payload,
+    "version": _normalize_version_payload,
+}
+
+
+class StorageError(RuntimeError):
+    """The server-side store is unavailable or damaged; the client payload is not at fault."""
+
+
+def _open_stored_record(raw_payload: str, aead_key: bytes | None, kind: str, rec_id: str) -> tuple[dict[str, Any], bool]:
+    """Decrypt and normalize one stored row, reporting damage as a server fault instead of a client error."""
+    try:
+        obj, was_encrypted = decrypt_db_record(raw_payload, aead_key, kind, rec_id)
+    except Exception as exc:
+        raise StorageError(f"Stored {kind} record {rec_id} cannot be read: {type(exc).__name__}") from exc
+    if not isinstance(obj, dict):
+        raise StorageError(f"Stored {kind} record {rec_id} is not a JSON object")
+    normalizer = _RECORD_NORMALIZERS.get(kind)
+    return (normalizer(obj) if normalizer else obj), was_encrypted
+
+
+def _set_field(obj: dict[str, Any], camel_key: str, snake_key: str, value: Any) -> None:
+    obj[camel_key] = value
+    obj[snake_key] = value
+
+
+def _touched(obj: dict[str, Any], updated_at: str, **fields: Any) -> dict[str, Any]:
+    """Copy a record with a new updatedAt plus camelCase overrides mirrored to snake_case."""
+    copy = dict(obj)
+    _set_field(copy, "updatedAt", "updated_at", updated_at)
+    for camel_key, value in fields.items():
+        _set_field(copy, camel_key, _CAMEL_BOUNDARY_RE.sub("_", camel_key).lower(), value)
+    return copy
+
+
+def _is_system_project(proj: dict[str, Any]) -> bool:
+    return proj.get("groupKindRaw") == "builtin-inbox" or bool(proj.get("isDefault", False))
+
+
+def _is_deleted(obj: dict[str, Any]) -> bool:
+    return obj.get("deletedAt") is not None
+
+
+def _same_text(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return a.get("content") == b.get("content") and a.get("title") == b.get("title")
+
+
+def _incoming_records(incoming: dict[str, Any], key: str, normalizer: Any = dict) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for raw in incoming.get(key) or []:
+        if isinstance(raw, dict) and raw.get("id"):
+            record = normalizer(raw)
+            record["id"] = str(record["id"])
+            records.append(record)
+    return records
+
+
+class _NamespaceState:
+    """In-memory view of one namespace; every write goes through put() so memory, disk and revision agree."""
+
+    def __init__(self, conn: sqlite3.Connection, aead_key: bytes | None) -> None:
+        self.conn = conn
+        self.aead_key = aead_key
+        self.projects: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.entries: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.versions_by_entry: dict[str, list[dict[str, Any]]] = {}
+        self.version_ids: set[str] = set()
+        self.default_project_id: str | None = None
+        self.mutated = False
+        self._legacy: dict[tuple[str, str], dict[str, Any]] = {}
+
+        can_encrypt = aead_key is not None and AESGCM is not None
+        for row in conn.execute("SELECT kind, id, updated_at, payload_json FROM kv_records"):
+            kind, rec_id, updated_at = str(row["kind"]), str(row["id"]), str(row["updated_at"])
+            obj, was_encrypted = _open_stored_record(row["payload_json"], aead_key, kind, rec_id)
+            self._remember(kind, rec_id, updated_at, obj)
+            if can_encrypt and not was_encrypted:
+                self._legacy[(kind, rec_id)] = obj
+
+    def _remember(self, kind: str, rec_id: str, updated_at: str, obj: dict[str, Any]) -> None:
+        if kind == "project":
+            self.projects[rec_id] = (updated_at, obj)
+            if self.default_project_id is None and obj.get("isDefault"):
+                self.default_project_id = rec_id
+        elif kind == "entry":
+            self.entries[rec_id] = (updated_at, obj)
+        elif kind == "version":
+            self.versions_by_entry.setdefault(str(obj.get("entryId") or ""), []).append(obj)
+            self.version_ids.add(rec_id)
+
+    def put(self, kind: str, rec_id: str, updated_at: str, obj: dict[str, Any]) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO kv_records (kind, id, updated_at, payload_json) VALUES (?, ?, ?, ?)",
+            (kind, rec_id, updated_at, encrypt_db_record(obj, self.aead_key, kind, rec_id)),
+        )
+        self._remember(kind, rec_id, updated_at, obj)
+        self._legacy.pop((kind, rec_id), None)
+        self.mutated = True
+
+    def add_version(self, version: dict[str, Any]) -> None:
+        """Versions are immutable: an id that already exists is never rewritten."""
+        vid = str(version.get("id") or uuid.uuid4())
+        if vid not in self.version_ids:
+            norm_v = _normalize_version_payload(version)
+            norm_v["id"] = vid
+            self.put("version", vid, norm_v["createdAt"], norm_v)
+
+    def next_version_number(self, entry_id: str) -> int:
+        return max((v["versionNumber"] for v in self.versions_by_entry.get(entry_id, [])), default=0) + 1
+
+    def has_version_text(self, entry_id: str, record: dict[str, Any]) -> bool:
+        return any(_same_text(v, record) for v in self.versions_by_entry.get(entry_id, []))
+
+    def snapshot_text(self, entry_id: str, record: dict[str, Any], note: str, created_at: str) -> None:
+        self.add_version(
+            {
+                "entryId": entry_id,
+                "versionNumber": self.next_version_number(entry_id),
+                "title": record.get("title", ""),
+                "content": record.get("content", ""),
+                "changeNote": note,
+                "createdAt": created_at or utc_now_iso(),
+            }
+        )
+
+    def snapshot_server_text(self, entry_id: str, note: str) -> bool:
+        """Keep the server text that is about to be displaced, unless history already contains it."""
+        updated_at, record = self.entries[entry_id]
+        if self.has_version_text(entry_id, record):
+            return False
+        self.snapshot_text(entry_id, record, note, updated_at)
+        return True
+
+    def commit_revision(self) -> int:
+        """Encrypt leftover plaintext rows and advance the revision when anything changed."""
+        for (kind, rec_id), obj in self._legacy.items():
+            self.conn.execute(
+                "UPDATE kv_records SET payload_json = ? WHERE kind = ? AND id = ?",
+                (encrypt_db_record(obj, self.aead_key, kind, rec_id), kind, rec_id),
+            )
+        revision = get_sync_revision(self.conn)
+        if self.mutated:
+            revision += 1
+            self.conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_revision', ?)",
+                (str(revision),),
+            )
+        return revision
+
+    def envelope(self, revision: int) -> dict[str, Any]:
+        def ordered(pairs: Any) -> list[dict[str, Any]]:
+            return [obj for _, obj in sorted(pairs, key=lambda p: (parse_iso_epoch_ms(p[0]) or 0, str(p[1].get("id") or "")))]
+
+        versions = [(v["createdAt"], v) for group in self.versions_by_entry.values() for v in group]
+        return build_envelope(revision, ordered(self.projects.values()), ordered(self.entries.values()), ordered(versions))
+
+
+def build_envelope(
+    revision: int,
+    projects: list[dict[str, Any]],
+    entries: list[dict[str, Any]],
+    versions: list[dict[str, Any]],
+    device_id: str = "promptpanel-sync-server",
+) -> dict[str, Any]:
+    now_iso = utc_now_iso()
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "revision": revision,
+        "serverRevision": revision,
+        "serverTime": now_iso,
+        "deviceId": device_id,
+        "exportedAt": now_iso,
+        "projects": projects,
+        "entries": entries,
+        "versions": versions,
+    }
+
+
+def _merge_usage(server_entry: dict[str, Any], entry: dict[str, Any]) -> tuple[int, str | None]:
+    """Usage counters only ever grow, whichever side wins the text."""
+    return (
+        max(server_entry["useCount"], entry["useCount"]),
+        _pick_newer_iso(server_entry.get("lastUsedAt"), entry.get("lastUsedAt")),
+    )
+
+
+def _force_overwrite(
+    state: _NamespaceState,
+    projects: list[dict[str, Any]],
+    entries: list[dict[str, Any]],
+    versions: list[dict[str, Any]],
+    stats: dict[str, int],
+) -> None:
+    """Make the namespace match the client; displaced text is still kept in version history."""
+    now_iso = utc_now_iso()
+
+    def outranking(record: dict[str, Any], existing: tuple[str, dict[str, Any]] | None) -> str:
+        """The forced state must also win against devices that still hold the previous server state."""
+        if existing is None or _is_iso_newer(record["updatedAt"], existing[0]):
+            return record["updatedAt"]
+        return _bump_iso_timestamp(existing[0])
+
+    for proj in projects:
+        proj = _touched(proj, outranking(proj, state.projects.get(proj["id"])))
+        if _is_system_project(proj):
+            _set_field(proj, "deletedAt", "deleted_at", None)
+        if proj["id"] in state.projects:
+            stats["projectsUpdated"] += 1
+        elif not _is_deleted(proj):
+            stats["projectsCreated"] += 1
+        state.put("project", proj["id"], proj["updatedAt"], proj)
+    kept_projects = {p["id"] for p in projects}
+    for pid, (srv_updated, srv_proj) in list(state.projects.items()):
+        if pid not in kept_projects and not _is_system_project(srv_proj) and not _is_deleted(srv_proj):
+            deleted_at = _bump_iso_timestamp(srv_updated)
+            state.put("project", pid, deleted_at, _touched(srv_proj, deleted_at, deletedAt=now_iso))
+
+    for version in versions:
+        state.add_version(version)
+
+    for entry in entries:
+        eid = entry["id"]
+        entry = _touched(entry, outranking(entry, state.entries.get(eid)))
+        if eid in state.entries:
+            if not _same_text(state.entries[eid][1], entry):
+                state.snapshot_server_text(eid, "强制覆盖前版本自动留存")
+            stats["entriesUpdated"] += 1
+        elif not _is_deleted(entry):
+            stats["entriesCreated"] += 1
+        state.put("entry", eid, entry["updatedAt"], entry)
+    kept_entries = {e["id"] for e in entries}
+    for eid, (srv_updated, srv_entry) in list(state.entries.items()):
+        if eid not in kept_entries and not _is_deleted(srv_entry):
+            state.snapshot_server_text(eid, "强制覆盖前版本自动留存")
+            deleted_at = _bump_iso_timestamp(srv_updated)
+            state.put("entry", eid, deleted_at, _touched(srv_entry, deleted_at, deletedAt=now_iso))
+
+
+def _merge_projects(
+    state: _NamespaceState, projects: list[dict[str, Any]], block_deletes: bool, stats: dict[str, int]
+) -> dict[str, str]:
+    """Last-writer-wins for projects. Returns {duplicate default project id: canonical id}."""
+    remapped: dict[str, str] = {}
+    for proj in projects:
+        pid, inc_updated = proj["id"], proj["updatedAt"]
+        existing = state.projects.get(pid)
+        if existing is None:
+            if proj["isDefault"] and state.default_project_id and state.default_project_id != pid:
+                remapped[pid] = state.default_project_id
+                continue
+            if _is_system_project(proj):
+                _set_field(proj, "deletedAt", "deleted_at", None)
+            state.put("project", pid, inc_updated, proj)
+            if not _is_deleted(proj):
+                stats["projectsCreated"] += 1
+            continue
+        srv_updated, srv_proj = existing
+        if not _is_iso_newer(inc_updated, srv_updated):
+            continue
+        is_deletion = _is_deleted(proj) and not _is_deleted(srv_proj)
+        if is_deletion and (block_deletes or _is_system_project(srv_proj)):
+            healed_at = _bump_iso_timestamp(inc_updated)
+            state.put("project", pid, healed_at, _touched(srv_proj, healed_at, deletedAt=None))
+            stats["protectedProjects"] += 1
+        else:
+            state.put("project", pid, inc_updated, proj)
+            stats["projectsUpdated"] += 1
+    return remapped
+
+
+def _merge_entry(
+    state: _NamespaceState, entry: dict[str, Any], block_deletes: bool, remote_device: str, stats: dict[str, int]
+) -> None:
+    eid, inc_updated = entry["id"], entry["updatedAt"]
+    existing = state.entries.get(eid)
+    if existing is None:
+        state.put("entry", eid, inc_updated, entry)
+        stats["entriesCreated"] += 1
+        if not state.versions_by_entry.get(eid):
+            state.add_version(
+                {
+                    "id": f"{eid}-v1",
+                    "entryId": eid,
+                    "versionNumber": 1,
+                    "title": entry["title"],
+                    "content": entry["content"],
+                    "changeNote": f"初始同步 ({remote_device})",
+                    "createdAt": entry["createdAt"],
+                }
+            )
+        return
+
+    srv_updated, server_entry = existing
+    has_diff = not _same_text(server_entry, entry)
+    use_count, last_used = _merge_usage(server_entry, entry)
+
+    if not _is_iso_newer(inc_updated, srv_updated):
+        # The server text wins, also on an exact timestamp tie: keep the losing text as history.
+        if has_diff and not state.has_version_text(eid, entry):
+            state.snapshot_text(eid, entry, f"并发历史版本自动留存 ({remote_device})", inc_updated)
+            stats["conflictsPreserved"] += 1
+        if use_count > server_entry["useCount"] or (
+            last_used is not None and _is_iso_newer(last_used, server_entry.get("lastUsedAt"))
+        ):
+            merged = _touched(server_entry, server_entry["updatedAt"], useCount=use_count, lastUsedAt=last_used)
+            state.put("entry", eid, srv_updated, merged)
+        return
+
+    is_deletion = _is_deleted(entry) and not _is_deleted(server_entry)
+    if has_diff or is_deletion:
+        note = "服务端删除前版本自动留存" if is_deletion else "服务端合并前版本自动留存"
+        if state.snapshot_server_text(eid, note):
+            stats["conflictsPreserved"] += 1
+
+    is_completed_todo = server_entry["isCompleted"] or entry["isCompleted"]
+    if is_deletion and block_deletes and not is_completed_todo:
+        healed_at = _bump_iso_timestamp(inc_updated)
+        healed = _touched(server_entry, healed_at, deletedAt=None, useCount=use_count, lastUsedAt=last_used)
+        state.put("entry", eid, healed_at, healed)
+        stats["protectedEntries"] += 1
+        return
+
+    state.put("entry", eid, inc_updated, _touched(entry, inc_updated, useCount=use_count, lastUsedAt=last_used))
+    stats["entriesUpdated"] += 1
+
+
+def _reconcile_orphans(state: _NamespaceState, stats: dict[str, int]) -> None:
+    """Revive deleted system projects that still hold entries; move other orphans to the default project."""
+    active = [(pid, proj) for pid, (_, proj) in state.projects.items() if not _is_deleted(proj)]
+    fallback = next((pid for pid, proj in active if proj.get("isDefault")), active[0][0] if active else None)
+
+    for eid, (entry_updated, entry) in list(state.entries.items()):
+        if _is_deleted(entry):
+            continue
+        pid = entry["projectId"]
+        parent = state.projects.get(pid)
+        if parent is not None:
+            proj_updated, proj = parent
+            if not _is_deleted(proj):
+                continue
+            if _is_system_project(proj):
+                revived_at = _bump_iso_timestamp(proj_updated)
+                state.put("project", pid, revived_at, _touched(proj, revived_at, deletedAt=None))
+                stats["protectedProjects"] += 1
+                continue
+        if fallback and fallback != pid:
+            moved_at = _bump_iso_timestamp(entry_updated)
+            state.put("entry", eid, moved_at, _touched(entry, moved_at, projectId=fallback))
+            stats["orphansMigrated"] += 1
+
+
+def _merge_versions(state: _NamespaceState, versions: list[dict[str, Any]]) -> None:
+    for raw_version in versions:
+        if raw_version["id"] in state.version_ids:
+            continue
+        version = _normalize_version_payload(raw_version)
+        eid = version["entryId"]
+        if not eid:
+            continue
+        taken = any(v["versionNumber"] == version["versionNumber"] for v in state.versions_by_entry.get(eid, []))
+        if taken:
+            if state.has_version_text(eid, version):
+                continue
+            _set_field(version, "versionNumber", "version_number", state.next_version_number(eid))
+        state.add_version(version)
+
+
 def merge_envelope_into_db(
     conn: sqlite3.Connection,
     incoming: dict[str, Any],
@@ -1101,627 +1476,119 @@ def merge_envelope_into_db(
         "orphansMigrated": 0,
     }
     remote_device = str(_get_field(incoming, "deviceId", "device_id") or "remote-client")
-    allow_mass_delete = _safe_bool(
-        _get_field(incoming, "allowMassDelete", "allow_mass_delete", False),
-        False,
-    ) or _safe_bool(
-        _get_field(incoming, "massDeleteConfirmed", "mass_delete_confirmed", False),
-        False,
+    allow_mass_delete = _safe_bool(_get_field(incoming, "allowMassDelete", "allow_mass_delete")) or _safe_bool(
+        _get_field(incoming, "massDeleteConfirmed", "mass_delete_confirmed")
     )
-    force_overwrite = _safe_bool(
-        _get_field(incoming, "forceOverwrite", "force_overwrite", False),
-        False,
-    )
-
-    # Single-pass load of existing records to avoid repeated SQLite scans & AES-GCM decryptions
-    srv_projects: dict[str, tuple[str, dict[str, Any]]] = {}
-    srv_entries: dict[str, tuple[str, dict[str, Any]]] = {}
-    existing_versions_by_entry: dict[str, list[dict[str, Any]]] = {}
-    existing_version_ids: set[str] = set()
-    legacy_rows_to_upgrade: list[tuple[str, str, dict[str, Any]]] = []
-    existing_default_id: str | None = None
-
-    for row in conn.execute("SELECT kind, id, updated_at, payload_json FROM kv_records"):
-        kind = str(row["kind"])
-        rec_id = str(row["id"])
-        upd_str = str(row["updated_at"])
-        obj, was_encrypted = decrypt_db_record(row["payload_json"], aead_key, kind, rec_id)
-        if not isinstance(obj, dict):
-            continue
-        if kind == "project":
-            norm_p = _normalize_project_payload(obj)
-            srv_projects[rec_id] = (upd_str, norm_p)
-            if existing_default_id is None and bool(norm_p.get("isDefault", False)):
-                existing_default_id = rec_id
-            if not was_encrypted and aead_key is not None and AESGCM is not None:
-                legacy_rows_to_upgrade.append((kind, rec_id, norm_p))
-        elif kind == "entry":
-            norm_e = _normalize_entry_payload(obj)
-            srv_entries[rec_id] = (upd_str, norm_e)
-            if not was_encrypted and aead_key is not None and AESGCM is not None:
-                legacy_rows_to_upgrade.append((kind, rec_id, norm_e))
-        elif kind == "version":
-            norm_v = _normalize_version_payload(obj)
-            eid = str(norm_v.get("entryId") or "")
-            existing_versions_by_entry.setdefault(eid, []).append(norm_v)
-            existing_version_ids.add(rec_id)
-            if not was_encrypted and aead_key is not None and AESGCM is not None:
-                legacy_rows_to_upgrade.append((kind, rec_id, norm_v))
-
-    # Pre-flight inspection for mass-tombstone circuit breaker & pre-drop guard backup
-    # Completed todos are excluded from the breaker so clearing completed todos never resurrects them.
-    srv_active_entries: dict[str, tuple[str, dict[str, Any]]] = {
-        eid_str: (upd_str, e_obj)
-        for eid_str, (upd_str, e_obj) in srv_entries.items()
-        if e_obj.get("deletedAt") is None and not bool(e_obj.get("isCompleted", False))
-    }
-
-    srv_active_count = len(srv_active_entries)
-    incoming_deleting_count = 0
-    for inc_entry in incoming.get("entries") or []:
-        if not isinstance(inc_entry, dict) or not inc_entry.get("id"):
-            continue
-        norm_inc = _normalize_entry_payload(inc_entry)
-        eid_str = str(norm_inc["id"])
-        if eid_str in srv_active_entries:
-            srv_upd, _ = srv_active_entries[eid_str]
-            inc_upd = str(norm_inc.get("updatedAt") or "")
-            if (
-                norm_inc.get("deletedAt") is not None
-                and not bool(norm_inc.get("isCompleted", False))
-                and _is_iso_newer(inc_upd, srv_upd)
-            ):
-                incoming_deleting_count += 1
-
-    should_block_mass_delete = False
-    if not allow_mass_delete:
-        if (
-            incoming_deleting_count >= MASS_DELETE_MIN_COUNT
-            and (incoming_deleting_count / max(srv_active_count, 1)) >= MASS_DELETE_RATIO_THRESHOLD
-        ) or (srv_active_count >= 2 and incoming_deleting_count == srv_active_count):
-            should_block_mass_delete = True
-
-    if (should_block_mass_delete or incoming_deleting_count > 0 or force_overwrite) and db_path is not None and namespace is not None:
-        try:
-            rotate_namespace_backup(db_path, namespace, is_guard=True)
-        except Exception:
-            pass
-
-    db_mutated = False
-    updated_record_keys: set[tuple[str, str]] = set()
+    force_overwrite = _safe_bool(_get_field(incoming, "forceOverwrite", "force_overwrite"))
+    projects = _incoming_records(incoming, "projects", _normalize_project_payload)
+    entries = _incoming_records(incoming, "entries", _normalize_entry_payload)
+    versions = _incoming_records(incoming, "versions")  # normalized on insert: most are already known
 
     with conn:
-        remapped_project_ids: dict[str, str] = {}
+        # Take the write lock before reading, so no other writer can slip in between read and merge.
+        conn.execute("BEGIN IMMEDIATE")
+        state = _NamespaceState(conn, aead_key)
+
+        # Mass-deletion breaker. Completed todos are excluded so clearing them never resurrects them.
+        active = {
+            eid: updated_at
+            for eid, (updated_at, obj) in state.entries.items()
+            if not _is_deleted(obj) and not obj["isCompleted"]
+        }
+        deleting = sum(
+            1
+            for entry in entries
+            if entry["id"] in active
+            and _is_deleted(entry)
+            and not entry["isCompleted"]
+            and _is_iso_newer(entry["updatedAt"], active[entry["id"]])
+        )
+        block_deletes = not allow_mass_delete and (
+            (deleting >= MASS_DELETE_MIN_COUNT and deleting / max(len(active), 1) >= MASS_DELETE_RATIO_THRESHOLD)
+            or (len(active) >= 2 and deleting == len(active))
+        )
+
+        # Single deletions are already covered by version history; copying the whole database for each
+        # one would also rotate the guard backups that matter out of the retention window.
+        if db_path is not None and namespace is not None:
+            if force_overwrite:
+                try:
+                    rotate_namespace_backup(db_path, namespace, is_guard=True, min_interval=0)
+                except (OSError, sqlite3.Error) as exc:
+                    raise StorageError(f"Refusing to force-overwrite without a guard backup: {exc}") from exc
+            elif block_deletes or deleting >= MASS_DELETE_MIN_COUNT:
+                try_rotate_backup(db_path, namespace, is_guard=True)
 
         if force_overwrite:
-            inc_proj_ids: set[str] = set()
-            for proj in incoming.get("projects") or []:
-                if not isinstance(proj, dict) or not proj.get("id"):
-                    continue
-                proj = _normalize_project_payload(proj)
-                pid = str(proj["id"])
-                is_default_proj = bool(proj.get("isDefault", False))
-                proj_kind = str(proj.get("groupKindRaw") or "")
-                inc_updated = str(proj.get("updatedAt") or "")
-                if (is_default_proj or proj_kind == "builtin-inbox") and proj.get("deletedAt") is not None:
-                    proj["deletedAt"] = None
-                    proj["deleted_at"] = None
-                inc_proj_ids.add(pid)
-                existing_proj_pair = srv_projects.get(pid)
-                if existing_proj_pair is None:
-                    conn.execute(
-                        "INSERT INTO kv_records (kind, id, updated_at, payload_json) VALUES ('project', ?, ?, ?)",
-                        (pid, inc_updated, encrypt_db_record(proj, aead_key, "project", pid)),
-                    )
-                    if proj.get("deletedAt") is None:
-                        stats["projectsCreated"] += 1
-                else:
-                    conn.execute(
-                        "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'project' AND id = ?",
-                        (inc_updated, encrypt_db_record(proj, aead_key, "project", pid), pid),
-                    )
-                    stats["projectsUpdated"] += 1
-                srv_projects[pid] = (inc_updated, proj)
-                updated_record_keys.add(("project", pid))
-                db_mutated = True
-
-            now_iso = utc_now_iso()
-            for pid, (_, srv_proj) in list(srv_projects.items()):
-                if pid in inc_proj_ids:
-                    continue
-                srv_kind = str(srv_proj.get("groupKindRaw") or srv_proj.get("group_kind") or "")
-                is_system_protected = (srv_kind == "builtin-inbox") or bool(srv_proj.get("isDefault", False))
-                if not is_system_protected and srv_proj.get("deletedAt") is None:
-                    tomb = dict(srv_proj)
-                    tomb["deletedAt"] = now_iso
-                    tomb["deleted_at"] = now_iso
-                    tomb["updatedAt"] = now_iso
-                    tomb["updated_at"] = now_iso
-                    conn.execute(
-                        "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'project' AND id = ?",
-                        (now_iso, encrypt_db_record(tomb, aead_key, "project", pid), pid),
-                    )
-                    srv_projects[pid] = (now_iso, tomb)
-                    updated_record_keys.add(("project", pid))
-                    db_mutated = True
-
-            inc_entry_ids: set[str] = set()
-            for entry in incoming.get("entries") or []:
-                if not isinstance(entry, dict) or not entry.get("id"):
-                    continue
-                entry = _normalize_entry_payload(entry)
-                eid = str(entry["id"])
-                inc_updated = str(entry.get("updatedAt") or "")
-                inc_entry_ids.add(eid)
-                if eid not in srv_entries:
-                    conn.execute(
-                        "INSERT INTO kv_records (kind, id, updated_at, payload_json) VALUES ('entry', ?, ?, ?)",
-                        (eid, inc_updated, encrypt_db_record(entry, aead_key, "entry", eid)),
-                    )
-                    if entry.get("deletedAt") is None:
-                        stats["entriesCreated"] += 1
-                else:
-                    conn.execute(
-                        "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'entry' AND id = ?",
-                        (inc_updated, encrypt_db_record(entry, aead_key, "entry", eid), eid),
-                    )
-                    stats["entriesUpdated"] += 1
-                srv_entries[eid] = (inc_updated, entry)
-                updated_record_keys.add(("entry", eid))
-                db_mutated = True
-
-            for eid, (_, srv_entry) in list(srv_entries.items()):
-                if eid in inc_entry_ids:
-                    continue
-                if srv_entry.get("deletedAt") is None:
-                    tomb = dict(srv_entry)
-                    tomb["deletedAt"] = now_iso
-                    tomb["deleted_at"] = now_iso
-                    tomb["updatedAt"] = now_iso
-                    tomb["updated_at"] = now_iso
-                    conn.execute(
-                        "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'entry' AND id = ?",
-                        (now_iso, encrypt_db_record(tomb, aead_key, "entry", eid), eid),
-                    )
-                    srv_entries[eid] = (now_iso, tomb)
-                    updated_record_keys.add(("entry", eid))
-                    db_mutated = True
-
-            for ver in incoming.get("versions") or []:
-                if not isinstance(ver, dict) or not ver.get("id"):
-                    continue
-                vid_str = str(ver["id"])
-                if vid_str in existing_version_ids:
-                    continue
-                norm_v = _normalize_version_payload(ver)
-                norm_v["id"] = vid_str
-                conn.execute(
-                    "INSERT OR IGNORE INTO kv_records (kind, id, updated_at, payload_json) VALUES ('version', ?, ?, ?)",
-                    (vid_str, norm_v["createdAt"], encrypt_db_record(norm_v, aead_key, "version", vid_str)),
-                )
-                existing_versions_by_entry.setdefault(norm_v["entryId"], []).append(norm_v)
-                existing_version_ids.add(vid_str)
-                updated_record_keys.add(("version", vid_str))
-                db_mutated = True
+            _force_overwrite(state, projects, entries, versions, stats)
         else:
-            # 1. Merge Projects
-            for proj in incoming.get("projects") or []:
-                if not isinstance(proj, dict) or not proj.get("id"):
-                    continue
-                proj = _normalize_project_payload(proj)
-                pid = str(proj["id"])
-                is_default_proj = bool(proj.get("isDefault", False))
-                proj_kind = str(proj.get("groupKindRaw") or "")
-                inc_updated = str(proj.get("updatedAt") or "")
-                existing_proj_pair = srv_projects.get(pid)
-                if existing_proj_pair is None:
-                    if is_default_proj and existing_default_id and existing_default_id != pid:
-                        remapped_project_ids[pid] = existing_default_id
-                        continue
-                    if is_default_proj and existing_default_id is None:
-                        existing_default_id = pid
-                    if (is_default_proj or proj_kind == "builtin-inbox") and proj.get("deletedAt") is not None:
-                        proj["deletedAt"] = None
-                        proj["deleted_at"] = None
-                    conn.execute(
-                        "INSERT INTO kv_records (kind, id, updated_at, payload_json) VALUES ('project', ?, ?, ?)",
-                        (pid, inc_updated, encrypt_db_record(proj, aead_key, "project", pid)),
-                    )
-                    srv_projects[pid] = (inc_updated, proj)
-                    updated_record_keys.add(("project", pid))
-                    db_mutated = True
-                    if _get_field(proj, "deletedAt", "deleted_at") is None:
-                        stats["projectsCreated"] += 1
-                elif _is_iso_newer(inc_updated, existing_proj_pair[0]):
-                    srv_proj = existing_proj_pair[1]
-                    srv_deleted = _get_field(srv_proj, "deletedAt", "deleted_at")
-                    inc_deleted = _get_field(proj, "deletedAt", "deleted_at")
-                    srv_kind = str(srv_proj.get("groupKindRaw") or srv_proj.get("group_kind") or "")
-                    is_system_protected = (srv_kind == "builtin-inbox") or bool(srv_proj.get("isDefault", False))
-                    if srv_deleted is None and inc_deleted is not None and (is_system_protected or should_block_mass_delete):
-                        healed_proj = dict(srv_proj)
-                        healed_proj["deletedAt"] = None
-                        healed_proj["deleted_at"] = None
-                        healed_upd = _bump_iso_timestamp(inc_updated)
-                        healed_proj["updated_at"] = healed_upd
-                        healed_proj["updatedAt"] = healed_upd
-                        conn.execute(
-                            "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'project' AND id = ?",
-                            (healed_upd, encrypt_db_record(healed_proj, aead_key, "project", pid), pid),
-                        )
-                        srv_projects[pid] = (healed_upd, healed_proj)
-                        updated_record_keys.add(("project", pid))
-                        db_mutated = True
-                        stats["protectedProjects"] += 1
-                        continue
-                    conn.execute(
-                        "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'project' AND id = ?",
-                        (inc_updated, encrypt_db_record(proj, aead_key, "project", pid), pid),
-                    )
-                    srv_projects[pid] = (inc_updated, proj)
-                    updated_record_keys.add(("project", pid))
-                    db_mutated = True
-                    stats["projectsUpdated"] += 1
+            # Real history first, so text it already contains is not snapshotted a second time.
+            _merge_versions(state, versions)
+            remapped = _merge_projects(state, projects, block_deletes, stats)
+            for entry in entries:
+                if entry["projectId"] in remapped:
+                    _set_field(entry, "projectId", "project_id", remapped[entry["projectId"]])
+                _merge_entry(state, entry, block_deletes, remote_device, stats)
+            _reconcile_orphans(state, stats)
+        revision = state.commit_revision()
 
-            def insert_version_obj(v_obj: dict[str, Any]) -> None:
-                nonlocal db_mutated
-                vid = str(v_obj.get("id") or uuid.uuid4())
-                v_obj["id"] = vid
-                norm_v = _normalize_version_payload(v_obj)
-                eid_val = norm_v["entryId"]
-                v_created = norm_v["createdAt"]
-                cur = conn.execute(
-                    "INSERT OR IGNORE INTO kv_records (kind, id, updated_at, payload_json) VALUES ('version', ?, ?, ?)",
-                    (vid, v_created, encrypt_db_record(norm_v, aead_key, "version", vid)),
-                )
-                if cur.rowcount > 0:
-                    db_mutated = True
-                    updated_record_keys.add(("version", vid))
-                if vid not in existing_version_ids:
-                    existing_versions_by_entry.setdefault(eid_val, []).append(norm_v)
-                    existing_version_ids.add(vid)
+    return stats, state.envelope(revision)
 
-            # 2. Merge Entries with automatic Conflict-to-Version-History preservation
-            for entry in incoming.get("entries") or []:
-                if not isinstance(entry, dict) or not entry.get("id"):
-                    continue
-                entry = _normalize_entry_payload(entry)
-                raw_pid = str(entry.get("projectId") or "")
-                if raw_pid in remapped_project_ids:
-                    mapped_pid = remapped_project_ids[raw_pid]
-                    entry["project_id"] = mapped_pid
-                    entry["projectId"] = mapped_pid
-                eid = str(entry["id"])
-                inc_updated = str(entry.get("updatedAt") or "")
-                inc_created = str(entry.get("createdAt") or inc_updated or utc_now_iso())
-                existing_entry_pair = srv_entries.get(eid)
 
-                if existing_entry_pair is None:
-                    conn.execute(
-                        "INSERT INTO kv_records (kind, id, updated_at, payload_json) VALUES ('entry', ?, ?, ?)",
-                        (eid, inc_updated, encrypt_db_record(entry, aead_key, "entry", eid)),
-                    )
-                    srv_entries[eid] = (inc_updated, entry)
-                    updated_record_keys.add(("entry", eid))
-                    db_mutated = True
-                    stats["entriesCreated"] += 1
-                    if not existing_versions_by_entry.get(eid):
-                        insert_version_obj(
-                            {
-                                "id": f"{eid}-v1",
-                                "entryId": eid,
-                                "versionNumber": 1,
-                                "title": entry.get("title", ""),
-                                "content": entry.get("content", ""),
-                                "changeNote": f"初始同步 ({remote_device})",
-                                "createdAt": inc_created,
-                            }
-                        )
-                else:
-                    srv_updated, server_entry = existing_entry_pair
-                    has_diff = (
-                        server_entry.get("content") != entry.get("content")
-                        or server_entry.get("title") != entry.get("title")
-                    )
+class RequestError(Exception):
+    """Aborts request processing with a JSON error response."""
 
-                    if _is_iso_newer(inc_updated, srv_updated):
-                        srv_deleted = _get_field(server_entry, "deletedAt", "deleted_at")
-                        inc_deleted = _get_field(entry, "deletedAt", "deleted_at")
-                        is_incoming_deletion = srv_deleted is None and inc_deleted is not None
-                        is_completed_todo = bool(server_entry.get("isCompleted", False)) or bool(entry.get("isCompleted", False))
+    def __init__(self, status: int, message: str, retry_after: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.retry_after = retry_after
 
-                        if has_diff or is_incoming_deletion:
-                            vers = existing_versions_by_entry.get(eid, [])
-                            max_ver = max((_safe_int(_get_field(v, "versionNumber", "version_number", 0)) for v in vers), default=0)
-                            latest_snap = max(vers, key=lambda v: _safe_int(_get_field(v, "versionNumber", "version_number", 0)), default=None)
-                            if (
-                                latest_snap is None
-                                or latest_snap.get("content") != server_entry.get("content")
-                                or latest_snap.get("title") != server_entry.get("title")
-                            ):
-                                max_ver += 1
-                                insert_version_obj(
-                                    {
-                                        "id": str(uuid.uuid4()),
-                                        "entryId": eid,
-                                        "versionNumber": max_ver,
-                                        "title": server_entry.get("title", ""),
-                                        "content": server_entry.get("content", ""),
-                                        "changeNote": "服务端删除前版本自动留存" if is_incoming_deletion else "服务端合并前版本自动留存",
-                                        "createdAt": srv_updated or utc_now_iso(),
-                                    }
-                                )
-                                stats["conflictsPreserved"] += 1
 
-                        # Preserve max useCount and latest lastUsedAt across snake_case and camelCase
-                        srv_use_count = _safe_int(_get_field(server_entry, "useCount", "use_count", 0))
-                        inc_use_count = _safe_int(_get_field(entry, "useCount", "use_count", 0))
-                        merged_use_count = max(srv_use_count, inc_use_count)
-                        srv_used = _get_field(server_entry, "lastUsedAt", "last_used_at")
-                        inc_used = _get_field(entry, "lastUsedAt", "last_used_at")
-                        merged_used = _pick_newer_iso(srv_used, inc_used)
+SYNC_PATHS = ("/", "/sync", "/v1/sync", "/v1/promptpanel")
+RELEASE_DOWNLOADS = {
+    "/download/android": ("androidApk", "application/vnd.android.package-archive"),
+    "/v1/update/download/android.apk": ("androidApk", "application/vnd.android.package-archive"),
+    "/download/macos": ("macosZip", "application/zip"),
+    "/v1/update/download/macos.zip": ("macosZip", "application/zip"),
+    "/download/dmg": ("macosDmg", "application/x-apple-diskimage"),
+    "/v1/update/download/macos.dmg": ("macosDmg", "application/x-apple-diskimage"),
+}
 
-                        if is_incoming_deletion and should_block_mass_delete and not is_completed_todo:
-                            healed_entry = dict(server_entry)
-                            healed_entry["deletedAt"] = None
-                            healed_entry["deleted_at"] = None
-                            healed_upd = _bump_iso_timestamp(inc_updated)
-                            healed_entry["updated_at"] = healed_upd
-                            healed_entry["updatedAt"] = healed_upd
-                            healed_entry["use_count"] = merged_use_count
-                            healed_entry["useCount"] = merged_use_count
-                            if merged_used is not None:
-                                healed_entry["last_used_at"] = merged_used
-                                healed_entry["lastUsedAt"] = merged_used
-                            conn.execute(
-                                "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'entry' AND id = ?",
-                                (healed_upd, encrypt_db_record(healed_entry, aead_key, "entry", eid), eid),
-                            )
-                            srv_entries[eid] = (healed_upd, healed_entry)
-                            updated_record_keys.add(("entry", eid))
-                            db_mutated = True
-                            stats["protectedEntries"] += 1
-                            continue
 
-                        entry["use_count"] = merged_use_count
-                        entry["useCount"] = merged_use_count
-                        if merged_used is not None:
-                            entry["last_used_at"] = merged_used
-                            entry["lastUsedAt"] = merged_used
-
-                        conn.execute(
-                            "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'entry' AND id = ?",
-                            (inc_updated, encrypt_db_record(entry, aead_key, "entry", eid), eid),
-                        )
-                        srv_entries[eid] = (inc_updated, entry)
-                        updated_record_keys.add(("entry", eid))
-                        db_mutated = True
-                        stats["entriesUpdated"] += 1
-                    else:
-                        if _is_iso_older(inc_updated, srv_updated) and has_diff:
-                            # Incoming is older than server state, but has different text -> save incoming as historical version
-                            vers = existing_versions_by_entry.get(eid, [])
-                            already_recorded = any(
-                                v.get("content") == entry.get("content") and v.get("title") == entry.get("title")
-                                for v in vers
-                            )
-                            if not already_recorded:
-                                max_ver = max((_safe_int(_get_field(v, "versionNumber", "version_number", 0)) for v in vers), default=0) + 1
-                                insert_version_obj(
-                                    {
-                                        "id": str(uuid.uuid4()),
-                                        "entryId": eid,
-                                        "versionNumber": max_ver,
-                                        "title": entry.get("title", ""),
-                                        "content": entry.get("content", ""),
-                                        "changeNote": f"并发历史版本自动留存 ({remote_device})",
-                                        "createdAt": inc_updated or utc_now_iso(),
-                                    }
-                                )
-                                stats["conflictsPreserved"] += 1
-
-                        # Monotonically converge useCount and lastUsedAt even when incoming updatedAt <= server updatedAt
-                        srv_use_count = _safe_int(_get_field(server_entry, "useCount", "use_count", 0))
-                        inc_use_count = _safe_int(_get_field(entry, "useCount", "use_count", 0))
-                        srv_used = _get_field(server_entry, "lastUsedAt", "last_used_at")
-                        inc_used = _get_field(entry, "lastUsedAt", "last_used_at")
-                        merged_use_count = max(srv_use_count, inc_use_count)
-                        merged_used = _pick_newer_iso(srv_used, inc_used)
-                        usage_changed = (merged_use_count > srv_use_count) or (
-                            merged_used is not None and _is_iso_newer(merged_used, srv_used)
-                        )
-                        if usage_changed:
-                            updated_srv_entry = dict(server_entry)
-                            updated_srv_entry["use_count"] = merged_use_count
-                            updated_srv_entry["useCount"] = merged_use_count
-                            if merged_used is not None:
-                                updated_srv_entry["last_used_at"] = merged_used
-                                updated_srv_entry["lastUsedAt"] = merged_used
-                            conn.execute(
-                                "UPDATE kv_records SET payload_json = ? WHERE kind = 'entry' AND id = ?",
-                                (encrypt_db_record(updated_srv_entry, aead_key, "entry", eid), eid),
-                            )
-                            srv_entries[eid] = (srv_updated, updated_srv_entry)
-                            updated_record_keys.add(("entry", eid))
-                            db_mutated = True
-
-            # 3. Reconcile active entries whose parent project is soft-deleted or missing:
-            # System-protected groups are healed; non-builtin soft-deleted groups stay deleted
-            # and their orphaned active entries are migrated to the active default group.
-            fallback_pid: str | None = None
-            for pid_cand, (_, p_cand) in srv_projects.items():
-                if _get_field(p_cand, "deletedAt", "deleted_at") is None and bool(p_cand.get("isDefault", False)):
-                    fallback_pid = pid_cand
-                    break
-            if fallback_pid is None:
-                for pid_cand, (_, p_cand) in srv_projects.items():
-                    if _get_field(p_cand, "deletedAt", "deleted_at") is None:
-                        fallback_pid = pid_cand
-                        break
-
-            for eid_k, (e_upd, e_obj) in list(srv_entries.items()):
-                if _get_field(e_obj, "deletedAt", "deleted_at") is not None:
-                    continue
-                pid_val = str(_get_field(e_obj, "projectId", "project_id") or "")
-                proj_pair = srv_projects.get(pid_val) if pid_val else None
-                if proj_pair is not None:
-                    p_upd, p_obj = proj_pair
-                    if _get_field(p_obj, "deletedAt", "deleted_at") is not None:
-                        p_kind = str(p_obj.get("groupKindRaw") or p_obj.get("group_kind") or "")
-                        is_sys = (p_kind == "builtin-inbox") or bool(p_obj.get("isDefault", False))
-                        if is_sys:
-                            revived = dict(p_obj)
-                            revived["deletedAt"] = None
-                            revived["deleted_at"] = None
-                            revived_upd = _bump_iso_timestamp(p_upd)
-                            revived["updated_at"] = revived_upd
-                            revived["updatedAt"] = revived_upd
-                            conn.execute(
-                                "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'project' AND id = ?",
-                                (revived_upd, encrypt_db_record(revived, aead_key, "project", pid_val), pid_val),
-                            )
-                            srv_projects[pid_val] = (revived_upd, revived)
-                            updated_record_keys.add(("project", pid_val))
-                            db_mutated = True
-                            stats["protectedProjects"] += 1
-                        elif fallback_pid and fallback_pid != pid_val:
-                            migrated_entry = dict(e_obj)
-                            migrated_entry["projectId"] = fallback_pid
-                            migrated_entry["project_id"] = fallback_pid
-                            migrated_upd = _bump_iso_timestamp(e_upd)
-                            migrated_entry["updatedAt"] = migrated_upd
-                            migrated_entry["updated_at"] = migrated_upd
-                            conn.execute(
-                                "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'entry' AND id = ?",
-                                (migrated_upd, encrypt_db_record(migrated_entry, aead_key, "entry", eid_k), eid_k),
-                            )
-                            srv_entries[eid_k] = (migrated_upd, migrated_entry)
-                            updated_record_keys.add(("entry", eid_k))
-                            db_mutated = True
-                            stats["orphansMigrated"] += 1
-                elif fallback_pid and pid_val != fallback_pid:
-                    migrated_entry = dict(e_obj)
-                    migrated_entry["projectId"] = fallback_pid
-                    migrated_entry["project_id"] = fallback_pid
-                    migrated_upd = _bump_iso_timestamp(e_upd)
-                    migrated_entry["updatedAt"] = migrated_upd
-                    migrated_entry["updated_at"] = migrated_upd
-                    conn.execute(
-                        "UPDATE kv_records SET updated_at = ?, payload_json = ? WHERE kind = 'entry' AND id = ?",
-                        (migrated_upd, encrypt_db_record(migrated_entry, aead_key, "entry", eid_k), eid_k),
-                    )
-                    srv_entries[eid_k] = (migrated_upd, migrated_entry)
-                    updated_record_keys.add(("entry", eid_k))
-                    db_mutated = True
-                    stats["orphansMigrated"] += 1
-
-            # 4. Merge Explicit Incoming Versions
-            for ver in incoming.get("versions") or []:
-                if not isinstance(ver, dict) or not ver.get("id"):
-                    continue
-                vid_str = str(ver["id"])
-                if vid_str in existing_version_ids:
-                    continue
-                norm_inc_ver = _normalize_version_payload(ver)
-                eid = norm_inc_ver["entryId"]
-                if not eid:
-                    continue
-                vnum = norm_inc_ver["versionNumber"]
-                vers = existing_versions_by_entry.get(eid, [])
-                if any(v.get("id") == vid_str for v in vers):
-                    continue
-                has_num_collision = any(_safe_int(_get_field(v, "versionNumber", "version_number", 0)) == vnum for v in vers)
-                if not has_num_collision:
-                    insert_version_obj(norm_inc_ver)
-                else:
-                    already_has_same_text = any(
-                        v.get("content") == norm_inc_ver.get("content") and v.get("title") == norm_inc_ver.get("title")
-                        for v in vers
-                    )
-                    if not already_has_same_text:
-                        max_ver = max((_safe_int(_get_field(v, "versionNumber", "version_number", 0)) for v in vers), default=0)
-                        renumbered = dict(norm_inc_ver)
-                        renumbered["versionNumber"] = max_ver + 1
-                        renumbered["version_number"] = max_ver + 1
-                        insert_version_obj(renumbered)
-
-        # Upgrade any untouched legacy plaintext rows to enc:v2
-        if legacy_rows_to_upgrade and aead_key is not None:
-            for kind, rec_id, obj in legacy_rows_to_upgrade:
-                if (kind, rec_id) not in updated_record_keys:
-                    conn.execute(
-                        "UPDATE kv_records SET payload_json = ? WHERE kind = ? AND id = ?",
-                        (encrypt_db_record(obj, aead_key, kind, rec_id), kind, rec_id),
-                    )
-
-        current_rev = get_sync_revision(conn)
-        if db_mutated:
-            current_rev += 1
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_revision', ?)",
-                (str(current_rev),),
-            )
-
-    sorted_projects = [
-        p_obj
-        for _, p_obj in sorted(
-            srv_projects.values(),
-            key=lambda pair: (parse_iso_epoch_ms(pair[0]) or 0, str(pair[1].get("id") or "")),
+def _gunzip_bounded(data: bytes) -> bytes:
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz_file:
+            decompressed = gz_file.read(MAX_BODY_BYTES + 1)
+    except Exception as exc:
+        raise RequestError(HTTPStatus.BAD_REQUEST, f"Invalid gzip payload: {exc}") from exc
+    if len(decompressed) > MAX_BODY_BYTES:
+        raise RequestError(
+            HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"Decompressed gzip payload exceeds max {MAX_BODY_BYTES} bytes"
         )
-    ]
-    sorted_entries = [
-        e_obj
-        for _, e_obj in sorted(
-            srv_entries.values(),
-            key=lambda pair: (parse_iso_epoch_ms(pair[0]) or 0, str(pair[1].get("id") or "")),
-        )
-    ]
-    all_versions = [v for v_list in existing_versions_by_entry.values() for v in v_list]
-    sorted_versions = sorted(
-        all_versions,
-        key=lambda v: (parse_iso_epoch_ms(v.get("createdAt")) or 0, str(v.get("id") or "")),
-    )
-
-    now_iso = utc_now_iso()
-    envelope = {
-        "schemaVersion": SCHEMA_VERSION,
-        "revision": current_rev,
-        "serverRevision": current_rev,
-        "serverTime": now_iso,
-        "deviceId": "promptpanel-sync-server",
-        "exportedAt": now_iso,
-        "projects": sorted_projects,
-        "entries": sorted_entries,
-        "versions": sorted_versions,
-    }
-    return stats, envelope
+    return decompressed
 
 
 class SyncRequestHandler(BaseHTTPRequestHandler):
     server_version = f"PromptPanelSync/{SERVER_VERSION}"
     timeout = 15
+    _response_started = False
 
     def _resolve_client_ip(self) -> str:
         peer_ip = self.client_address[0] if self.client_address else "unknown"
-        if peer_ip in TRUSTED_PROXIES and hasattr(self, "headers") and self.headers:
+        if peer_ip in TRUSTED_PROXIES and getattr(self, "headers", None):
             real_ip = (self.headers.get("X-Real-IP") or "").strip()
             if real_ip:
                 return real_ip
-            xff = (self.headers.get("X-Forwarded-For") or "").strip()
-            if xff:
-                first_hop = xff.split(",")[0].strip()
-                if first_hop:
-                    return first_hop
+            # Proxies append to X-Forwarded-For, so only the right-hand side is trustworthy.
+            for hop in reversed((self.headers.get("X-Forwarded-For") or "").split(",")):
+                hop = hop.strip()
+                if hop and hop not in TRUSTED_PROXIES:
+                    return hop
         return peer_ip
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        record = {
-            "timestamp": utc_now_iso(),
-            "service": "promptpanel-sync-server",
-            "client": self._resolve_client_ip(),
-            "message": fmt % args,
-        }
-        sys.stderr.write(json.dumps(record, ensure_ascii=False) + "\n")
+        log_event(fmt % args, client=self._resolve_client_ip())
 
     def _send_cors_headers(self) -> None:
         if CORS_ORIGIN:
@@ -1729,37 +1596,31 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
             if CORS_ORIGIN != "*":
                 self.send_header("Vary", "Origin")
 
-    def _authenticate_sync_request(self) -> tuple[str | None, bytes | None]:
+    def _authenticate(self) -> tuple[str, bytes]:
+        """Return (namespace, key). Failures count towards the per-IP limit on every endpoint."""
         client_ip = self._resolve_client_ip()
+        limited = RequestError(
+            HTTPStatus.TOO_MANY_REQUESTS,
+            "Too many authentication failures, please retry later",
+            retry_after=AUTH_FAIL_WINDOW_SEC,
+        )
         if _is_auth_rate_limited(client_ip):
-            _record_metric("syncErrorsTotal")
-            self._send_json(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                {"error": "Too many authentication failures, please retry later"},
-                extra_headers={"Retry-After": str(AUTH_FAIL_WINDOW_SEC)},
-            )
-            return None, None
+            raise limited
         ok, namespace, aead_key, err = verify_and_derive_namespace(self.headers.get("Authorization"))
         if not ok or not namespace or aead_key is None:
-            _record_metric("syncErrorsTotal")
             if _record_auth_failure(client_ip):
-                self._send_json(
-                    HTTPStatus.TOO_MANY_REQUESTS,
-                    {"error": "Too many authentication failures, please retry later"},
-                    extra_headers={"Retry-After": str(AUTH_FAIL_WINDOW_SEC)},
-                )
-            else:
-                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": err or "Unauthorized"})
-            return None, None
+                raise limited
+            raise RequestError(HTTPStatus.UNAUTHORIZED, err or "Unauthorized")
         return namespace, aead_key
 
     def _send_json(self, status: int, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> None:
         raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        accept_encoding = self.headers.get("Accept-Encoding", "")
-        use_gzip = "gzip" in accept_encoding and len(raw) > 1024
-        body = gzip.compress(raw, compresslevel=6) if use_gzip else raw
+        use_gzip = "gzip" in self.headers.get("Accept-Encoding", "") and len(raw) > 1024
+        # An encrypted payload is already compressed; level 1 is enough to undo the base64 overhead.
+        body = gzip.compress(raw, compresslevel=1 if "cipher" in payload else 6) if use_gzip else raw
 
         try:
+            self._response_started = True
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -1767,13 +1628,40 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             if use_gzip:
                 self.send_header("Content-Encoding", "gzip")
-            if extra_headers:
-                for k, v in extra_headers.items():
-                    self.send_header(k, v)
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             return
+
+    def _dispatch(self, handler: Any) -> None:
+        """Single place where failures become responses; storage faults are 5xx so clients retry them."""
+        _record_metric("requestsTotal")
+        parsed = urlparse(self.path)
+        try:
+            handler(parsed.path.rstrip("/") or "/", parse_qs(parsed.query))
+            return
+        except (ConnectionError, TimeoutError):  # the client went away or stalled
+            self.close_connection = True
+            return
+        except RequestError as exc:
+            error = exc
+        except (sqlite3.Error, OSError) as exc:
+            log_event(f"storage unavailable: {type(exc).__name__}: {exc}", level="error")
+            error = RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Storage temporarily unavailable", retry_after=5)
+        except StorageError as exc:
+            log_event(f"storage fault: {exc}", level="error")
+            error = RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc))
+        except Exception as exc:
+            log_event(f"unhandled {type(exc).__name__}: {exc}\n{traceback.format_exc()}", level="error")
+            error = RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "Internal server error")
+        _record_metric("syncErrorsTotal")
+        if self._response_started:
+            self.close_connection = True
+            return
+        headers = {"Retry-After": str(error.retry_after)} if error.retry_after is not None else None
+        self._send_json(error.status, {"error": error.message}, extra_headers=headers)
 
     def do_OPTIONS(self) -> None:
         try:
@@ -1794,382 +1682,282 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
             return
 
     def do_GET(self) -> None:
-        _record_metric("requestsTotal")
-        parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-
-        if path in ("/health", "/v1/health"):
-            ok, namespace, _, _ = verify_and_derive_namespace(self.headers.get("Authorization"))
-            p_count, e_count, v_count = (0, 0, 0)
-            if ok and namespace:
-                db_path = DATA_DIR / "namespaces" / f"{namespace}.db"
-                if db_path.exists():
-                    lock = get_namespace_lock(namespace)
-                    with lock:
-                        p_count, e_count, v_count = count_namespace_stats(db_path)
-            storage_ok = check_storage_writable()
-            status_code = HTTPStatus.OK if storage_ok else HTTPStatus.SERVICE_UNAVAILABLE
-            self._send_json(
-                status_code,
-                {
-                    "status": "ok" if storage_ok else "degraded",
-                    "service": "promptpanel-sync-server",
-                    "version": SERVER_VERSION,
-                    "schemaVersion": SCHEMA_VERSION,
-                    "encryption": "aes-256-gcm+gzip (HKDF-SHA256)" if AESGCM is not None else "none",
-                    "atRestEncrypted": AESGCM is not None,
-                    "storageWritable": storage_ok,
-                    "uptimeSeconds": int(max(0.0, time.monotonic() - _SERVER_START_MONOTONIC)),
-                    "authenticated": ok,
-                    "namespace": namespace[:12] if namespace else None,
-                    "projectCount": p_count,
-                    "entryCount": e_count,
-                    "versionCount": v_count,
-                    "metrics": _snapshot_metrics(),
-                    "serverTime": utc_now_iso(),
-                },
-            )
-            return
-
-        if path in ("/update", "/v1/update"):
-            qs = parse_qs(parsed.query)
-            force_flag = qs.get("force", ["0"])[0] in ("1", "true", "yes")
-            try:
-                manifest = resolve_latest_release_manifest(force_refresh=force_flag)
-                self._send_json(HTTPStatus.OK, manifest)
-            except Exception as exc:
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
-            return
-
-        if path in (
-            "/download/android",
-            "/v1/update/download/android.apk",
-            "/download/macos",
-            "/v1/update/download/macos.zip",
-            "/download/dmg",
-            "/v1/update/download/macos.dmg",
-        ):
-            try:
-                manifest = resolve_latest_release_manifest(force_refresh=False)
-                if path in ("/download/android", "/v1/update/download/android.apk"):
-                    asset_info = manifest.get("androidApk")
-                    content_type = "application/vnd.android.package-archive"
-                elif path in ("/download/dmg", "/v1/update/download/macos.dmg"):
-                    asset_info = manifest.get("macosDmg")
-                    content_type = "application/x-apple-diskimage"
-                else:
-                    asset_info = manifest.get("macosZip")
-                    content_type = "application/zip"
-
-                if not isinstance(asset_info, dict) or not asset_info.get("name"):
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Requested platform release asset not found"})
-                    return
-
-                cached_file = ensure_cached_release_asset(asset_info)
-                file_size = cached_file.stat().st_size
-                safe_filename = Path(str(asset_info["name"])).name
-
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(file_size))
-                self.send_header("Content-Disposition", f'attachment; filename="{safe_filename}"')
-                if asset_info.get("sha256"):
-                    self.send_header("X-PromptPanel-SHA256", str(asset_info["sha256"]))
-                self.end_headers()
-                with cached_file.open("rb") as f:
-                    while True:
-                        chunk = f.read(65536)
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError):
-                return
-            except Exception as exc:
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": f"Release asset download failed: {exc}"})
-            return
-
-        if path not in ("/", "/sync", "/v1/sync", "/v1/promptpanel"):
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
-
-        namespace, aead_key = self._authenticate_sync_request()
-        if not namespace or aead_key is None:
-            return
-
-        qs = parse_qs(parsed.query)
-        since_rev_raw = qs.get("since_revision", [None])[0]
-        since_rev: int | None = None
-        if since_rev_raw is not None and since_rev_raw.strip() != "":
-            try:
-                since_rev = int(since_rev_raw.strip())
-            except ValueError:
-                since_rev = None
-
-        _record_metric("syncGetTotal")
-        lock = get_namespace_lock(namespace)
-        with lock:
-            db_path = DATA_DIR / "namespaces" / f"{namespace}.db"
-            if not _check_tenant_capacity(db_path):
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Tenant capacity limit reached"})
-                return
-            conn = init_namespace_db(db_path)
-            try:
-                current_rev = get_sync_revision(conn)
-                if since_rev is not None and since_rev == current_rev:
-                    now_iso = utc_now_iso()
-                    envelope = {
-                        "schemaVersion": SCHEMA_VERSION,
-                        "unchanged": True,
-                        "revision": current_rev,
-                        "serverRevision": current_rev,
-                        "serverTime": now_iso,
-                        "generatedAt": now_iso,
-                        "projects": [],
-                        "entries": [],
-                        "versions": [],
-                    }
-                else:
-                    envelope = load_envelope_from_db(conn, aead_key=aead_key)
-                    current_rev = int(envelope.get("revision", current_rev))
-            except Exception as exc:
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Decryption or database error: {exc}"})
-                return
-            finally:
-                conn.close()
-
-        wants_wire_cipher = "aes-256-gcm" in self.headers.get("X-PromptPanel-Cipher", "").lower()
-        response_payload = encrypt_wire_envelope(envelope, aead_key) if wants_wire_cipher else envelope
-        extra_hdrs = {
-            "X-PromptPanel-Namespace": namespace[:12],
-            "X-PromptPanel-Revision": str(current_rev),
-            "ETag": f'"rev-{current_rev}"',
-        }
-        if wants_wire_cipher and AESGCM is not None:
-            extra_hdrs["X-PromptPanel-Cipher"] = "aes-256-gcm+gzip"
-
-        self._send_json(
-            HTTPStatus.OK,
-            response_payload,
-            extra_headers=extra_hdrs,
-        )
+        self._dispatch(self._route_get)
 
     def do_POST(self) -> None:
-        _record_metric("requestsTotal")
-        parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-        if path not in ("/", "/sync", "/v1/sync", "/v1/promptpanel"):
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
+        self._dispatch(self._route_post)
 
-        namespace, aead_key = self._authenticate_sync_request()
-        if not namespace or aead_key is None:
-            return
+    def _route_get(self, path: str, query: dict[str, list[str]]) -> None:
+        if path in ("/health", "/v1/health"):
+            self._handle_health()
+        elif path in ("/update", "/v1/update"):
+            force = query.get("force", ["0"])[0] in ("1", "true", "yes")
+            self._send_json(HTTPStatus.OK, self._release_manifest(force))
+        elif path in RELEASE_DOWNLOADS:
+            self._handle_release_download(*RELEASE_DOWNLOADS[path])
+        elif path in SYNC_PATHS:
+            self._handle_sync_get(query)
+        else:
+            raise RequestError(HTTPStatus.NOT_FOUND, "Not found")
 
+    def _handle_health(self) -> None:
+        namespace: str | None = None
+        counts = (0, 0, 0)
+        # Anonymous probes stay free; a presented token is subject to the same limit as /v1/sync,
+        # otherwise this endpoint would be an unlimited token oracle.
+        if self.headers.get("Authorization"):
+            try:
+                namespace, _ = self._authenticate()
+            except RequestError as exc:
+                if exc.status == HTTPStatus.TOO_MANY_REQUESTS:
+                    raise
+            else:
+                counts = count_namespace_stats(namespace_db_path(namespace))
+        storage_ok = check_storage_writable()
+        self._send_json(
+            HTTPStatus.OK if storage_ok else HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "status": "ok" if storage_ok else "degraded",
+                "service": "promptpanel-sync-server",
+                "version": SERVER_VERSION,
+                "schemaVersion": SCHEMA_VERSION,
+                "encryption": "aes-256-gcm+gzip (HKDF-SHA256)" if AESGCM is not None else "none",
+                "atRestEncrypted": AESGCM is not None,
+                "storageWritable": storage_ok,
+                "uptimeSeconds": int(max(0.0, time.monotonic() - _SERVER_START_MONOTONIC)),
+                "authenticated": namespace is not None,
+                "namespace": namespace[:12] if namespace else None,
+                "projectCount": counts[0],
+                "entryCount": counts[1],
+                "versionCount": counts[2],
+                "metrics": _snapshot_metrics(),
+                "serverTime": utc_now_iso(),
+            },
+        )
+
+    @staticmethod
+    def _release_manifest(force: bool = False) -> dict[str, Any]:
+        try:
+            return resolve_latest_release_manifest(force_refresh=force)
+        except RuntimeError as exc:
+            raise RequestError(HTTPStatus.BAD_GATEWAY, str(exc)) from exc
+
+    def _handle_release_download(self, manifest_key: str, content_type: str) -> None:
+        asset_info = self._release_manifest().get(manifest_key)
+        if not isinstance(asset_info, dict) or not asset_info.get("name"):
+            raise RequestError(HTTPStatus.NOT_FOUND, "Requested platform release asset not found")
+        try:
+            cached_file = ensure_cached_release_asset(asset_info)
+        except Exception as exc:
+            raise RequestError(HTTPStatus.BAD_GATEWAY, f"Release asset download failed: {exc}") from exc
+
+        with cached_file.open("rb") as f:
+            self._response_started = True
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.send_header("Content-Disposition", f'attachment; filename="{cached_file.name}"')
+            if asset_info.get("sha256"):
+                self.send_header("X-PromptPanel-SHA256", str(asset_info["sha256"]))
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile, 65536)
+
+    def _send_envelope(
+        self,
+        status: int,
+        envelope: dict[str, Any],
+        namespace: str,
+        aead_key: bytes,
+        encrypt: bool,
+        stats: dict[str, int] | None = None,
+    ) -> None:
+        revision = envelope["revision"]
+        headers = {
+            "X-PromptPanel-Namespace": namespace[:12],
+            "X-PromptPanel-Revision": str(revision),
+            "ETag": f'"rev-{revision}"',
+        }
+        if stats is not None:
+            headers["X-PromptPanel-Merge-Stats"] = json.dumps(stats)
+        if encrypt:
+            envelope = encrypt_wire_envelope(envelope, aead_key)
+            if AESGCM is not None:
+                headers["X-PromptPanel-Cipher"] = "aes-256-gcm+gzip"
+        self._send_json(status, envelope, extra_headers=headers)
+
+    def _wants_wire_cipher(self) -> bool:
+        return "aes-256-gcm" in self.headers.get("X-PromptPanel-Cipher", "").lower()
+
+    def _handle_sync_get(self, query: dict[str, list[str]]) -> None:
+        namespace, aead_key = self._authenticate()
+        try:
+            since_rev: int | None = int(query.get("since_revision", [""])[0].strip())
+        except ValueError:
+            since_rev = None
+        _record_metric("syncGetTotal")
+
+        db_path = namespace_db_path(namespace)
+        if not db_path.exists():
+            # Reading never creates a tenant database; the first push does.
+            if not has_tenant_capacity():
+                raise RequestError(HTTPStatus.FORBIDDEN, "Tenant capacity limit reached")
+            envelope = build_envelope(0, [], [], [])
+            if since_rev == 0:
+                envelope["unchanged"] = True
+        else:
+            with sync_slot(), get_namespace_lock(namespace):
+                conn = init_namespace_db(db_path)
+                try:
+                    revision = get_sync_revision(conn)
+                    if since_rev == revision:
+                        envelope = build_envelope(revision, [], [], [])
+                        envelope["unchanged"] = True
+                    else:
+                        envelope = load_envelope_from_db(conn, aead_key=aead_key)
+                finally:
+                    conn.close()
+        self._send_envelope(HTTPStatus.OK, envelope, namespace, aead_key, self._wants_wire_cipher())
+
+    def _read_json_body(self) -> dict[str, Any]:
         try:
             content_length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            _record_metric("syncErrorsTotal")
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Malformed Content-Length header"})
-            return
-
+            raise RequestError(HTTPStatus.BAD_REQUEST, "Malformed Content-Length header") from None
         if content_length <= 0 or content_length > MAX_BODY_BYTES:
-            _record_metric("syncErrorsTotal")
-            self._send_json(
+            raise RequestError(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE if content_length > MAX_BODY_BYTES else HTTPStatus.BAD_REQUEST,
-                {"error": f"Invalid Content-Length (max {MAX_BODY_BYTES} bytes)"},
+                f"Invalid Content-Length (max {MAX_BODY_BYTES} bytes)",
             )
-            return
-
         try:
             raw_body = self.rfile.read(content_length)
         except OSError as exc:
-            _record_metric("syncErrorsTotal")
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Failed to read request body: {exc}"})
-            return
-
+            raise RequestError(HTTPStatus.BAD_REQUEST, f"Failed to read request body: {exc}") from exc
         if len(raw_body) != content_length:
-            _record_metric("syncErrorsTotal")
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Truncated request body"})
-            return
-
+            raise RequestError(HTTPStatus.BAD_REQUEST, "Truncated request body")
         if self.headers.get("Content-Encoding", "").lower() == "gzip":
-            try:
-                with gzip.GzipFile(fileobj=io.BytesIO(raw_body)) as gz_file:
-                    decompressed = gz_file.read(MAX_BODY_BYTES + 1)
-                if len(decompressed) > MAX_BODY_BYTES:
-                    _record_metric("syncErrorsTotal")
-                    self._send_json(
-                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                        {"error": f"Decompressed gzip payload exceeds max {MAX_BODY_BYTES} bytes"},
-                    )
-                    return
-                raw_body = decompressed
-            except Exception as exc:
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid gzip payload: {exc}"})
-                return
-
+            raw_body = _gunzip_bounded(raw_body)
         try:
-            raw_incoming = json.loads(raw_body.decode("utf-8"))
-        except Exception as exc:
-            _record_metric("syncErrorsTotal")
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid JSON payload: {exc}"})
-            return
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (ValueError, RecursionError) as exc:
+            raise RequestError(HTTPStatus.BAD_REQUEST, f"Invalid JSON payload: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise RequestError(HTTPStatus.BAD_REQUEST, "Sync envelope root must be a JSON object")
+        return payload
 
-        if not isinstance(raw_incoming, dict):
-            _record_metric("syncErrorsTotal")
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Sync envelope root must be a JSON object"})
-            return
-
+    def _expected_revision(self, incoming: dict[str, Any]) -> int | None:
+        raw = _get_field(incoming, "expectedRevision", "expected_revision")
+        if raw is None:
+            raw = (self.headers.get("If-Match") or "").strip().strip("\"'")
+            if raw.startswith("rev-"):
+                raw = raw[4:]
+        text = str(raw).strip()
+        if text in ("", "*"):
+            return None
         try:
-            incoming, was_wire_encrypted = decrypt_wire_envelope(raw_incoming, aead_key)
+            return int(text)
+        except ValueError:
+            raise RequestError(HTTPStatus.BAD_REQUEST, "Invalid expectedRevision / If-Match revision") from None
+
+    def _route_post(self, path: str, _query: dict[str, list[str]]) -> None:
+        if path not in SYNC_PATHS:
+            raise RequestError(HTTPStatus.NOT_FOUND, "Not found")
+        namespace, aead_key = self._authenticate()
+        raw_incoming = self._read_json_body()
+        try:
+            incoming, was_encrypted = decrypt_wire_envelope(raw_incoming, aead_key)
         except ValueError as exc:
-            _record_metric("syncErrorsTotal")
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-            return
-
-        raw_expected_rev = _get_field(incoming, "expectedRevision", "expected_revision")
-        if raw_expected_rev is None:
-            if_match_hdr = (self.headers.get("If-Match") or "").strip()
-            if if_match_hdr and if_match_hdr != "*":
-                cleaned_etag = if_match_hdr.strip('"').strip("'")
-                if cleaned_etag.startswith("rev-"):
-                    cleaned_etag = cleaned_etag[4:]
-                raw_expected_rev = cleaned_etag
-        expected_revision: int | None = None
-        if raw_expected_rev is not None and str(raw_expected_rev).strip() != "":
-            try:
-                expected_revision = int(str(raw_expected_rev).strip())
-            except ValueError:
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid expectedRevision / If-Match revision"})
-                return
-
-        strict_conflict = _safe_bool(_get_field(incoming, "strictConflict", "strict_conflict", False), False)
-        force_overwrite = _safe_bool(_get_field(incoming, "forceOverwrite", "force_overwrite", False), False)
-        wants_wire_cipher = was_wire_encrypted or ("aes-256-gcm" in self.headers.get("X-PromptPanel-Cipher", "").lower())
-
+            raise RequestError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        expected = self._expected_revision(incoming)
+        strict = _safe_bool(_get_field(incoming, "strictConflict", "strict_conflict"))
+        force = _safe_bool(_get_field(incoming, "forceOverwrite", "force_overwrite"))
+        encrypt = was_encrypted or self._wants_wire_cipher()
         _record_metric("syncPostTotal")
-        lock = get_namespace_lock(namespace)
-        conflict_envelope: dict[str, Any] | None = None
-        rebased = False
-        with lock:
-            db_path = DATA_DIR / "namespaces" / f"{namespace}.db"
-            if not _check_tenant_capacity(db_path):
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Tenant capacity limit reached"})
-                return
-            conn = init_namespace_db(db_path)
+
+        # Locks cover database work only. Responses are sent after release, so a slow client
+        # cannot stall other devices of the same namespace.
+        db_path = namespace_db_path(namespace)
+        stats: dict[str, int] | None = None
+        with sync_slot(), get_namespace_lock(namespace):
+            conn = open_tenant_db(db_path)
             try:
-                pre_rev = get_sync_revision(conn)
-                if (
-                    strict_conflict
-                    and not force_overwrite
-                    and expected_revision is not None
-                    and expected_revision != pre_rev
-                ):
-                    conflict_envelope = load_envelope_from_db(conn, aead_key=aead_key)
-                    conflict_envelope["conflict"] = True
-                    conflict_envelope["expectedRevision"] = expected_revision
-                    conflict_envelope["serverRevision"] = pre_rev
-                    conflict_envelope["serverTime"] = utc_now_iso()
-                    conflict_envelope["error"] = (
-                        f"Revision conflict: expected {expected_revision}, server is at {pre_rev}"
+                current = get_sync_revision(conn)
+                stale = expected is not None and expected != current
+                if stale and strict and not force:
+                    envelope = load_envelope_from_db(conn, aead_key=aead_key)
+                    envelope.update(
+                        conflict=True,
+                        expectedRevision=expected,
+                        error=f"Revision conflict: expected {expected}, server is at {current}",
                     )
                 else:
-                    if expected_revision is not None and expected_revision != pre_rev:
-                        rebased = True
-                    stats, merged_envelope = merge_envelope_into_db(
-                        conn,
-                        incoming,
-                        aead_key=aead_key,
-                        db_path=db_path,
-                        namespace=namespace,
-                    )
-                    if rebased:
-                        merged_envelope["rebased"] = True
-            except (ValueError, TypeError) as exc:
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            except Exception as exc:
-                _record_metric("syncErrorsTotal")
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Sync merge failed: {exc}"})
-                return
+                    try:
+                        stats, envelope = merge_envelope_into_db(
+                            conn, incoming, aead_key=aead_key, db_path=db_path, namespace=namespace
+                        )
+                    except (ValueError, TypeError) as exc:
+                        raise RequestError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+                    if stale:
+                        envelope["rebased"] = True
             finally:
                 conn.close()
+            if stats is not None:
+                try_rotate_backup(db_path, namespace)
 
-            if conflict_envelope is not None:
-                rev_str = str(conflict_envelope.get("serverRevision", 0))
-                conflict_payload = (
-                    encrypt_wire_envelope(conflict_envelope, aead_key)
-                    if wants_wire_cipher
-                    else conflict_envelope
-                )
-                conflict_hdrs = {
-                    "X-PromptPanel-Namespace": namespace[:12],
-                    "X-PromptPanel-Revision": rev_str,
-                    "ETag": f'"rev-{rev_str}"',
-                }
-                if wants_wire_cipher and AESGCM is not None:
-                    conflict_hdrs["X-PromptPanel-Cipher"] = "aes-256-gcm+gzip"
-                self._send_json(
-                    HTTPStatus.CONFLICT,
-                    conflict_payload,
-                    extra_headers=conflict_hdrs,
-                )
-                return
-
-            try:
-                rotate_namespace_backup(db_path, namespace)
-            except Exception:
-                pass
-
-        _record_metric("conflictsPreservedTotal", stats.get("conflictsPreserved", 0))
-        _record_metric(
-            "massDeletionsProtectedTotal",
-            stats.get("protectedEntries", 0) + stats.get("protectedProjects", 0),
-        )
-        new_rev = int(merged_envelope.get("revision", 0))
-        response_payload = encrypt_wire_envelope(merged_envelope, aead_key) if wants_wire_cipher else merged_envelope
-        extra_hdrs = {
-            "X-PromptPanel-Namespace": namespace[:12],
-            "X-PromptPanel-Revision": str(new_rev),
-            "ETag": f'"rev-{new_rev}"',
-            "X-PromptPanel-Merge-Stats": json.dumps(stats),
-        }
-        if wants_wire_cipher and AESGCM is not None:
-            extra_hdrs["X-PromptPanel-Cipher"] = "aes-256-gcm+gzip"
-
-        self._send_json(
-            HTTPStatus.OK,
-            response_payload,
-            extra_headers=extra_hdrs,
-        )
+        if stats is None:
+            self._send_envelope(HTTPStatus.CONFLICT, envelope, namespace, aead_key, encrypt)
+            return
+        _record_metric("conflictsPreservedTotal", stats["conflictsPreserved"])
+        _record_metric("massDeletionsProtectedTotal", stats["protectedEntries"] + stats["protectedProjects"])
+        self._send_envelope(HTTPStatus.OK, envelope, namespace, aead_key, encrypt, stats)
 
 
 class PromptPanelThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
-    daemon_threads = True
+    # Non-daemon threads let server_close() wait for in-flight requests on shutdown.
+    daemon_threads = False
+    request_queue_size = 64
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._connection_slots.acquire(blocking=False):
+            log_event("connection limit reached, dropping connection", level="warning")
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connection_slots.release()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         _, exc_val, _ = sys.exc_info()
         if isinstance(exc_val, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError)):
             client_host = client_address[0] if isinstance(client_address, tuple) and client_address else str(client_address)
-            record = {
-                "timestamp": utc_now_iso(),
-                "service": "promptpanel-sync-server",
-                "client": client_host,
-                "message": f"client disconnected: {type(exc_val).__name__}",
-            }
-            sys.stderr.write(json.dumps(record, ensure_ascii=False) + "\n")
+            log_event(f"client disconnected: {type(exc_val).__name__}", client=client_host)
             return
         super().handle_error(request, client_address)
 
 
 def main() -> None:
+    if AESGCM is None:
+        if not ALLOW_PLAINTEXT:
+            sys.stderr.write(
+                "FATAL: Python package 'cryptography' is missing, so data could not be encrypted.\n"
+                "Install it (apt install python3-cryptography, or pip install -r requirements.txt), "
+                "or set PP_SYNC_ALLOW_PLAINTEXT=1 to accept plaintext storage.\n"
+            )
+            sys.exit(1)
+        log_event("running without encryption because PP_SYNC_ALLOW_PLAINTEXT is set", level="warning")
+    os.umask(0o077)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     (DATA_DIR / "namespaces").mkdir(parents=True, exist_ok=True)
     (DATA_DIR / "backups").mkdir(parents=True, exist_ok=True)
