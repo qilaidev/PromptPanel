@@ -1385,17 +1385,18 @@ final class CloudSyncService: @unchecked Sendable {
             if !data.isEmpty, Self.looksLikeHTMLPayload(data) {
                 throw CloudSyncError.invalidPayload("远端返回了网页而非健康检查 JSON（请检查同步地址或反向代理路径）")
             }
-            let parsedObject = data.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
-            guard let json = parsedObject else {
-                throw CloudSyncError.invalidPayload("远端未返回有效的 JSON 响应，请检查同步服务地址")
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let authenticated = json["authenticated"] as? Bool else {
+                throw CloudSyncError.invalidPayload("远端未返回有效的健康检查结果，请检查同步服务地址")
             }
-            let authenticated = (json["authenticated"] as? Bool) ?? !apiKey.isEmpty
             let namespace = json["namespace"] as? String
             let pCount = (json["projectCount"] as? Int) ?? 0
             let eCount = (json["entryCount"] as? Int) ?? 0
             let vCount = (json["versionCount"] as? Int) ?? 0
-            let nsLabel = namespace.map { "空间 \($0)" } ?? (authenticated ? "已鉴权" : "未提供 Token")
-            let summary = "连接正常 · \(latencyMs) ms · \(nsLabel)（云端 \(pCount) 组 / \(eCount) 条 / \(vCount) 版）"
+            let nsLabel = namespace.map { "空间 \($0)" } ?? "已鉴权"
+            let summary = authenticated
+                ? "连接正常 · \(latencyMs) ms · \(nsLabel)（云端 \(pCount) 组 / \(eCount) 条 / \(vCount) 版）"
+                : "服务可达 · \(latencyMs) ms · " + (apiKey.isEmpty ? "未提供 Token" : "访问令牌未通过鉴权")
 
             return CloudSyncHealthReport(
                 isReachable: true,

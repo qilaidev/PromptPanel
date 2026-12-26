@@ -2047,12 +2047,25 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func setCloudSyncEnabled(_ isEnabled: Bool) {
+        guard !isEnabled || !hasUnsavedCloudSyncConfig else {
+            bannerMessage = "请先保存同步配置，再开启自动同步。"
+            return
+        }
+        do {
+            try settingsRepository.setCloudSyncEnabled(isEnabled)
+        } catch {
+            bannerMessage = "保存自动同步开关失败，请重试。"
+            return
+        }
         cloudSyncEnabled = isEnabled
+        if !isEnabled {
+            pendingAutoCloudSyncWorkItem?.cancel()
+            pendingAutoCloudSyncWorkItem = nil
+        }
         if isEnabled, !isCloudSyncSecretAccessDenied {
             isSyncAuthPaused = false
             lastSyncErrorMessage = nil
         }
-        saveCloudSyncSettings(showBanner: true)
         updateAutoCloudSyncPollTimer()
         recomputeSyncBadgeState()
         if isEnabled, !isCloudSyncSecretAccessDenied {
@@ -2060,19 +2073,30 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func saveCloudSyncSettings(showBanner: Bool = true) {
+    @discardableResult
+    func saveCloudSyncSettings(showBanner: Bool = true) -> Bool {
         let configChanged = hasUnsavedCloudSyncConfig
         let trimmedApiKey = cloudSyncApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isCloudSyncSecretAccessDenied && trimmedApiKey.isEmpty && cloudSyncEndpoint != savedCloudSyncEndpoint {
+            bannerMessage = "无法读取原访问令牌，请重新填写令牌后再更换同步地址。"
+            return false
+        }
         do {
-            try settingsRepository.setCloudSyncEnabled(cloudSyncEnabled)
-            try settingsRepository.setCloudSyncEndpoint(cloudSyncEndpoint)
-            // Never wipe a Keychain-locked legacy credential when the user saves unrelated
-            // settings (e.g. toggling auto-sync or editing the URL) while the field appears blank.
-            if !(isCloudSyncSecretAccessDenied && trimmedApiKey.isEmpty) {
-                try settingsRepository.setCloudSyncApiKey(trimmedApiKey)
-                if !trimmedApiKey.isEmpty {
-                    isCloudSyncSecretAccessDenied = false
-                }
+            let replaceKey = trimmedApiKey != savedCloudSyncApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            try settingsRepository.saveCloudSyncConfiguration(
+                enabled: cloudSyncEnabled,
+                endpoint: cloudSyncEndpoint,
+                replacingApiKey: replaceKey ? trimmedApiKey : nil
+            )
+            if replaceKey, !trimmedApiKey.isEmpty {
+                isCloudSyncSecretAccessDenied = false
+            }
+            if configChanged {
+                pendingAutoCloudSyncWorkItem?.cancel()
+                pendingAutoCloudSyncWorkItem = nil
+                activeConnectionTestTask?.cancel()
+                cloudSyncConnectionHealthy = nil
+                cloudSyncConnectionStatus = "未检测"
             }
             savedCloudSyncEndpoint = cloudSyncEndpoint
             savedCloudSyncApiKey = cloudSyncApiKey
@@ -2099,11 +2123,11 @@ final class MainWindowViewModel: ObservableObject {
                     triggerOpportunisticCloudSyncIfNeeded(force: true)
                 }
             }
+            return true
         } catch {
             PPLogger.app.error("Failed to save cloud sync settings: \(error.localizedDescription)")
-            if showBanner {
-                bannerMessage = "保存云端同步配置失败，请重试。"
-            }
+            bannerMessage = "保存云端同步配置失败，请重试。"
+            return false
         }
     }
 
@@ -2150,7 +2174,10 @@ final class MainWindowViewModel: ObservableObject {
             bannerMessage = "请先填写同步地址后再打开手机扫码配对。"
             return
         }
-        saveCloudSyncSettings(showBanner: false)
+        guard !hasUnsavedCloudSyncConfig else {
+            bannerMessage = "请先保存同步配置，再扫码配对。"
+            return
+        }
         isShowingMobilePairingQR = true
     }
 
@@ -2161,21 +2188,23 @@ final class MainWindowViewModel: ObservableObject {
             .prefix(28)
         let token = "pp_live_\(randomPart)"
         cloudSyncApiKey = token
-        saveCloudSyncSettings(showBanner: false)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(token, forType: .string)
-        bannerMessage = "已生成 Token 并复制到剪贴板。"
+        bannerMessage = "已生成令牌并复制到剪贴板，保存配置后生效。"
     }
 
     func copyMobileSyncBundleToClipboard() {
-        saveCloudSyncSettings(showBanner: false)
+        guard !hasUnsavedCloudSyncConfig else {
+            bannerMessage = "请先保存同步配置，再复制手机配置。"
+            return
+        }
         guard let text = makeMobileSyncBundleJSON(pretty: true) else {
             bannerMessage = "请先填写同步地址后再复制手机端配置。"
             return
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        bannerMessage = "已复制手机配对配置，可在手机端「设置 → 粘贴剪贴板配置」一键生效。"
+        bannerMessage = "已复制手机配对配置，请在手机端选择「设置 → 云端同步 → 粘贴配置」。"
     }
 
     func copyOpenSourceDeployCommand() {
@@ -2200,17 +2229,33 @@ final class MainWindowViewModel: ObservableObject {
             recomputeSyncBadgeState()
             return
         }
-        isSyncAuthPaused = false
-        lastSyncErrorMessage = nil
-        saveCloudSyncSettings()
-        let endpoint = cloudSyncEndpoint
-        let apiKey = cloudSyncApiKey
-        cloudSyncConnectionStatus = "正在检测连接…"
+        let endpoint = cloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = trimmedApiKey
+        let testingDraft = hasUnsavedCloudSyncConfig
+        if testingDraft, CloudSyncService.isHTTPEndpoint(endpoint), !apiKey.isEmpty,
+           apiKey == savedCloudSyncApiKey.trimmingCharacters(in: .whitespacesAndNewlines) {
+            let saved = URL(string: savedCloudSyncEndpoint.trimmingCharacters(in: .whitespacesAndNewlines))
+            let draft = URL(string: endpoint)
+            guard let saved, let draft, saved.scheme?.lowercased() == draft.scheme?.lowercased(),
+                  saved.host?.lowercased() == draft.host?.lowercased(), saved.port == draft.port else {
+                bannerMessage = "服务地址已更换，请填写新令牌，或核对并保存配置后再测试。"
+                return
+            }
+        }
+        if testingDraft {
+            bannerMessage = "正在测试未保存的同步配置…"
+        } else {
+            cloudSyncConnectionStatus = "正在检测连接…"
+        }
         activeConnectionTestTask?.cancel()
         activeConnectionTestTask = Task { @MainActor [weak self] in
             do {
                 let report = try await cloudSyncService.testConnection(endpoint: endpoint, apiKey: apiKey)
                 guard let self, !Task.isCancelled else { return }
+                if testingDraft {
+                    self.bannerMessage = "未保存的配置：\(report.summaryText)"
+                    return
+                }
                 let ok = report.isReachable && report.authenticated
                 self.cloudSyncConnectionHealthy = ok
                 self.cloudSyncConnectionStatus = report.summaryText
@@ -2229,6 +2274,10 @@ final class MainWindowViewModel: ObservableObject {
                 return
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                if testingDraft {
+                    self.bannerMessage = "未保存的配置测试失败：\(error.localizedDescription)"
+                    return
+                }
                 self.cloudSyncConnectionHealthy = false
                 self.lastSyncErrorMessage = error.localizedDescription
                 if Self.isAuthenticationError(error) {
@@ -2255,7 +2304,11 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func syncCloudNow(mode: CloudSyncActionMode = .smartBidirectional) {
+    func syncCloudNow(mode: CloudSyncActionMode = .smartBidirectional, saveDraft: Bool = false) {
+        guard !hasUnsavedCloudSyncConfig || saveDraft else {
+            bannerMessage = "有未保存的同步配置，请先在「云端同步」中确认。"
+            return
+        }
         guard let cloudSyncService else {
             bannerMessage = "云端同步服务未初始化。"
             return
@@ -2281,11 +2334,11 @@ final class MainWindowViewModel: ObservableObject {
             recomputeSyncBadgeState()
             return
         }
+        if hasUnsavedCloudSyncConfig, !saveCloudSyncSettings(showBanner: false) { return }
         isSyncAuthPaused = false
         lastSyncErrorMessage = nil
-        saveCloudSyncSettings(showBanner: false)
-        let endpoint = cloudSyncEndpoint
-        let apiKey = cloudSyncApiKey
+        let endpoint = savedCloudSyncEndpoint
+        let apiKey = savedCloudSyncApiKey
         let label: String = {
             switch mode {
             case .smartBidirectional: return "正在执行云端双向同步…"
@@ -2463,7 +2516,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     private func performSilentCloudSync(cloudSyncService: CloudSyncService, endpoint: String, apiKey: String) {
-        guard activeMaintenanceTask == nil, !isCloudSyncInFlight, !isSyncAuthPaused else { return }
+        guard cloudSyncEnabled, activeMaintenanceTask == nil, !isCloudSyncInFlight, !isSyncAuthPaused else { return }
         isCloudSyncInFlight = true
         lastOpportunisticCloudSyncAt = Date()
         activeCloudSyncTask = Task { @MainActor [weak self] in

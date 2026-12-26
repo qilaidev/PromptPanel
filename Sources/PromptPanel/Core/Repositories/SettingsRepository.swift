@@ -620,6 +620,22 @@ final class SettingsRepository: @unchecked Sendable {
         try set(Constants.SettingsKey.cloudSyncEndpoint, value: endpoint.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// A nil key keeps the stored credential. A failed secret write must roll back the new endpoint too.
+    func saveCloudSyncConfiguration(enabled: Bool, endpoint: String, replacingApiKey apiKey: String?) throws {
+        let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        try dbQueue.write { db in
+            try Self.persist(Constants.SettingsKey.cloudSyncEnabled, value: enabled ? "1" : "0", in: db)
+            try Self.persist(Constants.SettingsKey.cloudSyncEndpoint, value: address, in: db)
+            guard let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            try Self.persist(Constants.SettingsKey.cloudSyncApiKey, value: key.isEmpty ? "" : Self.keychainStoredMarker, in: db)
+            if key.isEmpty {
+                try secretStore.deleteSecret()
+            } else {
+                try secretStore.saveSecret(key)
+            }
+        }
+    }
+
     func getCloudSyncApiKeyStatus() throws -> CloudSyncSecretLoadStatus {
         guard let stored = try get(Constants.SettingsKey.cloudSyncApiKey), !stored.isEmpty else {
             return .missing

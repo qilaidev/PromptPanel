@@ -429,7 +429,7 @@ public enum CoreTestSuite {
                     == "http://localhost:18787/v1/update"
             )
             try check(
-                UpdaterService.resolvedUpdateURL(fromSyncEndpoint: "http://192.168.1.10:18787/", forceRefresh: false) == nil,
+                UpdaterService.resolvedUpdateURL(fromSyncEndpoint: "http://192.0.2.10:18787/", forceRefresh: false) == nil,
                 "Non-loopback cleartext HTTP update URL must be rejected"
             )
             try check(UpdaterService.resolvedUpdateURL(fromSyncEndpoint: "/tmp/local-sync.json") == nil)
@@ -1196,12 +1196,12 @@ public enum CoreTestSuite {
                 try check(CloudSyncService.isAllowedRemoteHTTPURL(URL(string: "https://sync.example.com/v1/sync")!))
                 try check(CloudSyncService.isAllowedRemoteHTTPURL(URL(string: "http://127.0.0.1:18787/v1/sync")!))
                 try check(CloudSyncService.isAllowedRemoteHTTPURL(URL(string: "http://localhost:18787/v1/sync")!))
-                try check(!CloudSyncService.isAllowedRemoteHTTPURL(URL(string: "http://192.168.1.10:18787/v1/sync")!))
+                try check(!CloudSyncService.isAllowedRemoteHTTPURL(URL(string: "http://192.0.2.10:18787/v1/sync")!))
                 try check(!CloudSyncService.isAllowedRemoteHTTPURL(URL(string: "http://sync.example.com/v1/sync")!))
 
                 var rejectedCleartextSync = false
                 do {
-                    _ = try await macSyncService.syncNow(endpoint: "http://192.168.1.10:18787/v1/sync", apiKey: "")
+                    _ = try await macSyncService.syncNow(endpoint: "http://192.0.2.10:18787/v1/sync", apiKey: "")
                 } catch let error as CloudSyncError {
                     if case .invalidEndpoint = error {
                         rejectedCleartextSync = true
@@ -1870,6 +1870,7 @@ public enum CoreTestSuite {
                 permissionService: PermissionService(),
                 loginItemService: LoginItemService(),
                 storageMaintenanceService: maintenance,
+                cloudSyncService: CloudSyncService(dbQueue: manager.dbQueue),
                 updaterService: UpdaterService(),
                 launchRecoveryReport: nil
             )
@@ -1920,15 +1921,35 @@ public enum CoreTestSuite {
             viewModel.entryDraft = nil
             viewModel.entryKindFilter = nil
 
+            // Testing a draft must not replace the saved target or enable uploads.
+            let draftURL = dbURL.deletingLastPathComponent().appendingPathComponent("draft-sync.json")
+            viewModel.cloudSyncEndpoint = draftURL.path
+            viewModel.testCloudSyncConnection()
+            await waitUntilAsync { viewModel.bannerMessage?.contains("draft-sync.json") == true }
+            try check(viewModel.bannerMessage?.contains("draft-sync.json") == true)
+            try check(viewModel.hasUnsavedCloudSyncConfig && viewModel.savedCloudSyncEndpoint.isEmpty)
+            try check(try settingsRepo.getCloudSyncEndpoint().isEmpty)
+            try check(!FileManager.default.fileExists(atPath: draftURL.path))
+            viewModel.setCloudSyncEnabled(true)
+            try check(!viewModel.cloudSyncEnabled)
+            viewModel.syncCloudNow()
+            try check(viewModel.savedCloudSyncEndpoint.isEmpty, "Header sync must not save a draft")
             viewModel.cloudSyncEndpoint = "http://127.0.0.1:8787/v1/sync"
             try check(viewModel.mobileSyncEndpointWarning != nil, "Loopback endpoint must warn when pairing mobile")
             viewModel.cloudSyncEndpoint = "https://sync.example.com/v1/sync"
-            viewModel.cloudSyncApiKey = "pp_live_pairing_secret_2026"
+            let pairingKey = UUID().uuidString
+            viewModel.cloudSyncApiKey = pairingKey
             let bundleJSON = try unwrap(viewModel.makeMobileSyncBundleJSON())
             try check(viewModel.mobileSyncEndpointWarning == nil)
             try check(bundleJSON.contains("\"endpoint\":\"https://sync.example.com/v1/sync\"") || bundleJSON.contains("\"endpoint\":\"https:\\/\\/sync.example.com\\/v1\\/sync\""))
-            try check(bundleJSON.contains("pp_live_pairing_secret_2026"))
+            try check(bundleJSON.contains(pairingKey))
             try check(bundleJSON.contains("\"autoSync\":true"))
+            try check(viewModel.saveCloudSyncSettings(showBanner: false))
+            viewModel.cloudSyncEndpoint = "https://other.example/v1/sync"
+            viewModel.testCloudSyncConnection()
+            try check(viewModel.bannerMessage?.contains("服务地址已更换") == true)
+            try check(try settingsRepo.getCloudSyncEndpoint() == "https://sync.example.com/v1/sync")
+            viewModel.cloudSyncEndpoint = viewModel.savedCloudSyncEndpoint
 
             // 3. Completed entries sink below unfinished entries in MainWindowViewModel + hideCompletedEntries + clearCompletedEntriesInVisibleScope
             viewModel.togglePin(createdTodo) // Pin the todo, then mark it completed -> must STILL sink below unfinished entries!
@@ -2379,6 +2400,12 @@ public enum CoreTestSuite {
                 recordedRequests.append((method: method, url: url.absoluteString, body: bodyData))
 
                 let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                if url.path == "/v1/health" {
+                    return (response, Data(#"{"authenticated":false}"#.utf8))
+                }
+                if url.path == "/wrong/v1/health" {
+                    return (response, Data("{}".utf8))
+                }
                 if method == "GET" {
                     let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
                     let sinceRev = comps?.queryItems?.first(where: { $0.name == "since_revision" })?.value.flatMap(Int.init)
@@ -2405,6 +2432,16 @@ public enum CoreTestSuite {
 
             let endpoint = "https://sync.example.com/v1/sync"
             let token = "test-sync-token-123456"
+
+            // The server returns HTTP 200 even when a supplied token is rejected.
+            let health = try await syncService.testConnection(endpoint: endpoint, apiKey: token)
+            try check(health.isReachable && !health.authenticated && health.summaryText.contains("未通过鉴权"))
+            do {
+                _ = try await syncService.testConnection(endpoint: "https://sync.example.com/wrong/v1/sync", apiKey: token)
+                try check(false, "An unrelated JSON response cannot establish authentication")
+            } catch CloudSyncError.invalidPayload { }
+            try check(recordedRequests.map(\.method) == ["GET", "GET"])
+            recordedRequests.removeAll()
 
             // 1. Initial sync: full GET + POST
             _ = try await syncService.syncNow(endpoint: endpoint, apiKey: token)
@@ -3876,6 +3913,7 @@ extension CoreTestSuite {
 
     private final class StubAccessDeniedSecretStore: CloudSyncSecretStoring, @unchecked Sendable {
         var deleteCallCount = 0
+        var rejectWrites = false
         var savedSecrets: [String] = []
         var status: CloudSyncSecretLoadStatus
 
@@ -3893,6 +3931,7 @@ extension CoreTestSuite {
         }
 
         func saveSecret(_ secret: String) throws {
+            if rejectWrites { throw CocoaError(.fileWriteNoPermission) }
             savedSecrets.append(secret)
             status = .loaded(secret)
         }
@@ -3980,15 +4019,26 @@ extension CoreTestSuite {
             vm.saveCloudSyncSettings(showBanner: false)
             try check(lockedStore.deleteCallCount == 0, "Saving settings while secret is accessDenied must never delete the stored credential")
             try check(try settingsRepo.get(Constants.SettingsKey.cloudSyncApiKey) == SettingsRepository.keychainStoredMarker)
+            vm.cloudSyncEndpoint = "https://other.example/v1/sync"
+            try check(!vm.saveCloudSyncSettings(showBanner: false))
+            try check(try settingsRepo.getCloudSyncEndpoint() == "https://sync.example.com/v1/sync")
+            lockedStore.rejectWrites = true
+            let replacementKey = UUID().uuidString
+            vm.cloudSyncApiKey = replacementKey
+            try check(!vm.saveCloudSyncSettings(showBanner: false))
+            try check(vm.isCloudSyncSecretAccessDenied)
+            try check(try settingsRepo.getCloudSyncEndpoint() == "https://sync.example.com/v1/sync")
+            try check(try settingsRepo.getCloudSyncApiKeyStatus() == .accessDenied)
+            vm.cloudSyncEndpoint = vm.savedCloudSyncEndpoint
 
             // Entering a new token clears the accessDenied guard and saves into the secret store.
-            vm.cloudSyncApiKey = "pp_live_recovered_token_2026_99"
-            vm.saveCloudSyncSettings(showBanner: false)
+            lockedStore.rejectWrites = false
+            try check(vm.saveCloudSyncSettings(showBanner: false))
             try check(!vm.isCloudSyncSecretAccessDenied)
-            try check(lockedStore.savedSecrets.last == "pp_live_recovered_token_2026_99")
+            try check(lockedStore.savedSecrets.last == replacementKey)
 
             // Cleartext non-loopback HTTP endpoint must immediately surface client-side validation error.
-            vm.cloudSyncEndpoint = "http://192.168.1.9:18787/v1/sync"
+            vm.cloudSyncEndpoint = "http://192.0.2.9:18787/v1/sync"
             try check(vm.cloudSyncEndpointValidationError != nil)
             vm.cloudSyncEndpoint = "https://sync.example.com/promptpanel-sync/v1/sync"
             try check(vm.cloudSyncEndpointValidationError == nil)
