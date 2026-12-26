@@ -19,15 +19,25 @@ DerivedData/
 
 # Local app data / logs
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite*
 
 # Python
 __pycache__/
 *.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+node_modules/
 
 # Android signing keys & secrets
 *.keystore
 *.jks
+*.p12
+*.pfx
+keystore.pass
 *.idsig
 .env*
 !.env.example

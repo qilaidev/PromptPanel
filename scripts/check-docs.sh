@@ -320,12 +320,11 @@ stale_scan_files=(
 )
 
 stale_pattern='promptpanel\.sqlite|四个迁移|五个迁移|v1 到 v5|Option Space|⌥Space|缺少 xctest.*测试已执行|/Users/[A-Za-z0-9._-]+|Linux 容器运行产品 \| 支持|普通服务器运行产品 \| 支持'
-if grep -n -E "$stale_pattern" "${stale_scan_files[@]}" >/tmp/promptpanel-docs-stale.$$ 2>/dev/null; then
-    cat /tmp/promptpanel-docs-stale.$$ >&2
-    rm -f /tmp/promptpanel-docs-stale.$$
+if grep -n -E "$stale_pattern" "${stale_scan_files[@]}" >&2; then
     fail "Stale documentation terms found"
+elif [[ $? -ne 1 ]]; then
+    fail "Could not scan documentation for stale terms"
 fi
-rm -f /tmp/promptpanel-docs-stale.$$
 
 info "Checking local Markdown links"
 check_markdown_links
