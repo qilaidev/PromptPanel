@@ -188,7 +188,7 @@ Las GitHub Releases actualmente solo incluyen notas de versión de código/docum
 ### Configuración de la primera ejecución
 
 1. **Concede el permiso de Accessibility** cuando se te solicite. macOS lo usa para permitir las pulsaciones de teclado sintéticas `⌘V`. Sin él, PromptPanel sigue copiando al portapapeles de forma fiable; simplemente pegas manualmente.
-2. **Configura tu atajo** en `设置 → 偏好 → 快捷键 → 呼出面板`. El valor por defecto actual es `⌥2`; elige otro atajo si entra en conflicto con tu configuración.
+2. **Configura tu atajo** en `设置 → 快捷键 → 呼出快捷面板`. El valor por defecto actual es `⌥2`; elige otro atajo si entra en conflicto con tu configuración.
 3. **Crea un proyecto** o empieza a añadir entradas a `Universal`.
 
 ## Inicio rápido
@@ -222,9 +222,9 @@ Puedes cambiar el proyecto activo desde dentro del panel sin abrir la ventana pr
 
 | Ajuste | Dónde | Notas |
 |---|---|---|
-| Atajo global | `设置 → 偏好 → 快捷键 → 呼出面板` | Un único atajo. Comportamiento de alternancia: la misma tecla lo descarta |
-| Tema | `设置 → 偏好 → 外观 → 主题` | Claro / oscuro / seguir al sistema |
-| Inicio al abrir sesión | `设置 → 偏好 → 权限与启动` | Usa `SMAppService` |
+| Atajo global | `设置 → 快捷键 → 呼出快捷面板` | Hasta tres atajos por acción. Pulsa el mismo atajo para cerrar el panel. |
+| Tema | `设置 → 通用 → 主题` | Claro / oscuro / seguir al sistema |
+| Inicio al abrir sesión | `设置 → 通用 → 登录时启动` | Usa `SMAppService` |
 | Canal de actualización | GitHub Releases (manual) | Sparkle 2 está integrado pero desactivado hasta que se aloje un appcast firmado; suscríbete a las notificaciones de versiones y reemplaza el `.app` |
 | Ubicación de la base de datos | `~/Library/Application Support/PromptPanel/promptpanel.db` | SQLite de un único archivo, fácil de respaldar |
 | Registros | `~/Library/Logs/PromptPanel/` | Se inspeccionan mediante el "Runtime Health" de la ventana principal |
@@ -394,7 +394,7 @@ Abre un issue: <https://github.com/qilaidev/PromptPanel/issues>. Por favor, usa 
 
 ### ¿Cómo importo mis prompts existentes desde otra herramienta?
 
-Usa `Settings → Maintenance → Import JSON` para transferencias completas de bibliotecas de PromptPanel, o `Import MD` para colecciones de prompts en Markdown. Las importaciones crean automáticamente antes una copia de seguridad local de la base de datos. `Export JSON` es lo mejor para una migración sin pérdidas; `Export MD` es lo mejor para compartir de forma revisable.
+Usa `Settings → Backup & Maintenance → Import JSON` para transferencias completas de bibliotecas de PromptPanel, o `Import MD` para colecciones de prompts en Markdown. Las importaciones crean automáticamente antes una copia de seguridad local de la base de datos. `Export JSON` es lo mejor para una migración sin pérdidas; `Export MD` es lo mejor para compartir de forma revisable.
 
 ## Contribuir
 

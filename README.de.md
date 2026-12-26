@@ -189,7 +189,7 @@ GitHub Releases enthalten derzeit nur Quellcode-/Dokumentations-Release-Notes; e
 ### Einrichtung beim ersten Start
 
 1. **Erteile die Accessibility-Berechtigung**, wenn du dazu aufgefordert wirst. macOS nutzt sie, um synthetische `⌘V`-Tastenanschläge zuzulassen. Ohne sie kopiert PromptPanel weiterhin zuverlässig in die Zwischenablage; du fügst dann nur manuell ein.
-2. **Lege dein Tastenkürzel** unter `设置 → 偏好 → 快捷键 → 呼出面板` fest. Der aktuelle Standard ist `⌥2`; wähle ein anderes Kürzel, falls es mit deinem Setup kollidiert.
+2. **Lege dein Tastenkürzel** unter `设置 → 快捷键 → 呼出快捷面板` fest. Der aktuelle Standard ist `⌥2`; wähle ein anderes Kürzel, falls es mit deinem Setup kollidiert.
 3. **Erstelle ein Projekt** oder beginne, Einträge zu `Universal` hinzuzufügen.
 
 ## Schnellstart
@@ -223,9 +223,9 @@ Du kannst das aktive Projekt direkt im Panel wechseln, ohne das Hauptfenster zu 
 
 | Einstellung | Ort | Hinweise |
 |---|---|---|
-| Globales Tastenkürzel | `设置 → 偏好 → 快捷键 → 呼出面板` | Ein Kürzel. Umschaltverhalten: dieselbe Taste schließt |
-| Theme | `设置 → 偏好 → 外观 → 主题` | Hell / Dunkel / System folgen |
-| Start bei der Anmeldung | `设置 → 偏好 → 权限与启动` | Nutzt `SMAppService` |
+| Globales Tastenkürzel | `设置 → 快捷键 → 呼出快捷面板` | Bis zu drei Kürzel pro Aktion. Dasselbe Kürzel schließt das Panel wieder. |
+| Theme | `设置 → 通用 → 主题` | Hell / Dunkel / System folgen |
+| Start bei der Anmeldung | `设置 → 通用 → 登录时启动` | Nutzt `SMAppService` |
 | Update-Kanal | GitHub Releases (manuell) | Sparkle 2 ist eingebaut, aber deaktiviert, bis ein signierter Appcast gehostet wird; abonniere Release-Benachrichtigungen und ersetze die `.app` |
 | Datenbank-Speicherort | `~/Library/Application Support/PromptPanel/promptpanel.db` | Einzeldatei-SQLite, einfach zu sichern |
 | Logs | `~/Library/Logs/PromptPanel/` | Über „Runtime Health" im Hauptfenster einsehbar |
@@ -395,7 +395,7 @@ Die heißesten Pfade in diesem Produkt (Timing des globalen Tastenkürzels, Foku
 
 ### Wie importiere ich meine bestehenden Prompts aus einem anderen Tool?
 
-Nutze `Settings → Maintenance → Import JSON` für vollständige PromptPanel-Bibliotheks-Übertragungen oder `Import MD` für Markdown-Prompt-Sammlungen. Importe erstellen zuerst automatisch ein lokales Datenbank-Backup. `Export JSON` eignet sich am besten für verlustfreie Migration; `Export MD` eignet sich am besten für nachvollziehbares Teilen.
+Nutze `Settings → Backup & Maintenance → Import JSON` für vollständige PromptPanel-Bibliotheks-Übertragungen oder `Import MD` für Markdown-Prompt-Sammlungen. Importe erstellen zuerst automatisch ein lokales Datenbank-Backup. `Export JSON` eignet sich am besten für verlustfreie Migration; `Export MD` eignet sich am besten für nachvollziehbares Teilen.
 
 ## Mitwirken
 

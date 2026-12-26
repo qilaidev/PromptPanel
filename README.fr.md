@@ -189,7 +189,7 @@ Les GitHub Releases ne contiennent actuellement que des notes de version portant
 ### Configuration au premier lancement
 
 1. **Accordez la permission Accessibility** lorsque la demande apparaît. macOS s'en sert pour autoriser les frappes synthétiques `⌘V`. Sans elle, PromptPanel copie tout de même de façon fiable dans le presse-papiers ; il vous suffit de coller manuellement.
-2. **Définissez votre raccourci** dans `设置 → 偏好 → 快捷键 → 呼出面板`. La valeur par défaut actuelle est `⌥2` ; choisissez un autre raccourci s'il entre en conflit avec votre configuration.
+2. **Définissez votre raccourci** dans `设置 → 快捷键 → 呼出快捷面板`. La valeur par défaut actuelle est `⌥2` ; choisissez un autre raccourci s'il entre en conflit avec votre configuration.
 3. **Créez un projet** ou commencez à ajouter des entrées à `Universal`.
 
 ## Démarrage rapide
@@ -223,9 +223,9 @@ Vous pouvez changer de projet actif depuis l'intérieur du panneau sans ouvrir l
 
 | Réglage | Emplacement | Notes |
 |---|---|---|
-| Raccourci global | `设置 → 偏好 → 快捷键 → 呼出面板` | Un seul raccourci. Comportement de bascule : la même touche ferme |
-| Thème | `设置 → 偏好 → 外观 → 主题` | Clair / sombre / suivre le système |
-| Lancement à l'ouverture de session | `设置 → 偏好 → 权限与启动` | Utilise `SMAppService` |
+| Raccourci global | `设置 → 快捷键 → 呼出快捷面板` | Jusqu’à trois raccourcis par action. Répétez le raccourci pour fermer le panneau. |
+| Thème | `设置 → 通用 → 主题` | Clair / sombre / suivre le système |
+| Lancement à l'ouverture de session | `设置 → 通用 → 登录时启动` | Utilise `SMAppService` |
 | Canal de mise à jour | GitHub Releases (manuel) | Sparkle 2 est intégré mais désactivé tant qu'un appcast signé n'est pas hébergé ; abonnez-vous aux notifications de version et remplacez le `.app` |
 | Emplacement de la base de données | `~/Library/Application Support/PromptPanel/promptpanel.db` | SQLite mono-fichier, facile à sauvegarder |
 | Journaux | `~/Library/Logs/PromptPanel/` | Inspectés via la « Runtime Health » de la fenêtre principale |
@@ -395,7 +395,7 @@ Ouvrez une issue : <https://github.com/qilaidev/PromptPanel/issues>. Merci d'uti
 
 ### Comment importer mes prompts existants depuis un autre outil ?
 
-Utilisez `Settings → Maintenance → Import JSON` pour les transferts complets de bibliothèque PromptPanel, ou `Import MD` pour les collections de prompts en Markdown. Les imports créent automatiquement d'abord une sauvegarde locale de la base de données. `Export JSON` est idéal pour une migration sans perte ; `Export MD` est idéal pour un partage relisible.
+Utilisez `Settings → Backup & Maintenance → Import JSON` pour les transferts complets de bibliothèque PromptPanel, ou `Import MD` pour les collections de prompts en Markdown. Les imports créent automatiquement d'abord une sauvegarde locale de la base de données. `Export JSON` est idéal pour une migration sans perte ; `Export MD` est idéal pour un partage relisible.
 
 ## Contribuer
 

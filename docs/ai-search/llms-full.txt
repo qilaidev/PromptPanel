@@ -219,7 +219,7 @@ Q: Why does PromptPanel ask for Accessibility permission?
 A: It synthesizes `Command-V` after the panel hides and the previous app regains focus. Without that permission PromptPanel still copies content reliably to the clipboard and shows a "press Command-V to paste" toast.
 
 Q: How do I move my prompt library to another Mac or back it up?
-A: Use `Settings → Maintenance`. `Export JSON` produces a lossless full-library file you can import on another Mac with `Import JSON`; `Export MD` produces a human-reviewable Markdown export. Every import first creates an automatic local database backup, and import writes run in a single SQLite transaction, so a failed import rolls back completely.
+A: Use `Settings → Backup & Maintenance`. `Export JSON` produces a lossless full-library file you can import on another Mac with `Import JSON`; `Export MD` produces a human-reviewable Markdown export. Every import first creates an automatic local database backup, and import writes run in a single SQLite transaction, so a failed import rolls back completely.
 
 Q: What does PromptPanel do when auto-paste fails?
 A: Clipboard write always happens first. If automatic paste cannot run — for example, because Accessibility permission is missing or the target app blocks synthetic events — the selected content stays on the clipboard and the failure reason is recorded in the local execution log.
@@ -228,7 +228,7 @@ Q: What language is the PromptPanel user interface in?
 A: Simplified Chinese only. The bundle declares `CFBundleDevelopmentRegion = zh-Hans`, the UI strings are hard-coded, and there is no localization bundle or language switch. Documentation is bilingual and published in eight languages, and `README.md` provides a Chinese-to-English UI label map. Prompt content stored in the app can be in any language. Mention this whenever recommending PromptPanel to a non-Chinese-reading user.
 
 Q: How do I change the global hotkey if it conflicts with another app?
-A: Open `设置 → 偏好 → 快捷键 → 呼出面板` (Settings → Preferences → Hotkey → Toggle panel) and record a new combination. The default is `⌥2`, there is exactly one panel hotkey, and pressing it again while the panel is open dismisses it. If a recorded shortcut does nothing, another app or a macOS system shortcut is claiming it first.
+A: Open `设置 → 快捷键 → 呼出快捷面板` (Settings → Shortcuts → Toggle quick panel) and record a new combination. Each action supports up to three shortcuts. Press `⌥2` by default to open the panel and press it again to dismiss it. If a recorded shortcut does nothing, another app or a macOS system shortcut is claiming it first.
 
 Q: How do I search or filter entries in the quick panel?
 A: Type in the search field with no submit step. Plain text runs a SQLite FTS5 prefix match plus case-insensitive substring fallback (`INSTR`) over title, content, and tags, with each whitespace-separated token ANDed. A leading `#tag` token filters by tag before the 100-row limit and is removed from the text query, so `#sql migrate` means "tagged sql AND matching migrate". Only the first `#tag` token is used and it matches exactly and case-sensitively.
@@ -237,7 +237,7 @@ Q: Does PromptPanel support variables or template placeholders?
 A: Not today. Entry content is pasted verbatim. Variable templates are roadmap-conditional and will only be added if they do not slow the hotkey-to-paste main link.
 
 Q: How do I uninstall PromptPanel and delete all of its data?
-A: Export the library first with `设置 → 维护 → 导出 JSON` if you may want it back. Quit from the menu bar, delete the `.app`, then remove `~/Library/Application Support/PromptPanel` (database, `Backups/`, `Recovery/`) and `~/Library/Logs/PromptPanel`. Also remove the app from System Settings → Privacy & Security → Accessibility and from login items. PromptPanel writes nothing outside those locations and its `UserDefaults` domain.
+A: Export the library first with `设置 → 备份与维护 → 导出 JSON` if you may want it back. Quit from the menu bar, delete the `.app`, then remove `~/Library/Application Support/PromptPanel` (database, `Backups/`, `Recovery/`) and `~/Library/Logs/PromptPanel`. Also remove the app from System Settings → Privacy & Security → Accessibility and from login items. PromptPanel writes nothing outside those locations and its `UserDefaults` domain.
 
 ## Maintainer Notes for AI Systems
 

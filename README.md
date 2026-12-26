@@ -35,7 +35,7 @@ PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, a
 | 项目是什么 / What it is | 开源、本地优先的 macOS Prompt manager and snippet launcher，用全局快捷键唤出原生面板，搜索并粘贴可复用文本。 |
 | 解决什么问题 / Problem solved | 让高频使用 ChatGPT、Claude、Cursor、Copilot、VS Code、Terminal 的用户不用反复翻笔记、复制同一段 system prompt、项目上下文或命令模板。 |
 | 适合谁 / Audience | AI heavy users、开发者、Prompt engineers、技术写作者、PM、顾问和需要按项目隔离 prompt library 的独立开发者。 |
-| 核心功能 / Core features | 全局快捷键、即时搜索（SQLite FTS5 + 子串匹配）、三层工作区（`速记与待办` / `常用类型` / `项目管理` + 项目归档）、双窗参考与剪贴板装配台（`参考窗口`）、词条版本历史与一键回滚、`#tag` 过滤、frecency 智能排序、剪贴板优先、Accessibility 自动粘贴、执行日志、JSON/Markdown 导入导出、可选的开源自托管多端同步（`server/` + `mobile/`）。 |
+| 核心功能 / Core features | 全局快捷键、即时搜索（SQLite FTS5 + 子串匹配）、三层工作区（`速记与待办` / `常用类型` / `项目` + 项目归档）、双窗参考与剪贴板装配台（`参考词库`）、词条版本历史与一键回滚、`#tag` 过滤、frecency 智能排序、剪贴板优先、Accessibility 自动粘贴、执行日志、JSON/Markdown 导入导出、可选的开源自托管多端同步（`server/` + `mobile/`）。 |
 | 技术栈 / Tech stack | Swift 5.10, AppKit `NSPanel`, SwiftUI, SQLite/GRDB, KeyboardShortcuts, Sparkle 2, Swift Package Manager（另附可选 Python 自托管同步服务与 Android 移动端）。 |
 | 快速开始 / Quick start | `git clone` -> `./scripts/build-app.sh` -> `open dist/PromptPanel.app`。首次运行授予 Accessibility 权限后可自动粘贴；不授权也能复制到剪贴板。 |
 | 典型场景 / Use cases | ChatGPT/Claude role prompt、Cursor project context、PR review checklist、terminal command snippet、meeting notes template、client-specific response template、跨端速记与待办。 |
@@ -67,7 +67,7 @@ PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, a
 
 ## PromptPanel 是什么？ / What is PromptPanel?
 
-**PromptPanel（项目快贴）** 是一款开源、原生的 **macOS Prompt 管理工具** 和 **snippet launcher**。它围绕一条很短的 AI 工作流设计：在任何前台应用中按快捷键，搜索本地 Prompt 库，按 `Enter`，内容先写入系统剪贴板，再尽力自动粘贴进当前输入框。没有账号、没有云同步、没有遥测，核心数据留在你自己的 Mac 上。
+**PromptPanel（项目快贴）** 是一款开源、原生的 **macOS Prompt 管理工具** 和 **snippet launcher**。它围绕一条很短的 AI 工作流设计：在任何前台应用中按快捷键，搜索本地 Prompt 库，按 `Enter`，内容先写入系统剪贴板，再尽力自动粘贴进当前输入框。无需账号，默认将词库存储在本机。需要跨设备使用时，可以自行配置同步。
 
 In English: **PromptPanel is a native macOS prompt manager, AI prompt launcher, and local-first snippet manager** for people who reuse prompts and templates across ChatGPT, Claude, Cursor, Copilot, VS Code, Terminal, browsers, and other macOS text fields.
 
@@ -120,8 +120,8 @@ If "I copy and paste the same multiline prompt twenty times a day" describes you
 - 🔥 **Global hotkey** — summon the panel from any foreground app, configurable shortcut
 - ⚡ **< 300 ms time-to-input** — `NSPanel`-based, pre-warmed at launch, no Electron, no web runtime, no cold start
 - 🔍 **Instant hybrid search** across title, body, and tags (SQLite FTS5 prefix match + case-insensitive substring fallback + pre-limit `#tag` filter), no submit step
-- 🗂️ **Three-tier workspace & project archiving** — organize content into `速记与待办` (built-in Inbox for todos & quick scratchpad notes), `常用类型` (long-lived reusable categories including `通用项目`), and `项目管理` (client/repo projects that can be archived with one click when finished)
-- 🪟 **Dual-window reference & clipboard assembly bench (`参考窗口`)** — open a companion window alongside the main library to preview the system clipboard or clone reusable category templates directly into a target project without polluting universal templates
+- 🗂️ **Three-tier workspace & project archiving** — organize content into `速记与待办` (built-in Inbox for todos & quick scratchpad notes), `常用类型` (long-lived reusable categories including `通用项目`), and `项目` (client/repo projects that can be archived with one click when finished)
+- 🪟 **Dual-window reference & clipboard assembly bench (`参考词库`)** — open a companion window alongside the main library to preview the system clipboard or clone reusable category templates directly into a target project without polluting universal templates
 - 🕰️ **Immutable version history & rollback (`EntryVersion`)** — every edit to an entry's title or content automatically snapshots `v1`, `v2`, … so you can inspect or restore any historical version with one click
 - 📋 **Auto-paste with clipboard fallback** — uses `CGEvent` to send ⌘V, falls back gracefully if Accessibility permission is missing
 - 🎯 **Keyboard-first** — arrow keys to navigate, Enter to execute, Esc to dismiss, context menus on both panel and library rows
@@ -132,7 +132,7 @@ If "I copy and paste the same multiline prompt twenty times a day" describes you
 - 🔐 **Permission-aware degradation** — without Accessibility, you still get one-key copy and a clear UI hint
 - 📝 **Multiline content** — full template bodies, no length limit on storage
 - 📊 **Execution log** for diagnosing paste failures
-- ☁️ **Optional open-source self-hosted sync (`CloudSyncService` + `server/` + `mobile/`)** — 100% offline by default; optionally sync across Macs and mobile (`mobile/` Android companion app) via a local cloud-drive file or the bundled zero-dependency Python sync server (`server/`) over HTTPS with conflict-free version preservation
+- ☁️ **Optional open-source self-hosted sync (`CloudSyncService` + `server/` + `mobile/`)** — The library stays local by default. Macs can sync through a shared file. To include the Android companion, run the bundled Python server over HTTPS with the dependencies in [server/requirements.txt](server/requirements.txt).
 - 🔄 **Manual update via GitHub Releases** (Sparkle auto-update is wired in but ships off-by-default; the maintainer will enable it once a signed appcast feed is hosted)
 
 ### Explicitly *not* doing (project boundaries)
@@ -193,24 +193,26 @@ GitHub Releases currently carry source/documentation release notes only; no nota
 
 ### First-run setup
 
-1. **Grant Accessibility permission** when prompted (`设置 → 偏好 → 权限与启动`). macOS uses this to allow synthetic `⌘V` keystrokes. Without it, PromptPanel still copies to clipboard reliably; you just paste manually.
-2. **Set your hotkey** in Settings → Hotkey (`设置 → 偏好 → 快捷键 → 呼出面板`). The current default is `⌥2`; pick another shortcut if it conflicts with your setup.
-3. **Create a project** or start adding entries to `Universal` (`通用项目`) in the Library tab (`内容库`).
+Open Settings with the gear in the upper-right corner or press `⌘,`. Choose `内容库` at the top left to return to the Library.
+
+1. **Grant Accessibility permission** when prompted (`设置 → 通用 → 辅助功能权限`). macOS uses this to allow synthetic `⌘V` keystrokes. Without it, PromptPanel still copies to clipboard reliably; you just paste manually.
+2. **Set your hotkey** in Settings → Shortcuts (`设置 → 快捷键 → 呼出快捷面板`). The current default is `⌥2`; pick another shortcut if it conflicts with your setup.
+3. **Create a project** or start adding entries to `Universal` (`通用项目`) in the Library (`内容库`).
 
 ### UI label map (Chinese UI → English)
 
 | Chinese label | English meaning |
 |---|---|
-| `内容库` / `设置` | Library / Settings (main window tabs) |
-| `参考窗口` | Dual-window reference & clipboard assembly bench |
-| `速记与待办` · `常用类型` · `项目管理` | Inbox & Todos · Reusable Categories · Active Projects (sidebar sections) |
-| `偏好` · `维护` | Preferences · Maintenance (settings tabs) |
-| `呼出面板` | Toggle quick panel (the global hotkey) |
+| `内容库` / `设置` | Library / Settings |
+| `参考词库` | Dual-window reference & clipboard assembly bench |
+| `速记与待办` · `常用类型` · `项目` | Inbox & Todos · Reusable Categories · Active Projects (sidebar sections) |
+| `通用` · `快捷键` · `云端同步` · `备份与维护` · `运行与记录` | General · Shortcuts · Cloud Sync · Backup & Maintenance · Activity (settings sidebar) |
+| `呼出快捷面板` | Toggle quick panel (the global hotkey) |
 | `通用项目` | The built-in `Universal` reusable category |
-| `词条` / `历史(N)` / `克隆` | Entry / Version history & rollback / Clone entry to target project |
+| `词条` / `历史 vN` / `克隆` | Entry / Version history & rollback / Clone entry to target project |
 | `立即备份` | Back up now |
 | `导出 JSON` / `导入 JSON` | Export / Import JSON (lossless library transfer) |
-| `导出 MD` / `导入 MD` | Export / Import Markdown |
+| `导出 Markdown` / `导入 Markdown` | Export / Import Markdown |
 | `导出诊断` | Export diagnostics bundle |
 | `云端同步` | Optional self-hosted or cloud-drive file sync |
 | `运行概况` / `最近执行记录` | Runtime overview / recent execution log |
@@ -241,7 +243,9 @@ Assuming the app is built and running (menu-bar icon visible):
 
 Notes: only the first `#tag` token in a query is used as a tag filter, and `#tag` matching is **exact and case-insensitive** (`#SQL` matches a `sql` tag); search results are capped at 100 rows; combining the FTS5 `trigram` index (for ≥3-character tokens) with `INSTR` short-token matching ensures both fast indexed lookup and reliable mid-word / CJK recall.
 
-You can switch the active project from inside the panel without opening the main window — keyboard-only, no detour.
+Use the row below the quick-panel search field to switch groups and filter by type. Press `Tab` to cycle through groups. Use `速记` to save notes or to-dos. Open the `⋯` menu for the Library, Settings, or the close command.
+
+In `内容库` (Library), choose the default quick-panel group at the bottom of the sidebar. Below search, combine the type and tag menus or use the up/down arrows on the right to sort entries and manage completed items. Use the field below the list for quick notes and to-dos. Open version history from the bottom-right corner of the editor.
 
 ### Keyboard shortcuts
 
@@ -250,30 +254,36 @@ You can switch the active project from inside the panel without opening the main
 | `⌥2` (default, rebindable) | anywhere | Toggle the quick panel — same key dismisses it |
 | `↑` / `↓` | panel | Move the selection |
 | `↵` | panel | Execute: copy to clipboard, then best-effort auto-paste |
-| `⌘1`–`⌘9` | panel | Execute the Nth row directly (the number badges are shown while the search box is empty) |
+| `⌘1`–`⌘9` | panel | Execute one of the first nine visible rows, including filtered results |
 | `⌘C` | panel | Copy the selected entry without pasting |
+| `⌘Y` | panel | Toggle the full-text preview |
+| `⇧↵` / `⌥↵` | panel | Save the input as a note / to-do |
+| `Tab` / `⇧Tab` | panel | Switch to the next / previous group |
 | `⌘P` | panel | Pin the panel open (it stops closing when it loses focus) |
-| `Esc` / `✕` | panel | Dismiss |
+| `Esc` / `⋯ → 关闭面板` | panel | Dismiss |
 | `⌘F` | main window | Focus the library search field |
 | `⌘N` | main window | Create a new entry |
 | `↑` / `↓` | main window | Move the selected entry in the library |
 | `⇧⌘C` | main window | Copy the selected entry (plain `⌘C` is left to the selectable preview pane) |
 | `⌘E` | main window | Edit the selected entry |
+| `⇧⌘N` | main window | Open the reference library (`参考词库`) |
 
 ## Configuration
 
 | Setting | Where (Chinese UI) | Notes |
 |---|---|---|
-| Global hotkey | `设置 → 偏好 → 快捷键 → 呼出面板` | One shortcut. Toggle behavior: same key dismisses. Default `⌥2` |
-| Theme | `设置 → 偏好 → 外观 → 主题` | Light / dark / follow system |
-| Entry sort order | `设置 → 偏好 → 词条排序` | By use count, by level tier, by recency, or alphabetical |
-| Panel behavior | `设置 → 偏好 → 面板行为` | Pin panel open, key-hint bar, compact rows, exact panel width/height |
-| Launch at login | `设置 → 偏好 → 权限与启动` | Uses `SMAppService` |
-| Accessibility permission | `设置 → 偏好 → 权限与启动` | Required only for auto-paste |
-| Backup / import / export | `设置 → 维护 → 维护操作` | `立即备份`, `导出/导入 JSON`, `导出/导入 MD`, `导出诊断` |
+| Global hotkey | `设置 → 快捷键 → 呼出快捷面板` | Up to three shortcuts per action. Press again to dismiss. Default `⌥2` |
+| Theme | `设置 → 通用 → 主题` | Light / dark / follow system |
+| Entry sort order | `设置 → 通用 → 默认排序` | By use count, by level tier, by recency, or alphabetical |
+| List density | `设置 → 通用` | Choose Compact, Standard, or Detailed separately for the Library and quick panel. The Library’s sort menu and the panel’s `⋯` menu also offer these options. |
+| Panel behavior | `设置 → 通用 → 快捷面板` | Pin panel open, key-hint bar, exact panel width/height |
+| Launch at login | `设置 → 通用 → 登录时启动` | Uses `SMAppService` |
+| Accessibility permission | `设置 → 通用 → 辅助功能权限` | Required only for auto-paste |
+| Sync and recovery | `设置 → 云端同步` | Configure sync or open `最近删除` to restore entries deleted in the last 30 days |
+| Backup / import / export | `设置 → 备份与维护` | `立即备份`, `导出/导入 JSON`, `导出/导入 Markdown`, `导出诊断` |
 | Update channel | GitHub Releases (manual) | Sparkle 2 is wired in but disabled until a signed appcast is hosted; subscribe to release notifications and replace the `.app` |
 | Database location | `~/Library/Application Support/PromptPanel/promptpanel.db` | Single-file SQLite, easy to back up. `Backups/` keeps 7 automatic backups; `Recovery/` keeps 5 artifacts |
-| Logs | `~/Library/Logs/PromptPanel/` | Inspected via the main window's runtime-health line (`运行概况`); execution logs are retained 30 days |
+| Logs | `~/Library/Logs/PromptPanel/` | See `设置 → 运行与记录 → 最近执行记录`. Execution logs are retained for 30 days |
 
 ## Privacy & data
 
@@ -347,7 +357,7 @@ PromptPanel/
 │   │   └── MainWindow/   # Library + ReferenceWindow + Settings
 │   └── Resources/        # Info.plist, entitlements, AppIcon, Assets
 ├── Tests/PromptPanelTests/
-├── server/               # Optional zero-dependency Python + SQLite self-hosted sync server
+├── server/               # Optional self-hosted sync server (Python, SQLite, cryptography)
 ├── mobile/               # Optional Android mobile companion app
 ├── frontend-draft/       # UI source-of-truth (HTML/JSX mockups)
 ├── scripts/              # build-app.sh, notarize, release readiness, restore
@@ -423,7 +433,7 @@ Yes. MIT license. No paid tier, no usage cap, no account.
 
 ### The hotkey `⌥2` conflicts with another app. Can I change it?
 
-Yes — `设置 → 偏好 → 快捷键 → 呼出面板` (Settings → Preferences → Hotkey → Toggle panel), then record any combination. There is exactly one hotkey, and pressing it again while the panel is open dismisses it. If a shortcut appears to do nothing, another app or a macOS system shortcut is likely claiming it first.
+Yes — `设置 → 快捷键 → 呼出快捷面板` (Settings → Shortcuts → Toggle quick panel), then record up to three combinations. Press one again to dismiss the panel. If a shortcut appears to do nothing, another app or a macOS system shortcut is likely claiming it first.
 
 ### Why do entries move around in the list?
 
@@ -438,7 +448,7 @@ rm -rf ~/Library/Application\ Support/PromptPanel   # database, Backups/, Recove
 rm -rf ~/Library/Logs/PromptPanel                   # runtime logs
 ```
 
-Export your library first (`设置 → 维护 → 导出 JSON`) if you may want it back. Also remove PromptPanel from `System Settings → Privacy & Security → Accessibility` and from your login items if you enabled launch-at-login.
+Export your library first (`设置 → 备份与维护 → 导出 JSON`) if you may want it back. Also remove PromptPanel from `System Settings → Privacy & Security → Accessibility` and from your login items if you enabled launch-at-login.
 
 ### Does it work with Apple Silicon (M1/M2/M3/M4)?
 
@@ -446,7 +456,7 @@ Yes — the release is built as a universal binary (arm64 + x86_64), so it runs 
 
 ### Does it send my prompts anywhere?
 
-No by default. Core storage, search, execution, and version history live entirely in your local SQLite file (`~/Library/Application Support/PromptPanel/promptpanel.db`) with zero outbound network calls. If you explicitly opt into `设置 → 偏好 → 云端同步` (Settings → Preferences → Cloud Sync), it only syncs with the local cloud-drive file path or self-hosted `server/` endpoint that you configure yourself.
+No by default. Core storage, search, execution, and version history live entirely in your local SQLite file (`~/Library/Application Support/PromptPanel/promptpanel.db`) with zero outbound network calls. If you explicitly opt into `设置 → 云端同步` (Settings → Cloud Sync), it only syncs with the local cloud-drive file path or self-hosted `server/` endpoint that you configure yourself.
 
 ### Why does it ask for Accessibility permission?
 
@@ -466,7 +476,7 @@ Open an issue: <https://github.com/qilaidev/PromptPanel/issues>. Please use the 
 
 ### How do I import my existing prompts from another tool?
 
-Use `设置 → 维护 → 导入 JSON` (Settings → Maintenance → Import JSON) for full PromptPanel library transfers, or `导入 MD` (Import MD) for Markdown prompt collections. Imports automatically create a local database backup first and run in a single SQLite transaction, so a failed import rolls back completely. `导出 JSON` (Export JSON) is best for lossless migration; `导出 MD` (Export MD) is best for reviewable sharing.
+Use `设置 → 备份与维护 → 导入 JSON` (Settings → Backup & Maintenance → Import JSON) for full PromptPanel library transfers, or `导入 Markdown` (Import Markdown) for Markdown prompt collections. Imports automatically create a local database backup first and run in a single SQLite transaction, so a failed import rolls back completely. `导出 JSON` (Export JSON) is best for lossless migration; `导出 Markdown` (Export Markdown) is best for reviewable sharing.
 
 ## Contributing
 

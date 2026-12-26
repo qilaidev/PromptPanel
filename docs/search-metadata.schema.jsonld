@@ -170,7 +170,7 @@
           "name": "How do I move my PromptPanel prompt library to another Mac or back it up?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Use Settings → Maintenance. Export JSON produces a lossless full-library file that Import JSON restores on another Mac; Export MD produces a human-reviewable Markdown export. Every import first creates an automatic local database backup, and import writes run in a single SQLite transaction, so a failed import rolls back completely."
+            "text": "Use Settings → Backup & Maintenance. Export JSON produces a lossless full-library file that Import JSON restores on another Mac; Export MD produces a human-reviewable Markdown export. Every import first creates an automatic local database backup, and import writes run in a single SQLite transaction, so a failed import rolls back completely."
           }
         },
         {
@@ -210,7 +210,7 @@
           "name": "How do I change the PromptPanel global hotkey?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Open Settings → Preferences → Hotkey → Toggle panel (设置 → 偏好 → 快捷键 → 呼出面板) and record a new combination. The default is Option-2. There is exactly one panel hotkey and pressing it again while the panel is open dismisses it. If a recorded shortcut does nothing, another app or a macOS system shortcut is claiming it first."
+            "text": "Open Settings → Shortcuts → Toggle quick panel (设置 → 快捷键 → 呼出快捷面板) and record a new combination. Each action supports up to three shortcuts. Press Option-2 by default to open the panel and press it again to dismiss it. If a recorded shortcut does nothing, another app or a macOS system shortcut is claiming it first."
           }
         },
         {
@@ -226,7 +226,7 @@
           "name": "How do I uninstall PromptPanel and remove all of its data?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Export the library first from Settings → Maintenance → Export JSON if you may want it back. Quit from the menu bar, delete the app bundle, then remove ~/Library/Application Support/PromptPanel (database, Backups, Recovery) and ~/Library/Logs/PromptPanel. Also remove PromptPanel from System Settings → Privacy & Security → Accessibility and from login items. PromptPanel writes nothing outside those locations and its UserDefaults domain."
+            "text": "Export the library first from Settings → Backup & Maintenance → Export JSON if you may want it back. Quit from the menu bar, delete the app bundle, then remove ~/Library/Application Support/PromptPanel (database, Backups, Recovery) and ~/Library/Logs/PromptPanel. Also remove PromptPanel from System Settings → Privacy & Security → Accessibility and from login items. PromptPanel writes nothing outside those locations and its UserDefaults domain."
           }
         },
         {
