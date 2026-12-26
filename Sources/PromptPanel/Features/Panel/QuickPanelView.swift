@@ -5,7 +5,8 @@ import SwiftUI
 struct QuickPanelView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var viewModel: QuickPanelViewModel
-    private let _isCompactHeader = SwiftUI.State(initialValue: false)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let _isCompactHeader = SwiftUI.State(initialValue: true)
 
     init(viewModel: QuickPanelViewModel) {
         self.viewModel = viewModel
@@ -13,22 +14,24 @@ struct QuickPanelView: View {
 
     /// 窄于这个宽度时头部收起次要文字。内容的最小宽度会反过来撑开面板，
     /// 所以头部必须在最窄的 440pt 下也放得下，不能边打字边把窗口撑宽。
-    private static let compactHeaderWidth: CGFloat = 548
-
+    private static let compactHeaderWidth: CGFloat = 520
     private var isCompactHeader: Bool { _isCompactHeader.wrappedValue }
+    private var filterBarHeight: CGFloat { isCompactHeader ? 32 : 36 }
+    private var listInset: CGFloat { isCompactHeader ? 8 : 5 }
 
     private var isContentInteractionBlocked: Bool {
         viewModel.isScopeDropdownOpen || viewModel.isPreviewPresented
     }
 
     var body: some View {
+        let draft = viewModel.quickCaptureDraft
         VStack(spacing: 0) {
-            header
+            header(draft: draft)
                 .overlay(dividerBottom, alignment: .bottom)
 
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    if viewModel.quickCaptureDraft == nil {
+                    if draft == nil {
                         kindFilterStrip
                             .overlay(dividerBottom, alignment: .bottom)
                             .allowsHitTesting(!isContentInteractionBlocked)
@@ -40,7 +43,7 @@ struct QuickPanelView: View {
                     }
 
                     ZStack {
-                        if let draft = viewModel.quickCaptureDraft {
+                        if let draft {
                             quickCapturePreviewBody(draft)
                         } else {
                             resultsList
@@ -48,7 +51,7 @@ struct QuickPanelView: View {
                         }
 
                         if viewModel.isPreviewPresented,
-                           viewModel.quickCaptureDraft == nil,
+                           draft == nil,
                            let previewEntry = viewModel.selectedEntry {
                             entryPreviewOverlay(previewEntry)
                                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -56,8 +59,9 @@ struct QuickPanelView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if appState.panelShowFooter {
-                        footerHints
+                    if appState.panelShowFooter && draft == nil && !viewModel.isPreviewPresented {
+                        footerActions
+                            .allowsHitTesting(!isContentInteractionBlocked)
                             .overlay(dividerTop, alignment: .top)
                     }
                 }
@@ -74,7 +78,7 @@ struct QuickPanelView: View {
 
                     scopeDropdownCard
                         .padding(.leading, Design.Space.lg)
-                        .padding(.top, Design.Space.xs)
+                        .padding(.top, filterBarHeight)
                         .zIndex(20)
                         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .topLeading)))
                 }
@@ -89,8 +93,8 @@ struct QuickPanelView: View {
         }
         .background(panelSurface)
         .preferredColorScheme(appState.appTheme.preferredColorScheme)
-        .animation(.easeOut(duration: 0.14), value: viewModel.isScopeDropdownOpen)
-        .animation(.easeOut(duration: 0.14), value: viewModel.isPreviewPresented)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: viewModel.isScopeDropdownOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: viewModel.isPreviewPresented)
     }
 
     private var dividerBottom: some View {
@@ -107,16 +111,14 @@ struct QuickPanelView: View {
 
     // MARK: - Header
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: Design.Space.md) {
-            projectScopePill
-
-            if let draft = viewModel.quickCaptureDraft {
+    private func header(draft: QuickPanelViewModel.QuickCaptureDraft?) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let draft {
                 quickCaptureModeBadge(draft)
-            } else if !isCompactHeader {
+            } else {
                 Image(systemName: "magnifyingglass")
-                    .font(.icon(.base))
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .font(.icon(.large, weight: .regular))
+                    .foregroundStyle(Constants.VisualStyle.textSecondary)
                     .accessibilityHidden(true)
             }
 
@@ -135,18 +137,26 @@ struct QuickPanelView: View {
                 onEscape: viewModel.handleEscape,
                 onFocusResolved: viewModel.handleSearchFieldFocus
             )
-            .frame(minWidth: isCompactHeader ? 88 : 132, maxWidth: .infinity)
+            .accessibilityLabel(draft != nil ? "输入速记内容" : "搜索词条")
+            .frame(minWidth: 88, maxWidth: .infinity)
 
-            HStack(spacing: Design.Space.xxs) {
-                headerQuickCaptureControls
+            HStack(spacing: Design.Space.xs) {
+                if !viewModel.query.isEmpty {
+                    QuietIconButton(systemImage: "xmark.circle.fill", help: "清除输入") {
+                        viewModel.query = ""
+                    }
+                }
+                if draft == nil {
+                    captureMenu
+                }
                 pinButton
-                settingsButton
-                closeButton
+                moreMenu
             }
+            .fixedSize()
         }
-        .padding(.leading, Design.Space.lg)
-        .padding(.trailing, Design.Space.sm)
-        .frame(height: 46)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: isCompactHeader ? 44 : 50)
         .background(
             Color.clear
                 .contentShape(Rectangle())
@@ -158,45 +168,42 @@ struct QuickPanelView: View {
         )
     }
 
-    /// 头部右侧统一用无边框按钮：强调色和边框都留给结果列表里的选中行。
-    @ViewBuilder
-    private var headerQuickCaptureControls: some View {
-        if viewModel.query.isEmpty {
-            if isCompactHeader {
-                QuietIconButton(systemImage: "square.and.pencil", help: "写便签：打字回车即存（也可输入 ; 开头）") {
-                    viewModel.startQuickCapture(type: .note)
-                }
-            } else {
-                PPActionButton("写便签", systemImage: "square.and.pencil", variant: .ghost) {
-                    viewModel.startQuickCapture(type: .note)
-                }
-                .fixedSize()
-                .help("进入便签输入模式，打字回车即存（也可输入 ; 开头）")
-            }
-
-            if viewModel.hasClipboardText {
-                QuietIconButton(systemImage: "doc.on.clipboard", help: "把剪贴板内容存为便签") {
+    private var captureMenu: some View {
+        Menu {
+            captureMenuItem(type: .note)
+            captureMenuItem(type: .todo)
+            if viewModel.query.isEmpty && viewModel.hasClipboardText {
+                Divider()
+                Button("剪贴板存便签", systemImage: "doc.on.clipboard") {
                     viewModel.quickCreateNoteFromClipboard()
                 }
             }
-        } else {
-            // 窄面板里先让出位置给输入内容，⇧Enter / ⌥Enter 仍然可用。
-            if viewModel.quickCaptureDraft == nil, !isCompactHeader {
-                PPActionButton("便签", variant: .ghost) {
-                    viewModel.quickCreateEntryFromPanel(type: .note)
-                }
-                .fixedSize()
-                .help("把当前输入存为便签（⇧Enter）")
-
-                PPActionButton("待办", variant: .ghost) {
-                    viewModel.quickCreateEntryFromPanel(type: .todo)
-                }
-                .fixedSize()
-                .help("把当前输入存为待办（⌥Enter）")
+        } label: {
+            HStack(spacing: Design.Space.sm) {
+                Image(systemName: "square.and.pencil")
+                    .font(.icon(.base))
+                Text("速记")
+                    .font(.ui(.body, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.icon(.nano, weight: .semibold))
             }
+            .foregroundStyle(Constants.VisualStyle.text)
+            .padding(.horizontal, Design.Space.md)
+            .frame(height: Constants.Layout.regularControlHeight)
+            .hoverHighlight()
+            .roundedHitTarget(cornerRadius: Design.rowCornerRadius)
+        }
+        .ppMenu()
+        .ppHelp(hasQuery ? "将输入存为便签（⇧↩）或待办（⌥↩）" : "速记便签或待办")
+    }
 
-            QuietIconButton(systemImage: "xmark.circle.fill", help: "清除输入") {
-                viewModel.query = ""
+    private func captureMenuItem(type: Constants.EntryType) -> some View {
+        let name = type == .note ? "便签" : "待办"
+        return Button((hasQuery ? "存为" : "写") + name, systemImage: type.symbolName) {
+            if hasQuery {
+                viewModel.quickCreateEntryFromPanel(type: type)
+            } else {
+                viewModel.startQuickCapture(type: type)
             }
         }
     }
@@ -209,19 +216,18 @@ struct QuickPanelView: View {
             Text(isCompactHeader ? (isTodo ? "待办" : "便签") : draft.modeBadgeText)
                 .font(.ui(.caption, weight: .semibold))
         }
-            .foregroundStyle(isTodo ? Constants.VisualStyle.warn : Constants.VisualStyle.accent)
-            .padding(.horizontal, 8)
-            .frame(height: Constants.Layout.compactControlHeight)
-            .background(
-                RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
-                    .fill(isTodo ? Constants.VisualStyle.warnDim : Constants.VisualStyle.accentDim)
-            )
-            .fixedSize()
+        .foregroundStyle(Constants.VisualStyle.accent)
+        .padding(.horizontal, Design.Space.md)
+        .frame(height: Constants.Layout.compactControlHeight)
+        .background(
+            RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
+                .fill(Constants.VisualStyle.accentDim)
+        )
+        .fixedSize()
     }
 
     private var searchPlaceholder: String {
-        // 当前分组已经写在左侧按钮上，占位文字不再重复。
-        isCompactHeader ? "搜索" : "搜索标题、内容或 #标签"
+        "搜索标题、正文或 #标签"
     }
 
     private var currentProject: Project? {
@@ -244,7 +250,7 @@ struct QuickPanelView: View {
 
     // MARK: - Scope Switcher (Click-to-Open + Click-to-Select + Tab-to-Cycle)
 
-    private var projectScopePill: some View {
+    private var projectScopeButton: some View {
         Button {
             toggleScopeDropdownImmediately()
         } label: {
@@ -257,7 +263,7 @@ struct QuickPanelView: View {
                     .foregroundStyle(Constants.VisualStyle.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: isCompactHeader ? 84 : 104, alignment: .leading)
+                    .frame(maxWidth: isCompactHeader ? 88 : 124, alignment: .leading)
                 Image(systemName: viewModel.isScopeDropdownOpen ? "chevron.up" : "chevron.down")
                     .font(.icon(.micro, weight: .semibold))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
@@ -269,7 +275,7 @@ struct QuickPanelView: View {
                     .fill(
                         viewModel.isScopeDropdownOpen
                             ? Constants.VisualStyle.surfaceActive
-                            : Constants.VisualStyle.tintMedium
+                            : Color.clear
                     )
             )
             .hoverHighlight(cornerRadius: Design.rowCornerRadius, isEnabled: !viewModel.isScopeDropdownOpen)
@@ -277,7 +283,7 @@ struct QuickPanelView: View {
         }
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: Design.rowCornerRadius))
         .fixedSize()
-        .help("点击切换分组 · Tab 键快速轮换")
+        .help("\(currentScopeDisplayName) · 按 Tab 切换分组")
         .accessibilityLabel(Text("当前分组：\(currentScopeDisplayName)"))
     }
 
@@ -285,6 +291,8 @@ struct QuickPanelView: View {
         let inboxProjects = viewModel.projects.filter { $0.groupKind == .inbox }
         let categoryProjects = viewModel.projects.filter { $0.groupKind == .category }
         let activeProjects = viewModel.projects.filter { $0.groupKind == .project }
+        let headingCount = (categoryProjects.isEmpty ? 0 : 1) + (activeProjects.isEmpty ? 0 : 1)
+        let menuHeight = CGFloat(viewModel.projects.count + 1 + headingCount) * 30 + 12
 
         return VStack(alignment: .leading, spacing: 0) {
             ScrollView {
@@ -296,7 +304,6 @@ struct QuickPanelView: View {
                     )
 
                     if !inboxProjects.isEmpty {
-                        scopeDropdownSectionHeader("速记与待办")
                         ForEach(inboxProjects) { project in
                             scopeDropdownItem(
                                 id: project.id,
@@ -330,9 +337,7 @@ struct QuickPanelView: View {
                 }
                 .padding(Design.Space.sm)
             }
-            .scrollIndicators(.hidden)
-            .frame(maxHeight: 332)
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: min(332, menuHeight))
 
             Rectangle()
                 .fill(Constants.VisualStyle.divider)
@@ -348,7 +353,7 @@ struct QuickPanelView: View {
 
     private func scopeDropdownSectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.ui(.micro, weight: .semibold))
+            .font(.ui(.caption, weight: .semibold))
             .foregroundStyle(Constants.VisualStyle.textTertiary)
             .padding(.horizontal, Design.Space.md)
             .padding(.top, Design.Space.md)
@@ -378,23 +383,48 @@ struct QuickPanelView: View {
     // MARK: - Kind Filter Bar
 
     private var kindFilterStrip: some View {
-        HStack(spacing: Design.Space.xs) {
-            ForEach(QuickPanelViewModel.KindFilter.barItems) { filter in
-                KindFilterChipButton(
-                    filter: filter,
-                    isActive: viewModel.activeKindFilter == filter,
-                    isHoverEnabled: !isContentInteractionBlocked,
-                    count: viewModel.countForFilter(filter)
-                ) {
-                    guard !isContentInteractionBlocked else { return }
-                    viewModel.activeKindFilter = filter
-                }
-            }
-
+        HStack(spacing: Design.Space.md) {
+            projectScopeButton
+            Rectangle()
+                .fill(Constants.VisualStyle.borderStrong)
+                .frame(width: Constants.Layout.hairline, height: 16)
+            kindTabs
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Design.Space.lg)
-        .padding(.vertical, Design.Space.sm)
+        .padding(.horizontal, Design.Space.md)
+        .frame(height: filterBarHeight)
+    }
+
+    private var kindTabs: some View {
+        HStack(spacing: isCompactHeader ? 2 : Design.Space.md) {
+            ForEach(QuickPanelViewModel.KindFilter.barItems) { filter in
+                let active = viewModel.activeKindFilter == filter
+                let count = viewModel.countForFilter(filter)
+                Button {
+                    guard !isContentInteractionBlocked else { return }
+                    viewModel.activeKindFilter = filter
+                } label: {
+                    Text(filter.displayName)
+                        .font(.ui(.body, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                        .padding(.horizontal, isCompactHeader ? Design.Space.sm : Design.Space.md)
+                        .frame(height: Constants.Layout.compactControlHeight)
+                        .hoverHighlight(isEnabled: !active && !isContentInteractionBlocked)
+                        .frame(height: filterBarHeight)
+                        .overlay(alignment: .bottom) {
+                            if active {
+                                Rectangle().fill(Constants.VisualStyle.accent).frame(height: 2)
+                            }
+                        }
+                        .fullHitTarget()
+                }
+                .buttonStyle(.plain)
+                .help("\(filter.displayName)，\(count) 条")
+                .accessibilityLabel(Text("\(filter.displayName)，\(count) 条"))
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .fixedSize()
     }
 
     // MARK: - Window Controls
@@ -402,138 +432,124 @@ struct QuickPanelView: View {
     private var pinButton: some View {
         QuietIconButton(
             systemImage: appState.isPanelPinned ? "pin.fill" : "pin",
-            tint: appState.isPanelPinned ? Constants.VisualStyle.warn : nil,
+            tint: appState.isPanelPinned ? Constants.VisualStyle.accent : nil,
             help: appState.isPanelPinned ? "取消固定（⌘P）" : "固定面板（⌘P）"
         ) {
             viewModel.togglePanelPinned()
         }
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(appState.isPanelPinned ? Constants.VisualStyle.warnDim : Color.clear)
+                .fill(appState.isPanelPinned ? Constants.VisualStyle.accentDim : Color.clear)
         )
     }
 
-    /// The panel hides its titlebar buttons, and click-outside does not dismiss
-    /// a pinned panel — without this there is no pointer-only way to close it.
-    private var closeButton: some View {
-        QuietIconButton(systemImage: "xmark", help: "关闭面板（Esc）") {
-            viewModel.closePanel()
+    private var moreMenu: some View {
+        Menu {
+            Picker("列表密度", selection: Binding(
+                get: { appState.panelDensity },
+                set: { viewModel.setPanelDensity($0) }
+            )) {
+                ForEach(ListDensity.allCases, id: \.self) { density in
+                    Text(density.title).tag(density)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("打开内容库", systemImage: "books.vertical") {
+                viewModel.openSettings()
+            }
+            Button("打开设置", systemImage: "gearshape") {
+                viewModel.handlePanelKeyCommand(.openPreferences)
+            }
+            Divider()
+            Button("关闭面板", systemImage: "xmark") {
+                viewModel.closePanel()
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.ui(.heading, weight: .semibold))
+                .foregroundStyle(Constants.VisualStyle.textSecondary)
+                .frame(width: Constants.Layout.regularControlHeight, height: Constants.Layout.regularControlHeight)
+                .hoverHighlight()
+                .roundedHitTarget(cornerRadius: Design.rowCornerRadius)
         }
+        .ppMenu()
+        .ppHelp("更多操作")
     }
 
-    private var settingsButton: some View {
-        QuietIconButton(systemImage: "gearshape", help: "打开词库与设置") {
-            viewModel.openSettings()
-        }
-    }
-
-    // MARK: - Quick Capture Live Preview Card
+    // MARK: - Quick capture
 
     private func quickCapturePreviewBody(_ draft: QuickPanelViewModel.QuickCaptureDraft) -> some View {
         let isTodo = draft.type == .todo
-        let accentColor = isTodo ? Constants.VisualStyle.warn : Constants.VisualStyle.accent
-
-        return ScrollView {
-            VStack(alignment: .leading, spacing: Design.Space.md) {
-                HStack(spacing: Design.Space.sm) {
-                    Image(systemName: isTodo ? "checklist" : "note.text")
-                        .font(.icon(.base, weight: .semibold))
-                        .foregroundStyle(accentColor)
-
-                    Text(isTodo ? "待办速记预览" : "便签速记预览")
-                        .font(.ui(.body, weight: .semibold))
-                        .foregroundStyle(Constants.VisualStyle.text)
-
-                    Text("存入「速记与待办」")
-                        .font(.ui(.caption))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-
-                    PPActionButton(
-                        isTodo ? "切换为便签" : "切换为待办",
-                        systemImage: "arrow.left.arrow.right",
-                        variant: .ghost
-                    ) {
-                        viewModel.startQuickCapture(type: isTodo ? .note : .todo)
-                    }
-                    .fixedSize()
-                    .help(isTodo ? "切换为便签输入模式" : "切换为待办输入模式")
-
-                    PPActionButton("保存", shortcut: "↩", variant: .primary) {
-                        viewModel.executeSelection(force: true, triggerSource: .pointerClick)
-                    }
-                    .fixedSize()
-                    .disabled(!draft.hasContent)
-                    .help(isTodo ? "保存待办（Enter）" : "保存便签（Enter）")
+        return VStack(spacing: 0) {
+            HStack(spacing: Design.Space.sm) {
+                Label("速记与待办", systemImage: "tray")
+                    .font(.ui(.body, weight: .medium))
+                    .foregroundStyle(Constants.VisualStyle.textSecondary)
+                Spacer(minLength: 0)
+                PPActionButton(
+                    isTodo ? "切换为便签" : "切换为待办",
+                    systemImage: "arrow.left.arrow.right",
+                    variant: .ghost
+                ) {
+                    viewModel.startQuickCapture(type: isTodo ? .note : .todo)
                 }
+                PPActionButton("保存", shortcut: "↩", variant: .primary) {
+                    viewModel.executeSelection(force: true, triggerSource: .pointerClick)
+                }
+                .disabled(!draft.hasContent)
+            }
+            .padding(.horizontal, Design.Space.xl)
+            .padding(.vertical, Design.Space.sm)
+            .overlay(dividerBottom, alignment: .bottom)
 
-                Rectangle()
-                    .fill(Constants.VisualStyle.divider)
-                    .frame(height: Constants.Layout.hairline)
-
-                if draft.hasContent {
-                    VStack(alignment: .leading, spacing: Design.Space.xs) {
-                        Text(draft.title)
-                            .font(.ui(.heading, weight: .semibold))
-                            .foregroundStyle(Constants.VisualStyle.text)
-                            .lineLimit(2)
-
+            ScrollView {
+                VStack(alignment: .leading, spacing: Design.Space.xl) {
+                    if draft.hasContent {
                         Text(draft.cleanedContent)
+                            .font(.ui(.heading))
+                            .lineSpacing(5)
+                            .foregroundStyle(Constants.VisualStyle.text)
+                    } else {
+                        Text(isTodo ? "在上方输入待办内容" : "在上方输入便签内容")
                             .font(.ui(.title))
-                            .lineSpacing(4)
-                            .foregroundStyle(Constants.VisualStyle.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(Constants.VisualStyle.textTertiary)
                     }
-                } else {
-                    Text(isTodo
-                         ? "在上方输入待办内容，按 Enter 保存"
-                         : "在上方输入便签内容，按 Enter 保存")
-                        .font(.ui(.body))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
-                        .padding(.vertical, Design.Space.sm)
-                }
 
-                HStack(spacing: Design.Space.xs) {
                     if draft.tags.isEmpty {
-                        Text("输入 #标签 会自动归类")
+                        Text("输入 #标签 可自动归类")
                             .font(.ui(.caption))
                             .foregroundStyle(Constants.VisualStyle.textTertiary)
                     } else {
-                        ForEach(draft.tags, id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.ui(.caption, weight: .medium))
-                                .foregroundStyle(Constants.VisualStyle.accent)
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-
-                    if draft.hasContent {
-                        PPActionButton(
-                            isTodo ? "改存为便签" : "改存为待办",
-                            shortcut: isTodo ? "⇧↩" : "⌥↩",
-                            variant: .ghost
-                        ) {
-                            viewModel.quickCreateEntryFromPanel(type: isTodo ? .note : .todo)
-                        }
-                        .fixedSize()
+                        Text(draft.tags.map { "#\($0)" }.joined(separator: "  "))
+                            .font(.ui(.body))
+                            .foregroundStyle(Constants.VisualStyle.accent)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Design.Space.xl)
             }
-            .padding(Design.Space.xl)
-            .background(
-                RoundedRectangle(cornerRadius: Design.cardCornerRadius, style: .continuous)
-                    .fill(Constants.VisualStyle.surfaceRaised)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Design.cardCornerRadius, style: .continuous)
-                    .strokeBorder(Constants.VisualStyle.borderStrong, lineWidth: Constants.Layout.hairline)
-            )
-            .padding(Design.Space.lg)
+
+            if draft.hasContent {
+                HStack {
+                    Text("\(draft.cleanedContent.count) 字")
+                        .font(.ui(.caption))
+                        .monospacedDigit()
+                        .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    Spacer(minLength: 0)
+                    PPActionButton(
+                        isTodo ? "改存为便签" : "改存为待办",
+                        shortcut: isTodo ? "⇧↩" : "⌥↩",
+                        variant: .ghost
+                    ) {
+                        viewModel.quickCreateEntryFromPanel(type: isTodo ? .note : .todo)
+                    }
+                }
+                .padding(.horizontal, Design.Space.xl)
+                .padding(.vertical, Design.Space.sm)
+            }
         }
-        .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -549,11 +565,12 @@ struct QuickPanelView: View {
             let rowWidth = max(listGeometry.size.width - Design.Space.md * 2, 0)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 1) {
+                    LazyVStack(spacing: 0) {
                         if viewModel.entries.isEmpty, viewModel.isLoadingEntries {
                             loadingState
                         } else if viewModel.entries.isEmpty {
                             emptyState
+                                .frame(minHeight: max(0, listGeometry.size.height - listInset * 2))
                         } else {
                             if viewModel.isShowingGlobalFallback {
                                 globalFallbackHeader
@@ -566,9 +583,8 @@ struct QuickPanelView: View {
                                     index: index,
                                     isSelected: entry.id == selectedEntryId,
                                     isHoverEnabled: hoverEnabled,
-                                    showNumber: showsShortcutNumbers,
                                     scopeBadgeText: scopeBadgeText(for: entry),
-                                    isCompact: appState.panelCompactRows,
+                                    density: appState.panelDensity,
                                     availableWidth: rowWidth,
                                     onTap: {
                                         guard !isContentInteractionBlocked else { return }
@@ -596,9 +612,14 @@ struct QuickPanelView: View {
                         }
                     }
                     .padding(.horizontal, Design.Space.md)
-                    .padding(.vertical, Design.Space.sm)
                 }
-                .scrollIndicators(.hidden)
+                // Preserve the gutter when scrolling to the first selected row.
+                .padding(.vertical, listInset)
+                .onChange(of: appState.panelDensity) { _, _ in
+                    if let selectedEntry = viewModel.selectedEntry {
+                        proxy.scrollTo(selectedEntry.id)
+                    }
+                }
                 .onChange(of: viewModel.scrollSelectionRevision) { _, _ in
                     guard let selectedEntry = viewModel.selectedEntry else { return }
                     if viewModel.selectedIndex == 0 {
@@ -634,7 +655,7 @@ struct QuickPanelView: View {
                         Text(resolvedType.displayName)
                             .font(.ui(.caption, weight: .semibold))
                     }
-                    .foregroundStyle(resolvedType.accentColor)
+                    .foregroundStyle(Constants.VisualStyle.textSecondary)
 
                     Text(projectLabel)
                         .font(.ui(.caption))
@@ -645,7 +666,7 @@ struct QuickPanelView: View {
                     if entry.isPinned {
                         Image(systemName: "pin.fill")
                             .font(.icon(.micro, weight: .semibold))
-                            .foregroundStyle(Constants.VisualStyle.warn)
+                            .foregroundStyle(Constants.VisualStyle.accent)
                     }
 
                     Spacer(minLength: 0)
@@ -672,12 +693,20 @@ struct QuickPanelView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: Design.Space.md) {
-                        Text(entry.title)
-                            .font(.ui(.heading, weight: .semibold))
-                            .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.text)
-                            .strikethrough(entry.isCompleted, color: Constants.VisualStyle.textTertiary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // A captured note often takes its title from the first line.
+                        // Keep the full body selectable and omit a redundant heading.
+                        if !entry.title.isEmpty && entry.listSummary == entry.previewLine {
+                            Text(entry.title)
+                                .font(.ui(.heading, weight: .semibold))
+                                .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.text)
+                                .strikethrough(entry.isCompleted, color: Constants.VisualStyle.textTertiary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        Text(entryUsageDescription(entry))
+                            .font(.ui(.caption))
+                            .foregroundStyle(Constants.VisualStyle.textTertiary)
 
                         if !entry.tags.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -739,12 +768,6 @@ struct QuickPanelView: View {
         }
     }
 
-    /// ⌘1-9 only address the browse list; once a query narrows it the numbers
-    /// would point at a different entry on every keystroke.
-    private var showsShortcutNumbers: Bool {
-        viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     private var loadingState: some View {
         HStack(spacing: 8) {
             ProgressView()
@@ -759,7 +782,7 @@ struct QuickPanelView: View {
 
     private var globalFallbackHeader: some View {
         HStack(spacing: 6) {
-            Image(systemName: "sparkle.magnifyingglass")
+            Image(systemName: "magnifyingglass")
                 .font(.icon(.micro, weight: .semibold))
                 .foregroundStyle(Constants.VisualStyle.accent)
             Text("当前分组没有匹配，以下是全部分组的结果")
@@ -776,24 +799,28 @@ struct QuickPanelView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: Design.Space.xl) {
-            Image(systemName: hasQuery ? "magnifyingglass" : "tray")
-                .font(.icon(.hero, weight: .light))
-                .foregroundStyle(Constants.VisualStyle.textQuaternary)
-                .accessibilityHidden(true)
-
+        VStack(spacing: 16) {
             VStack(spacing: Design.Space.xs) {
                 Text(emptyStateTitle)
-                    .font(.ui(.title, weight: .medium))
+                    .font(.ui(.heading, weight: .semibold))
                     .foregroundStyle(Constants.VisualStyle.text)
                 Text(emptyStateHint)
-                    .font(.ui(.caption))
+                    .font(.ui(.body))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
             }
             .multilineTextAlignment(.center)
 
             HStack(spacing: Design.Space.sm) {
-                if hasQuery {
+                if hasHiddenResults {
+                    PPActionButton("查看全部类型", variant: .primary) {
+                        viewModel.activeKindFilter = .all
+                    }
+                    if hasQuery {
+                        PPActionButton("清除搜索", variant: .ghost) {
+                            viewModel.query = ""
+                        }
+                    }
+                } else if hasQuery {
                     PPActionButton("存为便签", shortcut: "⇧↩", variant: .soft) {
                         viewModel.quickCreateEntryFromPanel(type: .note)
                     }
@@ -829,10 +856,17 @@ struct QuickPanelView: View {
             .fixedSize()
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        .padding(.vertical, 12)
+    }
+
+    private var hasHiddenResults: Bool {
+        viewModel.activeKindFilter != .all && viewModel.countForFilter(.all) > 0
     }
 
     private var emptyStateTitle: String {
+        if hasHiddenResults {
+            return "「\(viewModel.activeKindFilter.displayName)」下没有匹配的词条"
+        }
         if hasQuery {
             return "没有找到匹配的词条"
         }
@@ -843,6 +877,9 @@ struct QuickPanelView: View {
     }
 
     private var emptyStateHint: String {
+        if hasHiddenResults {
+            return "其他类型中有 \(viewModel.countForFilter(.all)) 条可查看"
+        }
         if hasQuery {
             return "已搜索全部分组，可以把输入的内容直接存下来"
         }
@@ -939,41 +976,34 @@ struct QuickPanelView: View {
 
     // MARK: - Footer
 
-    /// 方向键选择是列表的通用操作，不再占位；换成头部移下来的 Tab 切分组。
-    private var footerHints: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Design.Space.xl) {
-                primaryFooterHints
-                hint(keys: "⌘P", label: appState.isPanelPinned ? "取消固定" : "固定")
-                Spacer(minLength: 0)
-                footerCountLabel
-            }
+    private var footerActions: some View {
+        HStack(spacing: Design.Space.xs) {
+            if !viewModel.entries.isEmpty {
+                Text("\(viewModel.entries.count) 条")
+                    .font(.ui(.caption))
+                    .monospacedDigit()
+                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: Design.Space.md)
 
-            HStack(spacing: Design.Space.lg) {
-                primaryFooterHints
+                PPActionButton("预览", shortcut: "⌘Y", variant: .ghost, size: .regular) {
+                    viewModel.togglePreview()
+                }
+                PPActionButton("复制", shortcut: "⌘C", variant: .ghost, size: .regular) {
+                    viewModel.copySelectionOnly()
+                }
+                PPActionButton("执行", shortcut: "↩", variant: .primary, size: .regular) {
+                    viewModel.executeSelection(force: true, triggerSource: .pointerClick)
+                }
+            } else {
+                hint(keys: "Tab", label: "切换分组")
                 Spacer(minLength: 0)
-                footerCountLabel
+                hint(keys: "Esc", label: "关闭面板")
             }
         }
-        .padding(.horizontal, Design.Space.lg)
-        .frame(height: Constants.Layout.footerHeight)
-        .background(Constants.VisualStyle.scrim)
-    }
-
-    @ViewBuilder
-    private var primaryFooterHints: some View {
-        hint(keys: "↩", label: "执行")
-        hint(keys: showsShortcutNumbers ? "⌘1-9" : "⇧↩", label: showsShortcutNumbers ? "直达" : "记便签")
-        hint(keys: "⌘Y", label: "预览")
-        hint(keys: "Tab", label: "切分组")
-    }
-
-    private var footerCountLabel: some View {
-        Text("\(viewModel.entries.count) 条")
-            .font(.ui(.caption))
-            .monospacedDigit()
-            .foregroundStyle(Constants.VisualStyle.textTertiary)
-            .fixedSize()
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: isCompactHeader ? 36 : 40)
     }
 
     private func hint(keys: String, label: String) -> some View {
@@ -1002,14 +1032,18 @@ struct QuickPanelView: View {
 
 // MARK: - Panel Row
 
+private func entryUsageDescription(_ entry: Entry) -> String {
+    guard let lastUsed = entry.lastUsedAt else { return "尚未使用" }
+    return "已用 \(entry.useCount) 次 · 上次使用 \(PPRelativeTimeFormatter.relativeString(from: lastUsed))"
+}
+
 private struct PanelRow: View {
     let entry: Entry
     let index: Int
     let isSelected: Bool
     let isHoverEnabled: Bool
-    let showNumber: Bool
     let scopeBadgeText: String?
-    let isCompact: Bool
+    let density: ListDensity
     /// Supplied by the list rather than measured per row; see `resultsList`.
     let availableWidth: CGFloat
     let onTap: () -> Void
@@ -1025,9 +1059,8 @@ private struct PanelRow: View {
         index: Int,
         isSelected: Bool,
         isHoverEnabled: Bool,
-        showNumber: Bool,
         scopeBadgeText: String?,
-        isCompact: Bool,
+        density: ListDensity,
         availableWidth: CGFloat,
         onTap: @escaping () -> Void,
         onCopy: @escaping () -> Void,
@@ -1039,9 +1072,8 @@ private struct PanelRow: View {
         self.index = index
         self.isSelected = isSelected
         self.isHoverEnabled = isHoverEnabled
-        self.showNumber = showNumber
         self.scopeBadgeText = scopeBadgeText
-        self.isCompact = isCompact
+        self.density = density
         self.availableWidth = availableWidth
         self.onTap = onTap
         self.onCopy = onCopy
@@ -1055,129 +1087,76 @@ private struct PanelRow: View {
         nonmutating set { _isHovered.wrappedValue = newValue }
     }
 
-    private var isInteractiveTodo: Bool {
-        entry.type == Constants.EntryType.todo.rawValue || entry.type == Constants.EntryType.note.rawValue
-    }
-
     private var effectiveHovered: Bool {
         isHoverEnabled && isHovered
     }
 
-    private var showsQuickActions: Bool {
-        effectiveHovered
+    private var titleColor: Color {
+        isSelected ? Constants.VisualStyle.onAccent : Constants.VisualStyle.text
+    }
+
+    private var secondaryColor: Color {
+        isSelected ? Constants.VisualStyle.onAccent.opacity(0.78) : Constants.VisualStyle.textTertiary
+    }
+
+    private var rowHeight: CGFloat {
+        switch density {
+        case .compact: return 31
+        case .standard: return 47
+        case .detailed: return 62
+        }
     }
 
     var body: some View {
         let type = Constants.EntryType.resolve(entry.type)
-        let level = Constants.EntryLevel.resolve(useCount: entry.useCount)
-        let rowHeight = isCompact ? Constants.Layout.compactRowHeight : Constants.Layout.regularRowHeight
-        let metrics = RowMetrics(totalWidth: availableWidth)
 
-        // Fixed leading columns — number, then one 16pt glyph slot — so titles line
-        // up whether the slot holds a type icon or a todo checkbox. The checkbox
-        // used to sit in front of the number and shove the whole row 4pt right.
         HStack(spacing: Design.Space.md) {
-            if showNumber {
-                // 只有前 9 条能用 ⌘ 数字直达，后面的序号再淡一档。
-                Text("\(index + 1)")
-                    .font(.ui(.caption, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(
-                        isSelected
-                            ? Constants.VisualStyle.accent
-                            : (index < 9 ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.textQuaternary)
-                    )
-                    .frame(width: 18, height: rowHeight, alignment: .center)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onTap)
-            }
-
-            if isInteractiveTodo {
+            if type == .todo || entry.isCompleted {
                 Button(action: onToggleComplete) {
                     Image(systemName: entry.isCompleted ? "checkmark.circle.fill" : "circle")
-                        .font(.icon(.base))
-                        .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.success : Constants.VisualStyle.textTertiary)
-                        .frame(width: 16, height: rowHeight)
+                        .font(.ui(.title, weight: .medium))
+                        .foregroundStyle(secondaryColor)
+                        .frame(width: 24, height: rowHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .ppHelp(entry.isCompleted ? "标记为未完成" : "完成并划掉")
             } else {
-                Image(systemName: entry.isCompleted ? "checkmark.circle.fill" : type.symbolName)
-                    .font(.icon(.base))
-                    .foregroundStyle(
-                        entry.isCompleted
-                            ? Constants.VisualStyle.success
-                            : (isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
-                    )
-                    .frame(width: 16, height: rowHeight)
+                Image(systemName: type.symbolName)
+                    .font(.ui(.title, weight: .medium))
+                    .foregroundStyle(secondaryColor)
+                    .frame(width: 24, height: rowHeight)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onTap)
+                    .accessibilityHidden(true)
             }
 
             Button(action: onTap) {
                 HStack(spacing: Design.Space.md) {
-                    HStack(alignment: .firstTextBaseline, spacing: Design.Space.lg) {
-                        if let titleWidth = metrics.titleWidth {
-                            titleLabel
-                                .frame(width: titleWidth, alignment: .leading)
-                        } else {
-                            titleLabel
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                    rowText
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if metrics.showsPreview {
-                            Text(entry.previewLine)
-                                .font(.ui(.caption))
-                                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-
-                    // 次数与时间各占固定列宽，上下行才能对齐着扫读。
-                    HStack(spacing: Design.Space.sm) {
-                        if let scopeBadgeText {
-                            Text(scopeBadgeText)
-                                .font(.ui(.micro))
-                                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 96, alignment: .trailing)
-                        }
-                        Text(entry.useCount > 0 ? "\(entry.useCount)次" : "")
-                            .font(.ui(.micro))
-                            .monospacedDigit()
-                            .foregroundStyle(entry.useCount >= 25 ? level.color : Constants.VisualStyle.textTertiary)
-                            .frame(minWidth: 32, alignment: .trailing)
-                        if metrics.showsRecency {
-                            Text(recencyLabel)
-                                .font(.ui(.micro))
-                                .monospacedDigit()
-                                .foregroundStyle(isSelected ? Constants.VisualStyle.textSecondary : Constants.VisualStyle.textTertiary)
-                                .frame(minWidth: 30, alignment: .trailing)
-                        }
-                    }
-                    .layoutPriority(2)
-                    .fixedSize(horizontal: true, vertical: false)
-                    // The action strip overlays this corner; fading the meta out (rather
-                    // than removing it) keeps the row layout identical on hover, and
-                    // stops a half-covered "18 次" chip peeking out from under it.
-                    .opacity(showsQuickActions ? 0 : 1)
+                    // Keep text still as the shortcut gives way to three hover actions.
+                    Text(index < 9 ? "⌘\(index + 1)" : "")
+                        .font(.ui(.caption, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(secondaryColor)
+                        .frame(width: Constants.Layout.compactControlHeight * 3 + 4, alignment: .trailing)
+                        .opacity(effectiveHovered ? 0 : 1)
                 }
-                .padding(.trailing, Design.Space.lg)
+                .padding(.trailing, 12)
                 .frame(maxWidth: .infinity)
                 .frame(height: rowHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
-        .padding(.leading, Design.Space.xs)
+        .padding(.leading, Design.Space.md)
         .roundedHitTarget(cornerRadius: Design.rowCornerRadius)
         .overlay(alignment: .trailing) {
-            if showsQuickActions {
+            if effectiveHovered {
                 quickActionStrip
                     .padding(.trailing, Design.Space.sm)
             }
@@ -1186,7 +1165,7 @@ private struct PanelRow: View {
             RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
                 .fill(
                     isSelected
-                        ? Constants.VisualStyle.accentDim
+                        ? Constants.VisualStyle.accent
                         : (effectiveHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
                 )
         )
@@ -1214,6 +1193,8 @@ private struct PanelRow: View {
             Divider()
             Button(entry.isCompleted ? "标记为未完成" : "标记为已完成") { onToggleComplete() }
             Button(entry.isPinned ? "取消置顶" : "置顶词条") { onTogglePin() }
+            Divider()
+            Text(entryUsageDescription(entry))
         }
     }
 
@@ -1221,48 +1202,34 @@ private struct PanelRow: View {
         HStack(spacing: 2) {
             rowQuickActionButton(
                 systemImage: "doc.on.doc",
-                tint: Constants.VisualStyle.textSecondary,
                 help: "仅复制内容 (⌘C)",
                 action: onCopy
             )
             rowQuickActionButton(
                 systemImage: "eye",
-                tint: Constants.VisualStyle.textSecondary,
                 help: "预览全文 (⌘Y)",
                 action: onPreview
             )
             rowQuickActionButton(
                 systemImage: entry.isPinned ? "pin.fill" : "pin",
-                tint: entry.isPinned ? Constants.VisualStyle.warn : Constants.VisualStyle.textTertiary,
                 help: entry.isPinned ? "取消置顶" : "置顶词条",
                 action: onTogglePin
             )
         }
-        .padding(.horizontal, 3)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Constants.VisualStyle.surfaceRaised)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
         .fixedSize()
     }
 
     private func rowQuickActionButton(
         systemImage: String,
-        tint: Color,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.icon(.small))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 22)
-                .hoverHighlight(cornerRadius: 4)
+                .foregroundStyle(titleColor)
+                .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
+                .hoverHighlight(cornerRadius: 4, fill: titleColor.opacity(0.12))
                 .roundedHitTarget(cornerRadius: 4)
         }
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 4))
@@ -1271,37 +1238,82 @@ private struct PanelRow: View {
 
     private var titleLabel: some View {
         HStack(spacing: Design.Space.xs) {
-            Text(entry.title)
-                .font(.ui(.title, weight: .medium))
-                .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.text)
-                .strikethrough(entry.isCompleted, color: Constants.VisualStyle.textTertiary)
+            Text(entry.title.isEmpty ? entry.previewLine : entry.title)
+                .font(.ui(.title, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(entry.isCompleted ? secondaryColor : titleColor)
+                .strikethrough(entry.isCompleted, color: secondaryColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if entry.isPinned {
                 Image(systemName: "pin.fill")
                     .font(.icon(.micro, weight: .semibold))
-                    .foregroundStyle(Constants.VisualStyle.warn.opacity(0.85))
+                    .foregroundStyle(secondaryColor)
             }
         }
     }
 
-    /// How a row spends the width it is given. Kept strictly invariant with respect to
-    /// hover and selection state so crossing rows never triggers text re-measurement.
-    private struct RowMetrics {
-        let titleWidth: CGFloat?
-        let showsPreview: Bool
-        let showsRecency: Bool
-
-        init(totalWidth: CGFloat) {
-            let effectiveWidth = max(totalWidth, 0)
-            showsPreview = effectiveWidth >= 460
-            showsRecency = effectiveWidth >= 400
-            titleWidth = showsPreview ? min(max(effectiveWidth * 0.34, 160), 300) : nil
+    @ViewBuilder
+    private var rowText: some View {
+        switch density {
+        case .compact:
+            HStack(spacing: Design.Space.md) {
+                titleLabel
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let scopeName {
+                    Text(scopeName)
+                        .font(.ui(.caption))
+                        .foregroundStyle(secondaryColor)
+                        .lineLimit(1)
+                        .frame(maxWidth: min(availableWidth * 0.22, 140), alignment: .trailing)
+                        .layoutPriority(1)
+                } else if availableWidth >= 540, let preview = summary ?? tagList {
+                    Text(preview)
+                        .font(.ui(.caption))
+                        .foregroundStyle(secondaryColor)
+                        .lineLimit(1)
+                        .frame(width: availableWidth * 0.32, alignment: .leading)
+                }
+            }
+        case .standard, .detailed:
+            let text = summary
+            let type = Constants.EntryType.resolve(entry.type).displayName
+            VStack(alignment: .leading, spacing: 2) {
+                titleLabel
+                if density == .standard {
+                    metadataLine([scopeName, text ?? tagList ?? type])
+                } else {
+                    metadataLine([text ?? type])
+                    metadataLine([scopeName, text == nil ? nil : type, entryUsageDescription(entry), tagList])
+                }
+            }
         }
     }
 
-    private var recencyLabel: String {
-        PPRelativeTimeFormatter.compactRecency(from: entry.lastUsedAt)
+    private func metadataLine(_ parts: [String?]) -> some View {
+        Text(parts.compactMap { $0 }.joined(separator: " · "))
+            .font(.ui(.caption))
+            .monospacedDigit()
+            .foregroundStyle(secondaryColor)
+            .lineLimit(1)
+    }
+
+    private var scopeName: String? {
+        guard let scopeBadgeText,
+              !entry.title.hasPrefix(scopeBadgeText + "："),
+              !entry.title.hasPrefix(scopeBadgeText + ":") else { return nil }
+        let prefix = scopeBadgeText.prefix(10)
+        let ellipsis = prefix.endIndex < scopeBadgeText.endIndex ? "…" : ""
+        return "\(prefix)\(ellipsis)"
+    }
+
+    private var summary: String? {
+        let summary = entry.listSummary
+        return summary.isEmpty ? nil : summary
+    }
+
+    private var tagList: String? {
+        guard !entry.tags.isEmpty else { return nil }
+        return entry.tags.prefix(3).map { "#\($0)" }.joined(separator: "  ")
     }
 }
 
@@ -1362,98 +1374,10 @@ private struct ScopeDropdownItemRow: View {
             .roundedHitTarget(cornerRadius: 6)
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
-        }
-    }
-}
-
-private struct KindFilterChipButton: View {
-    let filter: QuickPanelViewModel.KindFilter
-    let isActive: Bool
-    let isHoverEnabled: Bool
-    let count: Int
-    let action: () -> Void
-
-    private var _isHovered = SwiftUI.State(initialValue: false)
-
-    init(
-        filter: QuickPanelViewModel.KindFilter,
-        isActive: Bool,
-        isHoverEnabled: Bool,
-        count: Int,
-        action: @escaping () -> Void
-    ) {
-        self.filter = filter
-        self.isActive = isActive
-        self.isHoverEnabled = isHoverEnabled
-        self.count = count
-        self.action = action
-    }
-
-    private var isHovered: Bool {
-        get { _isHovered.wrappedValue }
-        nonmutating set { _isHovered.wrappedValue = newValue }
-    }
-
-    private var effectiveHovered: Bool {
-        isHoverEnabled && isHovered
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let symbol = filter.symbolName {
-                    Image(systemName: symbol)
-                        .font(.icon(.micro))
-                }
-                Text(filter.displayName)
-                    .font(.ui(.caption, weight: isActive ? .semibold : .medium))
-                if count > 0, filter != .all {
-                    Text("\(count)")
-                        .font(.ui(.micro, weight: .medium))
-                        .monospacedDigit()
-                        .opacity(0.72)
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .foregroundStyle(
-                isActive
-                    ? Constants.VisualStyle.accent
-                    : (effectiveHovered ? Constants.VisualStyle.text : Constants.VisualStyle.textSecondary)
-            )
-            .opacity(count == 0 && !isActive ? 0.55 : 1)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        isActive
-                            ? Constants.VisualStyle.accentDim
-                            : (effectiveHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
-                    )
-            )
-            .roundedHitTarget(cornerRadius: 6)
-            .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("\(filter.displayName)，\(count) 条"))
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .onHover { hovering in
-            guard isHoverEnabled else {
-                if isHovered {
-                    isHovered = false
-                }
-                return
-            }
             if isHovered != hovering {
                 isHovered = hovering
-            }
-        }
-        .onChange(of: isHoverEnabled) { _, enabled in
-            if !enabled, isHovered {
-                isHovered = false
             }
         }
     }

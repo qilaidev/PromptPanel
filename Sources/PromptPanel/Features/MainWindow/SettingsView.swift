@@ -4,122 +4,148 @@ import KeyboardShortcuts
 import SwiftUI
 
 struct SettingsView: View {
+    static let sidebarWidth: CGFloat = 204
     @ObservedObject var viewModel: MainWindowViewModel
 
-    private let columnSpacing: CGFloat = Constants.Layout.sectionSpacing
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Constants.Layout.sectionSpacing) {
-                HStack(alignment: .center, spacing: 12) {
-                    PPSegmentedPicker(
-                        options: SettingsArea.allCases.map {
-                            .init(value: $0, title: $0.title, systemImage: $0.systemImage)
-                        },
-                        selection: viewModel.selectedSettingsArea
-                    ) { viewModel.selectedSettingsArea = $0 }
-                    Spacer(minLength: 8)
-                    SettingsHealthSummaryInline(viewModel: viewModel)
+        HStack(spacing: 0) {
+            navigation
+            Rectangle()
+                .fill(Constants.VisualStyle.border)
+                .frame(width: Constants.Layout.hairline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 32) {
+                    if let issue = SettingsHealthStrip.resolvePrimaryIssue(viewModel: viewModel),
+                       issue.area != .cloudSync || viewModel.selectedSettingsArea != .cloudSync {
+                        SettingsHealthIssueBanner(issue: issue, viewModel: viewModel)
+                    }
+                    selectedAreaContent
                 }
-
-                if let issue = SettingsHealthStrip.resolvePrimaryIssue(viewModel: viewModel) {
-                    SettingsHealthIssueBanner(issue: issue)
-                }
-
-                selectedAreaContent
+                .padding(.horizontal, 32)
+                .padding(.vertical, 28)
+                .frame(maxWidth: 800)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, Constants.Layout.sectionInset)
-            // 窗口拉得很宽时不再把每行的标签和开关扯到两端。
-            .frame(maxWidth: 1120)
-            .frame(maxWidth: .infinity)
+            // Each selection starts at its own heading, even after scrolling through logs.
+            .id(viewModel.selectedSettingsArea)
+            .background(Constants.VisualStyle.surfaceRaised)
         }
-        .scrollIndicators(.hidden)
-        .background(Constants.VisualStyle.bg)
+    }
+
+    private var navigation: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            navigationGroup("偏好", areas: [.preferences, .shortcuts, .cloudSync])
+            navigationGroup("数据", areas: [.maintenance, .activity])
+                .padding(.top, Design.Space.xl)
+            Spacer(minLength: 16)
+            SettingsHealthSummary(viewModel: viewModel)
+                .padding(Design.Space.lg)
+        }
+        .padding(.horizontal, Design.Space.lg)
+        .padding(.vertical, 16)
+        .frame(width: Self.sidebarWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Constants.VisualStyle.sidebar)
+    }
+
+    private func navigationGroup(_ title: String, areas: [SettingsArea]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.ui(.caption, weight: .medium))
+                .foregroundStyle(Constants.VisualStyle.sidebarMuted)
+                .padding(.horizontal, Design.Space.md)
+                .padding(.bottom, Design.Space.sm)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(areas) { area in
+                let active = viewModel.selectedSettingsArea == area
+                Button {
+                    viewModel.selectedSettingsArea = area
+                } label: {
+                    HStack(spacing: Design.Space.md) {
+                        Image(systemName: area.systemImage)
+                            .font(.icon(.base))
+                            .frame(width: 16)
+                            .foregroundStyle(active ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarMuted)
+                        Text(area.title)
+                            .font(.ui(.body, weight: active ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                        if area == .cloudSync, viewModel.hasUnsavedCloudSyncConfig {
+                            Text("未保存")
+                                .font(.ui(.caption))
+                                .foregroundStyle(active ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarMuted)
+                        }
+                    }
+                    .foregroundStyle(active ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarText)
+                    .padding(.horizontal, Design.Space.md)
+                    .frame(height: Constants.Layout.regularRowHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
+                            .fill(active ? Constants.VisualStyle.sidebarSelected : Color.clear)
+                    )
+                    .hoverHighlight(isEnabled: !active, fill: Constants.VisualStyle.sidebarHover)
+                    .fullHitTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
     }
 
     @ViewBuilder
     private var selectedAreaContent: some View {
         switch viewModel.selectedSettingsArea {
         case .preferences:
-            HStack(alignment: .top, spacing: columnSpacing) {
-                SettingsColumn {
-                    GeneralSettingsSection(viewModel: viewModel)
-                    PanelBehaviorSection(viewModel: viewModel)
-                    PermissionSection(viewModel: viewModel)
-                }
-
-                SettingsColumn {
-                    GlobalHotkeysSection()
-                    CloudSyncSection(viewModel: viewModel)
-                }
-            }
+            GeneralSettingsSection(viewModel: viewModel)
+            PanelBehaviorSection(viewModel: viewModel)
+            PermissionSection(viewModel: viewModel)
+        case .shortcuts:
+            GlobalHotkeysSection()
+            PanelShortcutsSection()
+        case .cloudSync:
+            CloudSyncSection(viewModel: viewModel)
         case .maintenance:
-            VStack(alignment: .leading, spacing: Constants.Layout.sectionSpacing) {
-                HStack(alignment: .top, spacing: columnSpacing) {
-                    SettingsColumn {
-                        OperationOverviewSection(viewModel: viewModel)
-                    }
-
-                    SettingsColumn {
-                        MaintenanceSection(viewModel: viewModel)
-                    }
-                }
-
-                DataLocationSection(viewModel: viewModel)
-                RecentExecutionsSection(viewModel: viewModel)
-            }
+            MaintenanceSection(viewModel: viewModel)
+            DataLocationSection(viewModel: viewModel)
+        case .activity:
+            OperationOverviewSection(viewModel: viewModel)
+            RecentExecutionsSection(viewModel: viewModel)
         }
     }
 }
 
-/// Two areas, not three.
-///
-/// 偏好 / 权限 / 维护 split eight short cards across three tabs, and the first two
-/// each filled well under half of a 1040x760 window — the settings tab opened on a
-/// screen that was mostly empty, and the permission controls sat a tab away from
-/// everything else you configure once and forget. 权限 folds into 偏好, which is
-/// what it always was: something you set once. The two names are unchanged, so
-/// every documented `设置 → 偏好 → …` path still resolves.
 enum SettingsArea: String, CaseIterable, Identifiable {
     case preferences
+    case shortcuts
+    case cloudSync
     case maintenance
+    case activity
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .preferences: return "偏好"
-        case .maintenance: return "维护"
+        case .preferences: return "通用"
+        case .shortcuts: return "快捷键"
+        case .cloudSync: return "云端同步"
+        case .maintenance: return "备份与维护"
+        case .activity: return "运行与记录"
         }
     }
 
     var systemImage: String {
         switch self {
         case .preferences: return "slider.horizontal.3"
+        case .shortcuts: return "keyboard"
+        case .cloudSync: return "icloud"
         case .maintenance: return "externaldrive"
+        case .activity: return "clock.arrow.circlepath"
         }
     }
 }
 
 // MARK: - Shared primitives
 
-private struct SettingsColumn<Content: View>: View {
-    let content: () -> Content
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Constants.Layout.sectionSpacing) {
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-}
-
-struct SettingsCard<Content: View, Accessory: View>: View {
+private struct SettingsSection<Content: View, Accessory: View>: View {
     let title: String
     let accessory: () -> Accessory
     let content: () -> Content
@@ -135,32 +161,25 @@ struct SettingsCard<Content: View, Accessory: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Design.Space.md) {
+        VStack(alignment: .leading, spacing: Design.Space.xs) {
             HStack(alignment: .center, spacing: Design.Space.sm) {
-                SectionHeading(title)
+                Text(title)
+                    .font(.ui(.display, weight: .semibold))
+                    .foregroundStyle(Constants.VisualStyle.text)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: Design.Space.md)
                 accessory()
             }
-            // 与图标按钮同高，带不带附加按钮的卡片标题都落在同一条线上。
             .frame(minHeight: Constants.Layout.compactControlHeight)
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
         }
-        .padding(Constants.Layout.sectionInset)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: Constants.Layout.sectionCornerRadius, style: .continuous)
-                .fill(Constants.VisualStyle.surfaceRaised)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Constants.Layout.sectionCornerRadius, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
     }
 }
 
-extension SettingsCard where Accessory == EmptyView {
+private extension SettingsSection where Accessory == EmptyView {
     init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
         self.init(title, accessory: { EmptyView() }, content: content)
     }
@@ -220,6 +239,7 @@ struct SettingsBanner: View {
 
 private enum SettingsHealthStrip {
     struct Issue {
+        let area: SettingsArea
         let message: String
         let systemImage: String
         let color: Color
@@ -230,7 +250,8 @@ private enum SettingsHealthStrip {
     static func resolvePrimaryIssue(viewModel: MainWindowViewModel) -> Issue? {
         if viewModel.isCloudSyncSecretAccessDenied {
             return Issue(
-                message: "云端同步令牌未能自动读取（升级后钥匙串权限变更），请前往「偏好 → 云端同步」重新粘贴 Token 并保存",
+                area: .cloudSync,
+                message: "无法读取原有同步令牌，请在云端同步中重新填写并保存。",
                 systemImage: "key.slash.fill",
                 color: Constants.VisualStyle.danger,
                 background: Constants.VisualStyle.dangerDim
@@ -238,7 +259,8 @@ private enum SettingsHealthStrip {
         }
         if let endpointError = viewModel.cloudSyncEndpointValidationError {
             return Issue(
-                message: "云端同步已中断：\(endpointError)",
+                area: .cloudSync,
+                message: "同步地址无效，\(endpointError)",
                 systemImage: "exclamationmark.icloud.fill",
                 color: Constants.VisualStyle.danger,
                 background: Constants.VisualStyle.dangerDim
@@ -247,7 +269,8 @@ private enum SettingsHealthStrip {
         if viewModel.isSyncAuthPaused || (viewModel.cloudSyncConnectionHealthy == false && viewModel.lastSyncErrorMessage != nil) {
             let detail = viewModel.lastSyncErrorMessage ?? "云端同步连接异常，请检查同步地址与访问令牌"
             return Issue(
-                message: "云端同步异常：\(detail)",
+                area: .cloudSync,
+                message: "云端同步异常，\(detail)",
                 systemImage: "exclamationmark.icloud.fill",
                 color: Constants.VisualStyle.danger,
                 background: Constants.VisualStyle.dangerDim
@@ -255,6 +278,7 @@ private enum SettingsHealthStrip {
         }
         if viewModel.hasAccessibilityPermission == false {
             return Issue(
+                area: .preferences,
                 message: "未开启辅助功能权限，当前仅支持复制到剪贴板",
                 systemImage: "exclamationmark.triangle.fill",
                 color: Constants.VisualStyle.warn,
@@ -263,6 +287,7 @@ private enum SettingsHealthStrip {
         }
         if let snapshot = viewModel.storageHealthSnapshot, snapshot.backupCount == 0 {
             return Issue(
+                area: .maintenance,
                 message: "暂无本地备份，建议手动备份一次",
                 systemImage: "externaldrive.badge.exclamationmark",
                 color: Constants.VisualStyle.warn,
@@ -271,6 +296,7 @@ private enum SettingsHealthStrip {
         }
         if let summary = viewModel.executionHealthSummary, summary.failedCount > 0 {
             return Issue(
+                area: .activity,
                 message: "近 7 天有 \(summary.failedCount) 次执行失败",
                 systemImage: "exclamationmark.octagon.fill",
                 color: Constants.VisualStyle.danger,
@@ -281,38 +307,30 @@ private enum SettingsHealthStrip {
     }
 }
 
-private struct SettingsHealthSummaryInline: View {
+private struct SettingsHealthSummary: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(viewModel.hasAccessibilityPermission ? Constants.VisualStyle.success : Constants.VisualStyle.warn)
-                .frame(width: 6, height: 6)
-            Text(summaryText)
-                .font(.ui(.caption, weight: .medium))
-                .foregroundStyle(Constants.VisualStyle.textSecondary)
-            Text("·")
-                .font(.ui(.caption))
-                .foregroundStyle(Constants.VisualStyle.textQuaternary)
-            Text("v" + Constants.appVersionDisplay)
-                .font(.ui(.caption))
-                .monospacedDigit()
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
+        VStack(alignment: .leading, spacing: Design.Space.sm) {
+            Label(
+                viewModel.hasAccessibilityPermission ? "辅助功能已授权" : "仅复制，未授权粘贴",
+                systemImage: viewModel.hasAccessibilityPermission ? "checkmark.circle" : "exclamationmark.circle"
+            )
+            if let snapshot = viewModel.storageHealthSnapshot {
+                Text("本地备份 \(snapshot.backupCount) 份")
+            }
+            Text("PromptPanel " + Constants.appVersionDisplay)
         }
+        .font(.ui(.caption))
+        .monospacedDigit()
+        .foregroundStyle(Constants.VisualStyle.sidebarMuted)
         .accessibilityElement(children: .combine)
-    }
-
-    private var summaryText: String {
-        let status = viewModel.hasAccessibilityPermission ? "辅助功能已授权" : "辅助功能未授权"
-        // 备份数还没读出来时就不写，不显示「--」占位。
-        guard let snapshot = viewModel.storageHealthSnapshot else { return status }
-        return "\(status) · 本地备份 \(snapshot.backupCount) 份"
     }
 }
 
 private struct SettingsHealthIssueBanner: View {
     let issue: SettingsHealthStrip.Issue
+    @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
         HStack(spacing: 8) {
@@ -320,9 +338,21 @@ private struct SettingsHealthIssueBanner: View {
                 .font(.icon(.base))
                 .foregroundStyle(issue.color)
             Text(issue.message)
-                .font(.ui(.body, weight: .medium))
+                .font(.ui(.body))
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if issue.area == .preferences {
+                PPActionButton("系统设置", systemImage: "arrow.up.forward", variant: .ghost) {
+                    viewModel.openAccessibilitySettings()
+                }
+                .fixedSize()
+            } else if issue.area != viewModel.selectedSettingsArea {
+                PPActionButton(issue.area.title, systemImage: "arrow.right", variant: .ghost) {
+                    viewModel.selectedSettingsArea = issue.area
+                }
+                .fixedSize()
+            }
         }
         .padding(.horizontal, Design.Space.lg)
         .padding(.vertical, Design.Space.sm)
@@ -342,9 +372,6 @@ struct SettingsRow<Control: View>: View {
     let hint: String?
     let control: Control
     let dense: Bool
-    /// Rows separate themselves from the row below. The last row in a card has no
-    /// row below it, so its hairline used to float against the card's inner padding
-    /// as a stray line — pass `showsDivider: false` there.
     let showsDivider: Bool
 
     init(
@@ -377,8 +404,8 @@ struct SettingsRow<Control: View>: View {
             Spacer(minLength: 10)
             control
         }
-        .padding(.vertical, dense ? Design.Space.xs : Design.Space.sm)
-        .frame(minHeight: dense ? 30 : 38)
+        .padding(.vertical, dense ? Design.Space.sm : Design.Space.md)
+        .frame(minHeight: dense ? 32 : 42)
         .overlay(alignment: .bottom) {
             if showsDivider {
                 Rectangle()
@@ -389,13 +416,13 @@ struct SettingsRow<Control: View>: View {
     }
 }
 
-// MARK: - Left column sections
+// MARK: - Preferences
 
 private struct GeneralSettingsSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
-        SettingsCard("通用") {
+        SettingsSection("通用") {
             SettingsRow(label: "主题") {
                 PPSegmentedPicker(
                     options: AppTheme.allCases.map {
@@ -403,6 +430,20 @@ private struct GeneralSettingsSection: View {
                     },
                     selection: viewModel.appTheme
                 ) { viewModel.setAppTheme($0) }
+            }
+            SettingsRow(label: "内容库密度") {
+                PPSegmentedPicker(
+                    options: ListDensity.allCases.map { .init(value: $0, title: $0.title) },
+                    selection: viewModel.libraryDensity,
+                    onSelect: viewModel.setLibraryDensity
+                )
+            }
+            SettingsRow(label: "快捷面板密度") {
+                PPSegmentedPicker(
+                    options: ListDensity.allCases.map { .init(value: $0, title: $0.title) },
+                    selection: viewModel.panelDensity,
+                    onSelect: viewModel.setPanelDensity
+                )
             }
             SettingsRow(label: "默认排序") {
                 PPSegmentedPicker(
@@ -413,7 +454,7 @@ private struct GeneralSettingsSection: View {
                 ) { viewModel.entrySortMode = $0 }
             }
             SettingsRow(label: "登录时启动") {
-                Toggle("", isOn: Binding(
+                Toggle("登录时启动", isOn: Binding(
                     get: { viewModel.launchAtLoginEnabled },
                     set: { viewModel.setLaunchAtLogin($0) }
                 ))
@@ -422,7 +463,7 @@ private struct GeneralSettingsSection: View {
                 .controlSize(.small)
             }
             SettingsRow(label: "自动更新") {
-                Toggle("", isOn: Binding(
+                Toggle("自动更新", isOn: Binding(
                     get: { viewModel.autoUpdateEnabled },
                     set: { viewModel.setAutoUpdateEnabled($0) }
                 ))
@@ -458,7 +499,7 @@ private struct GeneralSettingsSection: View {
 /// Every global action with its own set of interchangeable shortcuts.
 private struct GlobalHotkeysSection: View {
     var body: some View {
-        SettingsCard("全局快捷键", accessory: {
+        SettingsSection("全局快捷键", accessory: {
             Text("每项最多 \(GlobalHotkeyAction.maxBindings) 个 · 仅本机生效")
                 .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
@@ -476,23 +517,46 @@ private struct GlobalHotkeysSection: View {
     }
 }
 
+private struct PanelShortcutsSection: View {
+    var body: some View {
+        SettingsSection("面板内快捷键") {
+            shortcutRow("选择词条", "↑  ↓")
+            shortcutRow("执行所选词条", "↩")
+            shortcutRow("仅复制", "⌘ C")
+            shortcutRow("预览全文", "⌘ Y")
+            shortcutRow("将输入存为便签或待办", "⇧ ↩", "⌥ ↩")
+            shortcutRow("切换到下一组或上一组", "Tab", "⇧ Tab")
+            shortcutRow("固定或取消固定", "⌘ P", showsDivider: false)
+        }
+    }
+
+    private func shortcutRow(_ title: String, _ keys: String, _ alternate: String? = nil, showsDivider: Bool = true) -> some View {
+        SettingsRow(label: title, dense: true, showsDivider: showsDivider) {
+            HStack(spacing: Design.Space.xs) {
+                KbdLabel(text: keys)
+                if let alternate { KbdLabel(text: alternate) }
+            }
+        }
+    }
+}
+
 private struct PanelBehaviorSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
     @AppStorage(Constants.LocalDefaultsKey.restoreClipboardAfterPaste) private var restoreClipboardAfterPaste = false
 
     var body: some View {
-        SettingsCard("快捷面板") {
+        SettingsSection("快捷面板") {
             SettingsRow(
                 label: "粘贴后恢复剪贴板",
-                hint: "自动粘贴成功后放回你原来复制的内容；仅复制时保留词条"
+                hint: "自动粘贴成功后恢复原有内容。仅复制时保留词条。"
             ) {
-                Toggle("", isOn: $restoreClipboardAfterPaste)
+                Toggle("粘贴后恢复剪贴板", isOn: $restoreClipboardAfterPaste)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
             SettingsRow(label: "固定面板") {
-                Toggle("", isOn: Binding(
+                Toggle("固定面板", isOn: Binding(
                     get: { viewModel.isPanelPinned },
                     set: { viewModel.setPanelPinned($0) }
                 ))
@@ -501,18 +565,9 @@ private struct PanelBehaviorSection: View {
                 .controlSize(.small)
             }
             SettingsRow(label: "显示底栏键位") {
-                Toggle("", isOn: Binding(
+                Toggle("显示底栏键位", isOn: Binding(
                     get: { viewModel.panelShowFooter },
                     set: { viewModel.setPanelShowFooter($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
-            SettingsRow(label: "紧凑行高") {
-                Toggle("", isOn: Binding(
-                    get: { viewModel.panelCompactRows },
-                    set: { viewModel.setPanelCompactRows($0) }
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -567,7 +622,7 @@ private struct PanelSizeControls: View {
                 .monospacedDigit()
                 .foregroundStyle(Constants.VisualStyle.text)
                 .frame(width: 34, alignment: .trailing)
-            Stepper("", value: value, in: bounds, step: 20)
+            Stepper(label, value: value, in: bounds, step: 20)
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
@@ -590,80 +645,54 @@ private struct PermissionSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
-        SettingsCard("辅助功能权限") {
-            permissionPill
+        let granted = viewModel.hasAccessibilityPermission
+        SettingsSection("辅助功能权限") {
+            Text(granted ? "已授权" : "未授权")
+                .font(.ui(.body, weight: .medium))
+                .foregroundStyle(granted ? Constants.VisualStyle.textSecondary : Constants.VisualStyle.warn)
         } content: {
-            if !viewModel.hasAccessibilityPermission {
-                Text("未授权时仅支持复制到剪贴板。若系统设置已勾选仍显示未授权，可先重置授权再重新开启 PromptPanel.app。")
-                    .font(.ui(.caption))
-                    .foregroundStyle(Constants.VisualStyle.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, Design.Space.sm)
-
-                LazyVGrid(
-                    columns: Array(
-                        repeating: GridItem(.flexible(), spacing: Design.Space.xs),
-                        count: 2
-                    ),
-                    alignment: .leading,
-                    spacing: Design.Space.xs
-                ) {
-                    PPActionButton("请求授权", systemImage: "hand.raised", variant: .primary, size: .compact, fillsAvailableWidth: true) {
-                        viewModel.requestAccessibilityPermission()
+            SettingsRow(
+                label: "自动粘贴到原窗口",
+                hint: granted ? nil : "授权后可直接粘贴。已授权但无法粘贴时，请重新检测或重置授权。",
+                showsDivider: false
+            ) {
+                HStack(spacing: Design.Space.sm) {
+                    if !granted {
+                        PPActionButton("请求授权", variant: .primary) {
+                            viewModel.requestAccessibilityPermission()
+                        }
                     }
-                    PPActionButton("系统设置", systemImage: "arrow.up.forward", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
+                    PPActionButton("系统设置", systemImage: "arrow.up.forward") {
                         viewModel.openAccessibilitySettings()
                     }
-                    PPActionButton("重新检测", systemImage: "arrow.clockwise", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
+                    PPActionButton("重新检测", variant: .ghost) {
                         viewModel.refreshPermissionState()
                     }
-                    PPActionButton("重置授权", systemImage: "arrow.counterclockwise", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        viewModel.resetAccessibilityApproval()
+                    Menu {
+                        Button("重置授权", role: .destructive) {
+                            viewModel.resetAccessibilityApproval()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .frame(width: 26, height: 26)
+                            .hoverHighlight()
                     }
+                    .ppMenu()
+                    .ppHelp("更多权限操作")
                 }
-            } else {
-                HStack(spacing: Design.Space.xs) {
-                    PPActionButton("系统设置", systemImage: "arrow.up.forward", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        viewModel.openAccessibilitySettings()
-                    }
-                    PPActionButton("重新检测", systemImage: "arrow.clockwise", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        viewModel.refreshPermissionState()
-                    }
-                    PPActionButton("重置授权", systemImage: "arrow.counterclockwise", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                        viewModel.resetAccessibilityApproval()
-                    }
-                }
+                .fixedSize()
             }
         }
     }
-
-    private var permissionPill: some View {
-        let granted = viewModel.hasAccessibilityPermission
-        let color: Color = granted ? Constants.VisualStyle.success : Constants.VisualStyle.warn
-        let dim: Color = granted ? Constants.VisualStyle.successDim : Constants.VisualStyle.warnDim
-        return HStack(spacing: 4) {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(.icon(.micro, weight: .semibold))
-            Text(granted ? "已授权" : "未授权")
-                .font(.ui(.caption, weight: .medium))
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 7)
-        .frame(height: 22)
-        .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(dim)
-        )
-    }
 }
 
-// MARK: - Right column & maintenance sections
+// MARK: - Activity and maintenance
 
 private struct OperationOverviewSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
-        SettingsCard("运行概况") {
+        SettingsSection("运行概况") {
             QuietIconButton(systemImage: "arrow.clockwise", help: "刷新运行状态") {
                 viewModel.refreshOperationalStatus()
                 viewModel.refreshUpdaterStatus()
@@ -687,7 +716,7 @@ private struct OperationOverviewSection: View {
                     valueText(ByteCountFormatter.string(fromByteCount: snapshot.databaseSizeBytes, countStyle: .file))
                 }
                 SettingsRow(label: "本地备份", dense: true) {
-                    valueText("\(snapshot.backupCount) / \(Constants.automaticBackupRetentionCount) 份")
+                    valueText("\(snapshot.backupCount) 份")
                 }
                 SettingsRow(label: "最近备份", dense: true) {
                     valueText(format(date: snapshot.latestBackupModifiedAt))
@@ -712,15 +741,7 @@ private struct OperationOverviewSection: View {
                             accentValue: summary.failedCount > 0
                         )
                     }
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Constants.VisualStyle.tintSubtle)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                    )
+                    .padding(.vertical, Design.Space.sm)
                 }
                 .padding(.vertical, Design.Space.sm)
                 .overlay(
@@ -788,106 +809,60 @@ private struct OperationOverviewSection: View {
 private struct MaintenanceSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
-    private var isBusy: Bool {
-        viewModel.activeMaintenanceTask != nil
-    }
-
     var body: some View {
-        SettingsCard("维护操作") {
-            actionGroup(title: "备份与数据", columns: 3) {
-                PPActionButton("立即备份", systemImage: "plus", variant: .primary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.createBackupNow()
-                }
-                PPActionButton("数据目录", systemImage: "folder", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.openDataDirectory()
-                }
-                PPActionButton("备份目录", systemImage: "tray.full", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.openBackupDirectory()
-                }
-            }
-
-            actionGroup(title: "导入与导出", columns: 2) {
-                PPActionButton("导出 JSON", systemImage: "square.and.arrow.up", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.exportLibraryAsJSON()
-                }
-                PPActionButton("导出 MD", systemImage: "doc.text", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.exportLibraryAsMarkdown()
-                }
-                PPActionButton("导入 JSON", systemImage: "square.and.arrow.down", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.importLibraryFromJSON()
-                }
-                PPActionButton("导入 MD", systemImage: "doc.text.fill", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.importLibraryFromMarkdown()
+        SettingsSection("备份与维护") {
+            SettingsRow(label: "本地备份", hint: "手动备份会一直保留。") {
+                HStack(spacing: Design.Space.sm) {
+                    PPActionButton("打开备份目录", systemImage: "folder", variant: .ghost) {
+                        viewModel.openBackupDirectory()
+                    }
+                    PPActionButton("立即备份", systemImage: "externaldrive.badge.plus", variant: .primary) {
+                        viewModel.createBackupNow()
+                    }
                 }
             }
-
-            actionGroup(title: "诊断与清理", columns: 3) {
-                PPActionButton(
-                    viewModel.updaterActionTitle,
-                    systemImage: "arrow.down.circle",
-                    variant: viewModel.hasPendingAppUpdate ? .primary : .secondary,
-                    size: .compact,
-                    fillsAvailableWidth: true
-                ) {
+            SettingsRow(label: "导入词库", hint: "导入前会自动备份。") {
+                HStack(spacing: Design.Space.sm) {
+                    PPActionButton("导入 JSON") { viewModel.importLibraryFromJSON() }
+                    PPActionButton("导入 Markdown") { viewModel.importLibraryFromMarkdown() }
+                }
+            }
+            SettingsRow(label: "导出词库") {
+                HStack(spacing: Design.Space.sm) {
+                    PPActionButton("导出 JSON") { viewModel.exportLibraryAsJSON() }
+                    PPActionButton("导出 Markdown") { viewModel.exportLibraryAsMarkdown() }
+                }
+            }
+            SettingsRow(label: "应用更新", hint: viewModel.updaterStatusMessage) {
+                PPActionButton(viewModel.updaterActionTitle, systemImage: "arrow.down.circle") {
                     viewModel.checkForUpdates()
                 }
-                PPActionButton("导出诊断", systemImage: "doc.zipper", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.exportDiagnosticsBundle()
-                }
-                PPActionButton("清理日志", systemImage: "trash", variant: .danger, size: .compact, fillsAvailableWidth: true) {
-                    viewModel.cleanupLogs()
+            }
+            SettingsRow(label: "诊断与清理", hint: "清理仅移除 30 天前的执行日志。", showsDivider: false) {
+                HStack(spacing: Design.Space.sm) {
+                    PPActionButton("导出诊断", systemImage: "doc.zipper") {
+                        viewModel.exportDiagnosticsBundle()
+                    }
+                    PPActionButton("清理日志", systemImage: "trash", variant: .danger) {
+                        viewModel.cleanupLogs()
+                    }
                 }
             }
-
-            Text(footnote)
-                .font(.ui(.caption))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, Design.Space.xs)
         }
-    }
-
-    private var footnote: String {
-        if let task = viewModel.activeMaintenanceTask {
-            return task.hasPrefix("正在") ? task : "正在\(task)…"
-        }
-        return "导入前自动备份；手动备份不会自动清理"
-    }
-
-    @ViewBuilder
-    private func actionGroup<Content: View>(
-        title: String,
-        columns: Int,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: Design.Space.sm) {
-            Text(title)
-                .font(.ui(.caption, weight: .medium))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.flexible(), spacing: Design.Space.xs),
-                    count: columns
-                ),
-                alignment: .leading,
-                spacing: Design.Space.xs
-            ) {
-                content()
-            }
-        }
-        .padding(.vertical, Design.Space.xs)
-        .disabled(isBusy)
-        .opacity(isBusy ? 0.5 : 1)
+        .disabled(viewModel.activeMaintenanceTask != nil)
     }
 }
-
-// MARK: - Bottom full-width sections
 
 private struct DataLocationSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
-        SettingsCard("数据位置") {
+        SettingsSection("数据位置") {
+            PPActionButton("打开数据目录", systemImage: "folder", variant: .ghost) {
+                viewModel.openDataDirectory()
+            }
+            .disabled(viewModel.activeMaintenanceTask != nil)
+        } content: {
             if let snapshot = viewModel.storageHealthSnapshot {
                 VStack(alignment: .leading, spacing: Design.Space.xs) {
                     pathRow(title: "数据库", value: snapshot.databaseURL.path)
@@ -917,14 +892,11 @@ private struct DataLocationSection: View {
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .padding(.horizontal, Design.Space.md)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Constants.VisualStyle.tintSubtle)
-                )
-            QuietIconButton(systemImage: "doc.on.doc", help: "复制路径") {
+                .textSelection(.enabled)
+                .help(value)
+            QuietIconButton(systemImage: "doc.on.doc", help: "复制\(title)路径") {
                 copyPath(value)
             }
         }
@@ -941,7 +913,7 @@ private struct RecentExecutionsSection: View {
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
-        SettingsCard("最近执行记录") {
+        SettingsSection("最近执行记录") {
             if viewModel.recentExecutionLogs.isEmpty {
                 HStack(spacing: Design.Space.sm) {
                     Image(systemName: "tray")
@@ -976,10 +948,13 @@ private struct ExecutionLogRow: View {
                     .font(.ui(.body, weight: .semibold))
                     .foregroundStyle(resultColor)
                 Text(projectName)
+                    .lineLimit(1)
                     .font(.ui(.caption))
                     .foregroundStyle(Constants.VisualStyle.textSecondary)
                 Spacer(minLength: 0)
                 Text(log.createdAt.formatted(date: .abbreviated, time: .standard))
+                    .fixedSize()
+                    .monospacedDigit()
                     .font(.ui(.caption))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
             }
@@ -996,16 +971,13 @@ private struct ExecutionLogRow: View {
                 metaField(title: "失败原因", value: failureReasonTitle, isAlert: true)
             }
         }
-        .padding(Design.Space.sm)
+        .padding(.vertical, Design.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Constants.VisualStyle.tintSubtle)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Constants.VisualStyle.divider)
+                .frame(height: Constants.Layout.hairline)
+        }
     }
 
     private var resultTitle: String {
@@ -1043,10 +1015,13 @@ private struct ExecutionLogRow: View {
     private func metaField(title: String, value: String, mono: Bool = false, isAlert: Bool = false) -> some View {
         HStack(spacing: 4) {
             Text(title)
-                .font(.ui(.micro, weight: .medium))
+                .font(.ui(.caption))
+                .fixedSize()
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
             Text(value)
                 .font(.ui(.caption, weight: .medium, mono: mono))
+                .monospacedDigit()
+                .help(value)
                 .foregroundStyle(isAlert ? Constants.VisualStyle.danger : Constants.VisualStyle.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1103,13 +1078,9 @@ private struct CloudSyncSection: View {
     }
 
     private var channelDisplayName: String {
-        if let kind = viewModel.lastSyncReport?.channelKind {
-            return kind == "https" ? "HTTPS 端到端加密" : "本地或 iCloud 文件"
-        }
         let lower = trimmedEndpoint.lowercased()
-        if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
-            return "HTTPS 端到端加密"
-        }
+        if lower.hasPrefix("https://") { return "HTTPS 同步服务" }
+        if lower.hasPrefix("http://") { return "HTTP 同步服务" }
         return isConfigured ? "本地或 iCloud 文件" : "未配置通道"
     }
 
@@ -1130,41 +1101,21 @@ private struct CloudSyncSection: View {
     }
 
     var body: some View {
-        SettingsCard("云端同步") {
+        SettingsSection("云端同步") {
             if viewModel.syncBadgeState != .unconfigured {
                 SyncStatusBadge(state: viewModel.syncBadgeState, compact: true)
             }
         } content: {
-            // 没填同步地址时，开关、状态和同步按钮都没有意义，只留说明和填写框。
-            if isConfigured {
-                SettingsRow(
-                    label: "自动同步",
-                    hint: autoSyncModeDescription,
-                    showsDivider: false
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { viewModel.cloudSyncEnabled },
-                        set: { viewModel.setCloudSyncEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
-            } else {
-                Text("在多台 Mac 和手机之间同步词条。可以填自建服务地址，也可以选 iCloud 云盘里的文件。")
-                    .font(.ui(.caption))
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if viewModel.isSyncAuthPaused {
+            if viewModel.isSyncAuthPaused || viewModel.isCloudSyncSecretAccessDenied {
                 authPausedBanner
-                    .padding(.top, Design.Space.xs)
-            }
-
-            if isConfigured {
-                telemetryOverviewCard
                     .padding(.top, Design.Space.sm)
+            } else if let syncError = viewModel.lastSyncErrorMessage,
+                      viewModel.cloudSyncConnectionHealthy == false,
+                      viewModel.cloudSyncEndpointValidationError == nil {
+                Text(syncError)
+                    .font(.ui(.body))
+                    .foregroundStyle(Constants.VisualStyle.danger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: Design.Space.sm) {
@@ -1239,14 +1190,40 @@ private struct CloudSyncSection: View {
                     }
 
                 configPersistenceBar
-
-                if isConfigured {
-                    syncActions
-                }
-
-                advancedMenu
             }
             .padding(.top, Design.Space.md)
+
+            if isConfigured {
+                SettingsRow(label: "自动同步", hint: autoSyncModeDescription) {
+                    Toggle("自动同步", isOn: Binding(
+                        get: { viewModel.cloudSyncEnabled },
+                        set: { viewModel.setCloudSyncEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+                .padding(.top, Design.Space.md)
+                syncActions
+                telemetryOverview
+                    .padding(.top, Design.Space.xl)
+            } else {
+                Text("手机配对需要 HTTPS 同步服务。仅在 Mac 之间同步时，也可选择 iCloud 云盘中的文件。")
+                    .font(.ui(.body))
+                    .foregroundStyle(Constants.VisualStyle.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Design.Space.xl)
+            }
+
+            HStack(spacing: Design.Space.sm) {
+                PPActionButton("最近删除", systemImage: "trash", variant: .ghost) {
+                    showRecentlyDeleted()
+                }
+                .help("恢复最近 30 天内删除的词条")
+                Spacer()
+                advancedMenu
+            }
+            .padding(.top, Design.Space.xl)
         }
         .onDisappear {
             // 可能只填了一半，不能替用户保存；输入框里的内容会留着，回来可以接着填。
@@ -1263,7 +1240,6 @@ private struct CloudSyncSection: View {
         .alert("确认强制以本机覆盖云端？", isPresented: _isShowingForceOverwriteAlert.projectedValue) {
             Button("取消", role: .cancel) {}
             Button("强制覆盖云端", role: .destructive) {
-                commitCloudSyncConfig(showBanner: false)
                 viewModel.forcePushLocalToCloud()
             }
         } message: {
@@ -1271,56 +1247,52 @@ private struct CloudSyncSection: View {
         }
     }
 
-    @ViewBuilder
     private var syncActions: some View {
-        VStack(alignment: .leading, spacing: Design.Space.sm) {
-            PPActionButton(
-                "立即双向同步",
-                systemImage: "arrow.triangle.2.circlepath",
-                variant: .primary,
-                size: .regular,
-                fillsAvailableWidth: true
-            ) {
-                commitCloudSyncConfig(showBanner: false)
-                viewModel.syncCloudNow()
+        VStack(spacing: 0) {
+            SettingsRow(label: "手动同步") {
+                HStack(spacing: Design.Space.sm) {
+                    PPActionButton("测试连接", variant: .secondary) {
+                        viewModel.testCloudSyncConnection()
+                    }
+                    PPActionButton(
+                        hasUnsavedConfig ? "保存并同步" : "立即双向同步",
+                        systemImage: "arrow.triangle.2.circlepath",
+                        variant: hasUnsavedConfig ? .secondary : .primary
+                    ) {
+                        viewModel.syncCloudNow(saveDraft: true)
+                    }
+                    .help("先拉取云端更新并合并冲突，再推送本地新变更")
+                }
+                .disabled(isBusy || viewModel.syncBadgeState == .syncing)
             }
-            .disabled(isBusy)
-            .help("先拉取云端更新并合并冲突，再推送本地新变更")
-
-            HStack(spacing: Design.Space.xs) {
-                PPActionButton("测试连接", systemImage: "bolt.horizontal.circle", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    commitCloudSyncConfig(showBanner: false)
-                    viewModel.testCloudSyncConnection()
+            SettingsRow(label: "手机配对", hint: "配对信息包含访问令牌，请妥善保管。") {
+                HStack(spacing: Design.Space.sm) {
+                    PPActionButton("复制手机配置", systemImage: "doc.on.doc", variant: .ghost) {
+                        viewModel.copyMobileSyncBundleToClipboard()
+                    }
+                    PPActionButton("扫码配对手机", systemImage: "qrcode") {
+                        viewModel.openMobilePairingQRSheet()
+                    }
                 }
-                .disabled(isBusy || !isConfigured)
-
-                PPActionButton("扫码配对手机", systemImage: "qrcode", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    commitCloudSyncConfig(showBanner: false)
-                    viewModel.openMobilePairingQRSheet()
-                }
-                .disabled(!isConfigured)
-
-                PPActionButton("复制手机配置", systemImage: "iphone.and.arrow.forward", variant: .secondary, size: .compact, fillsAvailableWidth: true) {
-                    commitCloudSyncConfig(showBanner: false)
-                    viewModel.copyMobileSyncBundleToClipboard()
-                }
-                .disabled(!isConfigured)
             }
         }
+    }
+
+    private func showRecentlyDeleted() {
+        viewModel.refreshRecentSoftDeletedEntries()
+        isShowingTrashRecoverySheet = true
     }
 
     /// 没配置同步也要能打开：删除后的恢复入口就在这里，其他弹窗的说明都指向它。
     private var advancedMenu: some View {
         Menu {
             Button("仅从云端拉取合并到本地") {
-                commitCloudSyncConfig(showBanner: false)
                 viewModel.pullCloudOnly()
             }
-            .disabled(isBusy || !isConfigured)
+            .disabled(isBusy || !isConfigured || hasUnsavedConfig)
 
             Button("查看最近 30 天已删除（按条恢复）") {
-                viewModel.refreshRecentSoftDeletedEntries()
-                isShowingTrashRecoverySheet = true
+                showRecentlyDeleted()
             }
 
             Divider()
@@ -1328,7 +1300,7 @@ private struct CloudSyncSection: View {
             Button("强制以本机覆盖云端…", role: .destructive) {
                 isShowingForceOverwriteAlert = true
             }
-            .disabled(isBusy || !isConfigured)
+            .disabled(isBusy || !isConfigured || hasUnsavedConfig)
 
             Divider()
 
@@ -1336,33 +1308,19 @@ private struct CloudSyncSection: View {
                 viewModel.copyOpenSourceDeployCommand()
             }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "slider.horizontal.below.rectangle")
-                    .font(.icon(.small, weight: .medium))
+            HStack(spacing: Design.Space.sm) {
                 Text("高级操作")
-                    .font(.ui(.caption, weight: .medium))
-                Spacer(minLength: 4)
+                    .font(.ui(.body, weight: .medium))
                 Image(systemName: "chevron.down")
-                    .font(.icon(.nano, weight: .semibold))
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    .font(.icon(.micro, weight: .semibold))
             }
-            .foregroundStyle(Constants.VisualStyle.text)
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(Constants.VisualStyle.textSecondary)
+            .padding(.horizontal, Design.Space.md)
             .frame(height: Constants.Layout.compactControlHeight)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Constants.VisualStyle.tintMedium)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Constants.VisualStyle.borderStrong, lineWidth: Constants.Layout.hairline)
-            )
-            .hoverHighlight(cornerRadius: 6)
+            .hoverHighlight()
+            .fullHitTarget()
         }
-        .menuStyle(.button)
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-        .menuIndicator(.hidden)
+        .ppMenu()
     }
 
     private var authPausedBanner: some View {
@@ -1397,17 +1355,15 @@ private struct CloudSyncSection: View {
         )
     }
 
-    private var telemetryOverviewCard: some View {
+    private var telemetryOverview: some View {
         let report = viewModel.lastSyncReport
         return VStack(alignment: .leading, spacing: Design.Space.sm) {
             HStack(spacing: 6) {
-                Text("同步状态")
-                    .font(.ui(.caption, weight: .semibold))
-                    .foregroundStyle(Constants.VisualStyle.textSecondary)
+                SectionHeading("同步状态")
                 Spacer(minLength: 0)
                 if viewModel.cloudSyncConnectionStatus != "未检测" && viewModel.cloudSyncConnectionStatus != "未配置同步地址" {
                     Text(viewModel.cloudSyncConnectionStatus)
-                        .font(.ui(.micro, weight: .medium))
+                        .font(.ui(.caption, weight: .medium))
                         .foregroundStyle(
                             viewModel.cloudSyncConnectionHealthy == false
                                 ? Constants.VisualStyle.danger
@@ -1472,16 +1428,7 @@ private struct CloudSyncSection: View {
                 }
             }
         }
-        .padding(Design.Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Constants.VisualStyle.tintSubtle)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-        )
     }
 
     private var configPersistenceBar: some View {
@@ -1529,7 +1476,7 @@ private struct CloudSyncSection: View {
     private func telemetryStatColumn(title: String, detail: String, highlight: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.ui(.micro, weight: .medium))
+                .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textTertiary)
             Text(detail)
                 .font(.ui(.caption, weight: .medium))
@@ -1848,11 +1795,11 @@ private struct MobilePairingQRSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("手机端导入步骤：")
+                    Text("在手机上配对")
                         .font(.ui(.body, weight: .semibold))
                         .foregroundStyle(Constants.VisualStyle.text)
 
-                    Text("1. 打开手机端底栏「设置 → 云端同步」，点击「扫码读取配对图」直接拍摄此二维码；\n2. 或使用系统相机/微信扫码复制文本后，在手机端点击「粘贴剪贴板配置」一键填入并自动开启同步。")
+                    Text("打开「设置 → 云端同步」，选择「扫码配对」。也可复制配对配置到手机，再选择「粘贴配置」。\n\n二维码包含访问令牌，请勿分享。")
                         .font(.ui(.caption))
                         .foregroundStyle(Constants.VisualStyle.textSecondary)
                         .lineSpacing(3)

@@ -286,18 +286,20 @@ final class QuickPanelViewModel: ObservableObject {
         if let draft = quickCaptureDraft {
             return draft.type
         }
-        if currentProjectId == Constants.inboxProjectId
-            || projects.first(where: { $0.id == currentProjectId })?.groupKind == .inbox {
-            return .note
-        }
         switch activeKindFilter {
-        case .noteAndTodo, .note, .todo:
+        case .todo:
+            return .todo
+        case .noteAndTodo, .note:
             return .note
         case .code:
             return .code
         case .reply:
             return .reply
-        case .all, .prompt:
+        case .all:
+            let inInbox = currentProjectId == Constants.inboxProjectId
+                || projects.first(where: { $0.id == currentProjectId })?.groupKind == .inbox
+            return inInbox ? .note : .prompt
+        case .prompt:
             return .prompt
         }
     }
@@ -316,7 +318,7 @@ final class QuickPanelViewModel: ObservableObject {
         clearTransientStatus(reapplyBase: false)
         applyBaseStatus()
         // 写到一半的便签/待办要留着：点到别处面板就会自动收起，重新打开时不该丢掉正文。
-        // 普通搜索词仍然清空；按 Esc 关闭视为主动放弃，见 `handleEscape`。
+        // 普通搜索词下次打开时清空。保留还没保存的速记，直到主动清空或保存。
         if !query.isEmpty, quickCaptureDraft?.hasContent != true {
             clearQuerySilently()
         }
@@ -378,7 +380,7 @@ final class QuickPanelViewModel: ObservableObject {
             isScopeDropdownOpen = false
             return
         }
-        clearQuerySilently()
+        if quickCaptureDraft?.hasContent != true { clearQuerySilently() }
         closePanel()
     }
 
@@ -432,6 +434,17 @@ final class QuickPanelViewModel: ObservableObject {
 
     func togglePanelPinned() {
         setPanelPinned(!appState.isPanelPinned)
+    }
+
+    func setPanelDensity(_ density: ListDensity) {
+        guard density != appState.panelDensity else { return }
+        do {
+            try settingsRepository.setPanelDensity(density)
+            appState.panelDensity = density
+        } catch {
+            PPLogger.panel.error("Failed to persist panel density: \(error.localizedDescription)")
+            setStatus("保存快捷面板密度失败，请重试。", tone: .error)
+        }
     }
 
     func openAccessibilitySettings() {
@@ -662,9 +675,9 @@ final class QuickPanelViewModel: ObservableObject {
 
     /// Saves the current clipboard text directly as a scratchpad note in `速记与待办`.
     func quickCreateNoteFromClipboard() {
-        let clipboardText = clipboardTextProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        refreshClipboardState()
-        guard !clipboardText.isEmpty else {
+        let clipboardText = clipboardTextProvider() ?? ""
+        hasClipboardText = !clipboardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasClipboardText else {
             setTransientStatus("剪贴板暂无可保存的文本", tone: .info)
             return
         }
@@ -723,29 +736,28 @@ final class QuickPanelViewModel: ObservableObject {
 
         if let draft = quickCaptureDraft {
             resolvedType = (type == .note || type == .todo) ? type : draft.type
-            if draft.hasContent {
-                rawContent = draft.cleanedContent
-                tags = draft.tags
-            } else {
-                let clipboardText = clipboardTextProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                rawContent = clipboardText
-                tags = []
+            guard draft.hasContent else {
+                startQuickCapture(type: resolvedType)
+                return
             }
+            rawContent = draft.cleanedContent
+            tags = draft.tags
         } else {
             resolvedType = type
             let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedQuery.isEmpty {
-                let extracted = Self.extractAllTags(from: trimmedQuery)
-                rawContent = extracted.cleanedText.isEmpty ? trimmedQuery : extracted.cleanedText
-                tags = extracted.tags
-            } else {
-                let clipboardText = clipboardTextProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                rawContent = clipboardText
-                tags = []
+            guard !trimmedQuery.isEmpty else {
+                if type == .note || type == .todo {
+                    startQuickCapture(type: type)
+                } else {
+                    setTransientStatus("输入内容后按 ⌘N 新建词条", tone: .info)
+                }
+                return
             }
+            let extracted = Self.extractAllTags(from: trimmedQuery)
+            rawContent = extracted.cleanedText.isEmpty ? trimmedQuery : extracted.cleanedText
+            tags = extracted.tags
         }
 
-        refreshClipboardState()
         guard !rawContent.isEmpty, let entryRepository else {
             onOpenSettings()
             return

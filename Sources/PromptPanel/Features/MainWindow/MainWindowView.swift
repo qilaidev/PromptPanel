@@ -4,6 +4,9 @@ import SwiftUI
 
 struct MainWindowView: View {
     @ObservedObject var viewModel: MainWindowViewModel
+    private let showsSidebar = SwiftUI.State(initialValue: true)
+    private let preferredSidebarWidth = SwiftUI.State(initialValue: LibraryView.savedSidebarWidth)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var _isSyncPopoverOpen = SwiftUI.State(initialValue: false)
 
     init(viewModel: MainWindowViewModel) {
@@ -25,17 +28,18 @@ struct MainWindowView: View {
             Constants.VisualStyle.surface
                 .ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                windowHeader
-
+            GeometryReader { geometry in
+                let width = visibleSidebarWidth(in: geometry.size.width)
                 VStack(spacing: 0) {
+                    windowHeader(sidebarWidth: width)
                     if let bannerMessage = viewModel.bannerMessage {
                         SettingsBanner(
                             message: bannerMessage,
                             isBusy: viewModel.activeMaintenanceTask != nil,
                             onDismiss: { viewModel.bannerMessage = nil }
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.leading, width + Design.Space.xl)
+                        .padding(.trailing, Design.Space.xl)
                         .padding(.top, Design.Space.md)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
@@ -43,16 +47,22 @@ struct MainWindowView: View {
                     Group {
                         switch viewModel.selectedTab {
                         case .library:
-                            LibraryView(viewModel: viewModel)
+                            LibraryView(
+                                viewModel: viewModel,
+                                sidebarWidth: preferredSidebarWidth.projectedValue,
+                                visibleSidebar: width
+                            )
                         case .settings:
                             SettingsView(viewModel: viewModel)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transaction { $0.animation = nil }
+                    .allowsHitTesting(!isContextDropdownOpen)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(!isContextDropdownOpen)
+                .background(alignment: .leading) {
+                    Constants.VisualStyle.sidebar.frame(width: width)
+                }
             }
 
             if isContextDropdownOpen {
@@ -75,22 +85,28 @@ struct MainWindowView: View {
                     .zIndex(10)
 
                 contextSwitcherDropdown
-                    .padding(.leading, WindowChrome.trafficLightInset)
-                    .padding(.top, Constants.Layout.headerHeight + 4)
+                    .padding(.leading, showsSidebar.wrappedValue ? Design.Space.md : contextSwitcherInset)
+                    .padding(.top, showsSidebar.wrappedValue ? 0 : Constants.Layout.headerHeight + 4)
+                    .padding(.bottom, showsSidebar.wrappedValue ? LibraryView.defaultGroupFooterHeight + 4 : 0)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: showsSidebar.wrappedValue ? .bottomLeading : .topLeading
+                    )
                     .zIndex(20)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .topLeading)))
+                    .transition(.opacity)
             }
         }
-        // 顶栏兼任标题栏，内容要顶到窗口上沿。
-        .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(viewModel.appTheme.preferredColorScheme)
         .tint(Constants.VisualStyle.accent)
         .frame(
             minWidth: Constants.MainWindowLayout.minContentSize.width,
             minHeight: Constants.MainWindowLayout.minContentSize.height
         )
-        .animation(.easeOut(duration: 0.14), value: isContextDropdownOpen)
-        .animation(.easeOut(duration: 0.14), value: viewModel.bannerMessage != nil)
+        // Include the title bar in the minimum window height.
+        .ignoresSafeArea(.container, edges: .top)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isContextDropdownOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: viewModel.bannerMessage != nil)
         .onChange(of: viewModel.selectedTab) { _, _ in
             if isContextDropdownOpen {
                 closeContextDropdownImmediately()
@@ -160,60 +176,118 @@ struct MainWindowView: View {
                 viewModel.entryPendingDeletion = nil
             }
         } message: { entry in
-            Text("“\(entry.title)” 删除后可在「设置 → 云端同步 → 高级操作 → 最近 30 天已删除」中按条恢复。")
+            Text("“\(entry.title)” 删除后可在「设置 → 云端同步 → 最近删除」中按条恢复。")
         }
     }
 
     // MARK: - Header & Floating Context Switcher
 
-    private var windowHeader: some View {
-        ZStack {
-            segmentedControl
+    private var contextSwitcherInset: CGFloat {
+        WindowChrome.trafficLightInset + Constants.Layout.compactControlHeight + Design.Space.sm
+    }
 
-            HStack(alignment: .center, spacing: Design.Space.sm) {
-                contextSwitcherPill
+    // 标题栏、通知和分组列表共用同一条分界，拖动列宽时不会错位。
+    private func visibleSidebarWidth(in width: CGFloat) -> CGFloat {
+        guard viewModel.selectedTab == .library else { return SettingsView.sidebarWidth }
+        guard showsSidebar.wrappedValue else { return 0 }
+        return min(preferredSidebarWidth.wrappedValue, LibraryView.sidebarLimit(in: width).upperBound)
+    }
 
-                Spacer(minLength: 0)
-
-                headerSyncCapsule
-
-                PPActionButton("参考窗口", systemImage: "rectangle.split.2x1", variant: .ghost) {
-                    if isContextDropdownOpen {
-                        closeContextDropdownImmediately()
+    private func windowHeader(sidebarWidth: CGFloat) -> some View {
+        HStack(spacing: sidebarWidth > 0 ? 0 : Design.Space.sm) {
+            if sidebarWidth > 0 {
+                HStack(spacing: 0) {
+                    Spacer(minLength: WindowChrome.trafficLightInset)
+                    if viewModel.selectedTab == .library {
+                        sidebarToggle
+                    } else {
+                        Button {
+                            viewModel.selectedTab = .library
+                        } label: {
+                            Label("内容库", systemImage: "chevron.left")
+                                .font(.ui(.body, weight: .medium))
+                                .foregroundStyle(Constants.VisualStyle.sidebarText)
+                                .padding(.horizontal, Design.Space.md)
+                                .frame(height: Constants.Layout.compactControlHeight)
+                                .hoverHighlight(fill: Constants.VisualStyle.sidebarHover)
+                                .roundedHitTarget(cornerRadius: 6)
+                        }
+                        .buttonStyle(.plain)
+                        .ppHelp("返回内容库")
                     }
+                }
+                .padding(.trailing, Design.Space.lg)
+                .frame(width: sidebarWidth)
+            } else {
+                sidebarToggle
+                    .padding(.leading, WindowChrome.trafficLightInset)
+                contextSwitcher
+            }
+
+            HStack(spacing: Design.Space.md) {
+                if viewModel.selectedTab == .library {
+                    Text(viewModel.selectedProject?.name ?? "全部内容")
+                        .font(.ui(.heading, weight: .semibold))
+                        .foregroundStyle(Constants.VisualStyle.text)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(viewModel.displayedEntries.count) 条")
+                        .font(.ui(.caption))
+                        .monospacedDigit()
+                        .foregroundStyle(Constants.VisualStyle.textTertiary)
+                        .fixedSize()
+                } else {
+                    Text("设置")
+                        .font(.ui(.heading, weight: .semibold))
+                        .foregroundStyle(Constants.VisualStyle.text)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: Design.Space.lg)
+                headerSyncCapsule
+                PPActionButton("参考词库", systemImage: "rectangle.split.2x1", variant: .ghost) {
+                    closeContextDropdownImmediately()
                     viewModel.openReferenceWindow()
                 }
                 .fixedSize()
-                .help("打开参考窗口 (⌘⇧N)")
+                .help("打开参考词库 (⌘⇧N)")
+                if viewModel.selectedTab == .library {
+                    QuietIconButton(systemImage: "gearshape", help: "设置 (⌘,)") {
+                        closeContextDropdownImmediately()
+                        viewModel.selectedTab = .settings
+                    }
+                }
             }
-            // 只给左右两侧留边；分段控件不受红绿灯留位影响，始终对准窗口中线。
-            .padding(.leading, WindowChrome.trafficLightInset)
+            .padding(.leading, sidebarWidth > 0 ? Design.Space.xl : Design.Space.md)
             .padding(.trailing, Design.Space.lg)
+            .frame(height: Constants.Layout.headerHeight)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Constants.VisualStyle.divider).frame(height: Constants.Layout.hairline)
+            }
         }
         .frame(height: Constants.Layout.headerHeight)
-        .background(headerBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Constants.VisualStyle.divider)
-                .frame(height: Constants.Layout.hairline)
+        // 标题栏空白处保留原生窗口拖动，只在下拉已打开时截取点击。
+        .background {
+            if isContextDropdownOpen {
+                Color.clear.contentShape(Rectangle()).onTapGesture { closeContextDropdownImmediately() }
+            }
         }
     }
 
-    /// 只在下拉打开时才挂点击手势：手势会截走鼠标按下事件，常驻的话顶栏空白处就拖不动窗口了。
-    @ViewBuilder
-    private var headerBackground: some View {
-        if isContextDropdownOpen {
-            Constants.VisualStyle.surface
-                .contentShape(Rectangle())
-                .onTapGesture { closeContextDropdownImmediately() }
-        } else {
-            Constants.VisualStyle.surface
+    private var sidebarToggle: some View {
+        QuietIconButton(
+            systemImage: "sidebar.left",
+            tint: showsSidebar.wrappedValue ? Constants.VisualStyle.sidebarText : Constants.VisualStyle.textSecondary,
+            hoverFill: showsSidebar.wrappedValue ? Constants.VisualStyle.sidebarHover : Constants.VisualStyle.surfaceHover,
+            help: showsSidebar.wrappedValue ? "隐藏分组侧栏" : "显示分组侧栏"
+        ) {
+            closeContextDropdownImmediately()
+            showsSidebar.wrappedValue.toggle()
         }
     }
 
     @ViewBuilder
     private var headerSyncCapsule: some View {
-        if viewModel.syncBadgeState == .unconfigured {
+        if viewModel.syncBadgeState == .unconfigured || viewModel.hasUnsavedCloudSyncConfig {
             // 没配置同步的人不需要一直看到一个「未配置」状态，只留入口。
             QuietIconButton(systemImage: "cloud", help: "前往设置配置多设备云端同步") {
                 openSyncSettings()
@@ -228,7 +302,7 @@ struct MainWindowView: View {
             closeContextDropdownImmediately()
         }
         viewModel.selectedTab = .settings
-        viewModel.selectedSettingsArea = .preferences
+        viewModel.selectedSettingsArea = .cloudSync
     }
 
     private var configuredSyncCapsule: some View {
@@ -242,7 +316,7 @@ struct MainWindowView: View {
                 SyncStatusBadge(state: viewModel.syncBadgeState, compact: true)
             }
             .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-            .help("点击立即执行智能双向同步（先拉取云端合并，再推送本地变更）")
+            .help("立即双向同步")
             .contextMenu {
                 Button("立即双向同步") {
                     viewModel.syncCloudNow()
@@ -301,12 +375,10 @@ struct MainWindowView: View {
                     if let rev = report.remoteRevision ?? viewModel.cloudRemoteRevision {
                         syncPopoverRow(label: "云端版本", value: "r\(rev)")
                     }
+                    syncPopoverRow(label: "拉取分组", value: "新增 \(report.pulledProjectsCreated)  ·  更新 \(report.pulledProjectsUpdated)")
+                    syncPopoverRow(label: "拉取词条", value: "新增 \(report.pulledEntriesCreated)  ·  更新 \(report.pulledEntriesUpdated)  ·  删除 \(report.pulledDeletionsCount)")
                     syncPopoverRow(
-                        label: "拉取统计",
-                        value: "分组 +\(report.pulledProjectsCreated)/更\(report.pulledProjectsUpdated) · 词条 +\(report.pulledEntriesCreated)/更\(report.pulledEntriesUpdated)/删\(report.pulledDeletionsCount)"
-                    )
-                    syncPopoverRow(
-                        label: "推送统计",
+                        label: "上传",
                         value: report.pushedChangesCount > 0 ? "已推送 \(report.pushedChangesCount) 项" : (report.skippedPushReason ?? "本地无新变更")
                     )
                     if report.conflictsPreserved > 0 {
@@ -350,18 +422,21 @@ struct MainWindowView: View {
                 .frame(width: 56, alignment: .leading)
             Text(value)
                 .font(.ui(.caption, weight: .medium))
+                .monospacedDigit()
                 .foregroundStyle(Constants.VisualStyle.text)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var contextSwitcherPill: some View {
+    private var contextSwitcher: some View {
         Button {
             isContextDropdownOpen.toggle()
         } label: {
             HStack(spacing: 5) {
-                Text("当前面板")
+                Image(systemName: "scope")
+                    .font(.icon(.small))
+                    .foregroundStyle(Constants.VisualStyle.accent)
+                Text("快捷面板")
                     .font(.ui(.caption))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
                 Text(viewModel.projectName(for: viewModel.currentProjectId))
@@ -378,14 +453,14 @@ struct MainWindowView: View {
             .frame(height: Constants.Layout.compactControlHeight)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isContextDropdownOpen ? Constants.VisualStyle.surfaceActive : Constants.VisualStyle.tintSubtle)
+                    .fill(isContextDropdownOpen ? Constants.VisualStyle.surfaceActive : Color.clear)
             )
             .hoverHighlight(cornerRadius: 6, isEnabled: !isContextDropdownOpen)
             .roundedHitTarget(cornerRadius: 6)
         }
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
         .fixedSize()
-        .help("点击切换当前快捷面板分组")
+        .help("切换快捷面板分组，当前为「\(viewModel.projectName(for: viewModel.currentProjectId))」")
     }
 
     private var contextSwitcherDropdown: some View {
@@ -459,21 +534,6 @@ struct MainWindowView: View {
 
     private func closeContextDropdownImmediately() {
         isContextDropdownOpen = false
-    }
-
-    private var segmentedControl: some View {
-        PPSegmentedPicker(
-            options: [
-                .init(value: MainWindowViewModel.Tab.library, title: "内容库"),
-                .init(value: MainWindowViewModel.Tab.settings, title: "设置"),
-            ],
-            selection: viewModel.selectedTab
-        ) { tab in
-            if isContextDropdownOpen {
-                closeContextDropdownImmediately()
-            }
-            viewModel.selectedTab = tab
-        }
     }
 
     // MARK: - Binding helpers
@@ -627,15 +687,14 @@ private struct EntryEditorSheet: View {
                 }
 
                 HStack(alignment: .bottom, spacing: Design.Space.lg) {
-                    SheetField(label: "所属项目") {
+                    SheetField(label: "所属分组") {
                         Picker("", selection: $draft.projectId) {
                             ForEach(projects) { project in
                                 Text(project.name).tag(project.id)
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 176, alignment: .leading)
-                        .fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
                     SheetField(label: "类型") {
@@ -651,16 +710,14 @@ private struct EntryEditorSheet: View {
 
                     Toggle(isOn: $draft.isPinned) {
                         Text("置顶")
-                            .font(.ui(.title, weight: .medium))
+                            .font(.ui(.body, weight: .medium))
                     }
                     .toggleStyle(.checkbox)
                     .frame(height: 22, alignment: .center)
-
-                    Spacer(minLength: 0)
                 }
 
                 SheetField(label: "标签") {
-                    TextField("标签", text: $draft.tagsText, prompt: Text("多个标签用逗号分隔（单标签不超过 10 字）"))
+                    TextField("标签", text: $draft.tagsText, prompt: Text("用逗号分隔，每个标签不超过 10 字"))
                         .focused($focusedField, equals: .tags)
                         .sheetInput(isFocused: focusedField == .tags)
                 }
@@ -703,14 +760,15 @@ private struct EntryEditorSheet: View {
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $draft.content)
-                    .font(.ui(.title))
+                    .font(.ui(.title, mono: draft.type == Constants.EntryType.code.rawValue))
+                    .lineSpacing(5)
                     .scrollContentBackground(.hidden)
                     .padding(.horizontal, 3)
                     .padding(.vertical, 6)
                     .focused($focusedField, equals: .content)
 
                 if draft.content.isEmpty {
-                    Text("粘贴或输入要记录/执行的内容")
+                    Text("在这里输入或粘贴内容")
                         .font(.ui(.title))
                         // 与上面几个输入框的系统占位色一致。
                         .foregroundStyle(Color(nsColor: .placeholderTextColor))

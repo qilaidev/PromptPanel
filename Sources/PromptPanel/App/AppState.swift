@@ -23,12 +23,13 @@ final class AppState: ObservableObject {
     /// 不用 `@Published`：没有界面依赖它，而拖动面板时它每帧都变，会让所有观察者跟着重绘。
     var panelWindowOrigin: NSPoint?
     @Published var panelShowFooter: Bool = true
-    @Published var panelCompactRows: Bool = false
+    @Published var panelDensity: ListDensity = .standard
     @Published var appTheme: AppTheme = .system
 
     // MARK: - Main Window State
 
     @Published var isMainWindowVisible: Bool = false
+    @Published var libraryDensity: ListDensity = .standard
 
     // MARK: - Permission State
 
@@ -48,7 +49,8 @@ final class AppState: ObservableObject {
         panelContentSize: NSSize = Constants.panelContentSize,
         panelWindowOrigin: NSPoint? = nil,
         panelShowFooter: Bool = true,
-        panelCompactRows: Bool = false,
+        panelDensity: ListDensity = .standard,
+        libraryDensity: ListDensity = .standard,
         appTheme: AppTheme = .system
     ) {
         self.currentProjectId = currentProjectId
@@ -57,10 +59,11 @@ final class AppState: ObservableObject {
         self.panelContentSize = panelContentSize
         self.panelWindowOrigin = panelWindowOrigin
         self.panelShowFooter = panelShowFooter
-        self.panelCompactRows = panelCompactRows
+        self.panelDensity = panelDensity
+        self.libraryDensity = libraryDensity
         self.appTheme = appTheme
         PPLogger.app.info(
-            "Persisted state loaded: currentProject=\(currentProjectId ?? "nil"), defaultProject=\(defaultProjectId ?? "nil"), panelPinned=\(isPanelPinned), panelContentSize=\(Int(panelContentSize.width))x\(Int(panelContentSize.height)), panelWindowOrigin=\(panelWindowOrigin.map { "\(Int($0.x)),\(Int($0.y))" } ?? "nil"), showFooter=\(panelShowFooter), compact=\(panelCompactRows), theme=\(appTheme.rawValue)"
+            "Persisted state loaded: currentProject=\(currentProjectId ?? "nil"), defaultProject=\(defaultProjectId ?? "nil"), panelPinned=\(isPanelPinned), panelContentSize=\(Int(panelContentSize.width))x\(Int(panelContentSize.height)), panelWindowOrigin=\(panelWindowOrigin.map { "\(Int($0.x)),\(Int($0.y))" } ?? "nil"), showFooter=\(panelShowFooter), panelDensity=\(panelDensity.rawValue), libraryDensity=\(libraryDensity.rawValue), theme=\(appTheme.rawValue)"
         )
     }
 

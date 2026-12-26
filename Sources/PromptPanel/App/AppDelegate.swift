@@ -443,7 +443,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panelContentSize = try settingsRepository.getPanelContentSize()
         let panelWindowOrigin = try settingsRepository.getPanelWindowOrigin()
         let panelShowFooter = try settingsRepository.isPanelFooterVisible()
-        let panelCompactRows = try settingsRepository.isPanelCompactRows()
+        let panelDensity = try settingsRepository.getPanelDensity()
+        let libraryDensity = try settingsRepository.getLibraryDensity()
         let appTheme = try settingsRepository.getAppTheme()
 
         appState.loadPersistedState(
@@ -453,7 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panelContentSize: panelContentSize,
             panelWindowOrigin: panelWindowOrigin,
             panelShowFooter: panelShowFooter,
-            panelCompactRows: panelCompactRows,
+            panelDensity: panelDensity,
+            libraryDensity: libraryDensity,
             appTheme: appTheme
         )
     }
@@ -675,7 +677,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 toastService?.show(message: "已记入「速记与待办」：\(entry.title)", isSuccess: true)
             } else {
                 panelService?.show()
-                quickPanelViewModel?.query = "; "
+                if quickPanelViewModel?.quickCaptureDraft?.hasContent != true {
+                    quickPanelViewModel?.startQuickCapture(type: .note)
+                }
                 toastService?.show(message: "剪贴板暂无文本，已打开速记面板", isSuccess: false)
             }
         } catch {
@@ -800,6 +804,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(delayMs, 0))) { [weak self] in
             guard let self else { return }
             self.openMainWindow(targetTab: targetTab)
+            if environment["PROMPTPANEL_QA_MAIN_WINDOW_MIN_SIZE"] == "1", let window = self.mainWindow {
+                window.setContentSize(window.contentMinSize)
+            }
             self.scheduleQASnapshotIfNeeded(windowProvider: { [weak self] in
                 self?.mainWindow
             })

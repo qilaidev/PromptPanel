@@ -214,9 +214,25 @@ struct Entry: Identifiable, Codable, Equatable {
     /// Well past what fits in a single truncated row at any panel width.
     static let previewScanLimit = 240
 
+    /// Skip an already visible heading or a title generated from the first 36
+    /// (Mac) / 28 (Android) characters. Leave ordinary word prefixes alone.
+    var listSummary: String {
+        // Both lists already use the first line in place of a missing title.
+        guard !title.isEmpty, !previewLine.isEmpty else { return "" }
+        let heading = Self.makePreviewLine(from: title)
+        guard !heading.isEmpty, previewLine.hasPrefix(heading) else { return previewLine }
+        if previewLine == heading { return "" }
+        let firstLine = content.prefix(Self.previewScanLimit)
+            .drop(while: \.isWhitespace)
+            .prefix(while: { !$0.isNewline })
+        guard Self.makePreviewLine(from: String(firstLine)) == heading
+            || [28, 36].contains(title.prefix(37).count) else { return previewLine }
+        return String(previewLine.dropFirst(heading.count).drop(while: \.isWhitespace))
+    }
+
     static func makePreviewLine(from content: String) -> String {
         var out = ""
-        out.reserveCapacity(min(content.count, Entry.previewScanLimit))
+        out.reserveCapacity(min(content.utf8.count, Entry.previewScanLimit))
         var pendingSpace = false
         for character in content.prefix(Entry.previewScanLimit) {
             if character.isWhitespace || character.isNewline {

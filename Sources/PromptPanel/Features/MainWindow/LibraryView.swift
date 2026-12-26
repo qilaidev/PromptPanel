@@ -4,86 +4,81 @@ import SwiftUI
 struct LibraryView: View {
     @ObservedObject var viewModel: MainWindowViewModel
     @FocusState private var isEntrySearchFocused: Bool
-    private var isQuickJotFocusedState = SwiftUI.State<Bool>(initialValue: false)
-    private var sidebarWidthState = SwiftUI.State<CGFloat>(
-        initialValue: LibraryView.storedWidth(forKey: LibraryView.sidebarWidthKey, range: 168...272, fallback: 204)
-    )
-    private var entriesWidthState = SwiftUI.State<CGFloat>(
-        initialValue: LibraryView.storedWidth(forKey: LibraryView.entriesWidthKey, range: 280...440, fallback: 332)
-    )
-    private var sidebarDragStartState = SwiftUI.State<CGFloat?>(initialValue: nil)
-    private var entriesDragStartState = SwiftUI.State<CGFloat?>(initialValue: nil)
+    @Binding var sidebarWidth: CGFloat
+    let visibleSidebar: CGFloat
+    private var showsSidebar: Bool { visibleSidebar > 0 }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let isQuickJotFocused = SwiftUI.State(initialValue: false)
+    private static let defaultGroupControlHeight: CGFloat = 40
+    private static let defaultGroupInset = Design.Space.xs
+    static let defaultGroupFooterHeight = defaultGroupControlHeight + 2 * defaultGroupInset
+    static var savedSidebarWidth: CGFloat {
+        storedWidth(forKey: sidebarWidthKey, range: sidebarRange, fallback: 204)
+    }
+
+    static func sidebarLimit(in width: CGFloat) -> ClosedRange<CGFloat> {
+        sidebarRange.limited(to: width - minimumEditorWidth - entriesRange.lowerBound - 2 * Constants.Layout.hairline)
+    }
+
+    private let entriesWidth = SwiftUI.State(initialValue: LibraryView.storedWidth(
+        forKey: LibraryView.entriesWidthKey, range: LibraryView.entriesRange, fallback: 332
+    ))
 
     private static let sidebarWidthKey = "libraryColumnWidth.sidebar"
     private static let entriesWidthKey = "libraryColumnWidth.entries"
+    private static let sidebarRange: ClosedRange<CGFloat> = 168...272
+    private static let entriesRange: ClosedRange<CGFloat> = 280...440
+    private static let minimumEditorWidth: CGFloat = 416
 
     private static func storedWidth(forKey key: String, range: ClosedRange<CGFloat>, fallback: CGFloat) -> CGFloat {
         let stored = CGFloat(UserDefaults.standard.double(forKey: key))
         return stored > 0 ? min(max(stored, range.lowerBound), range.upperBound) : fallback
     }
 
-    init(viewModel: MainWindowViewModel) {
+    init(viewModel: MainWindowViewModel, sidebarWidth: Binding<CGFloat>, visibleSidebar: CGFloat) {
         self.viewModel = viewModel
-    }
-
-    private var isQuickJotFocused: Bool {
-        get { isQuickJotFocusedState.wrappedValue }
-        nonmutating set { isQuickJotFocusedState.wrappedValue = newValue }
-    }
-
-    private var sidebarWidth: CGFloat {
-        get { sidebarWidthState.wrappedValue }
-        nonmutating set { sidebarWidthState.wrappedValue = newValue }
-    }
-
-    private var entriesWidth: CGFloat {
-        get { entriesWidthState.wrappedValue }
-        nonmutating set { entriesWidthState.wrappedValue = newValue }
+        self._sidebarWidth = sidebarWidth
+        self.visibleSidebar = visibleSidebar
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            projectsColumn
-                .frame(width: sidebarWidth)
-                .background(
-                    ZStack {
-                        VisualEffectMaterialView(
-                            material: .sidebar,
-                            blendingMode: .withinWindow,
-                            state: .followsWindowActiveState
-                        )
-                        Constants.VisualStyle.sidebar.opacity(0.65)
-                    }
-                )
+        GeometryReader { geometry in
+            // 缩窄窗口只临时压缩列表，给编辑器留出操作空间。重新拉宽后恢复用户拖好的列宽。
+            let dividers = Constants.Layout.hairline * (showsSidebar ? 2 : 1)
+            let space = geometry.size.width - Self.minimumEditorWidth - dividers
+            let entriesLimit = Self.entriesRange.limited(to: space - visibleSidebar)
 
-            ResizableColumnDivider(
-                width: sidebarWidthState.projectedValue,
-                dragStartWidth: sidebarDragStartState.projectedValue,
-                range: 168...272,
-                defaultWidth: 204
-            )
-            .zIndex(1)
+            HStack(spacing: 0) {
+                if showsSidebar {
+                    projectsColumn
+                        .frame(width: visibleSidebar)
+                        .background(Constants.VisualStyle.sidebar)
 
-            entriesColumn
-                .frame(width: entriesWidth)
-                .background(Constants.VisualStyle.surface)
+                    ResizableColumnDivider(
+                        width: $sidebarWidth,
+                        range: Self.sidebarLimit(in: geometry.size.width),
+                        defaultWidth: 204
+                    )
+                    .zIndex(1)
+                }
 
-            ResizableColumnDivider(
-                width: entriesWidthState.projectedValue,
-                dragStartWidth: entriesDragStartState.projectedValue,
-                range: 280...440,
-                defaultWidth: 332
-            )
-            .zIndex(1)
+                entriesColumn
+                    .frame(width: min(entriesWidth.wrappedValue, entriesLimit.upperBound))
+                    .background(Constants.VisualStyle.surface)
 
-            PreviewPane(viewModel: viewModel, inlineSession: viewModel.inlineSession)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Constants.VisualStyle.surfaceRaised)
+                ResizableColumnDivider(width: entriesWidth.projectedValue, range: entriesLimit, defaultWidth: 332)
+                    .zIndex(1)
+
+                PreviewPane(viewModel: viewModel, inlineSession: viewModel.inlineSession)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Constants.VisualStyle.surfaceRaised)
+            }
         }
         .onChange(of: sidebarWidth) { _, width in
             UserDefaults.standard.set(Double(width), forKey: Self.sidebarWidthKey)
         }
-        .onChange(of: entriesWidth) { _, width in
+        .onChange(of: entriesWidth.wrappedValue) { _, width in
             UserDefaults.standard.set(Double(width), forKey: Self.entriesWidthKey)
         }
         .alert(
@@ -98,7 +93,7 @@ struct LibraryView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("只清理当前搜索和筛选范围内的已完成记录。30 天内可在「设置 → 云端同步 → 高级操作」中恢复。")
+            Text("只清理当前搜索和筛选范围内的已完成记录。30 天内可在「设置 → 云端同步 → 最近删除」中恢复。")
         }
     }
 
@@ -111,8 +106,67 @@ struct LibraryView: View {
     // MARK: - Column 1: Native macOS Sidebar (Inbox / Categories / Projects / Archived)
 
     private var projectsColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("内容库")
+                .font(.ui(.display, weight: .semibold))
+                .foregroundStyle(Constants.VisualStyle.sidebarText)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 18)
+                .padding(.vertical, Design.Space.xs)
+            projectGroups
+            Rectangle()
+                .fill(Constants.VisualStyle.sidebarHover)
+                .frame(height: Constants.Layout.hairline)
+                .padding(.horizontal, Design.Space.lg)
+            defaultGroupButton
+        }
+    }
+
+    private var defaultGroupButton: some View {
+        let name = viewModel.projectName(for: viewModel.currentProjectId)
+        return Button {
+            viewModel.isContextDropdownOpen.toggle()
+        } label: {
+            HStack(spacing: Design.Space.md) {
+                Image(systemName: "scope")
+                    .font(.icon(.base))
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: Design.Space.xs) {
+                    ViewThatFits(in: .horizontal) {
+                        Text("快捷面板默认分组")
+                        Text("面板默认分组")
+                    }
+                    .font(.ui(.micro))
+                    .lineLimit(1)
+                    .foregroundStyle(Constants.VisualStyle.sidebarMuted)
+                    Text(name)
+                        .font(.ui(.body, weight: .medium))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.icon(.micro, weight: .medium))
+                    .foregroundStyle(Constants.VisualStyle.sidebarMuted)
+            }
+            .foregroundStyle(Constants.VisualStyle.sidebarText)
+            .padding(.horizontal, Design.Space.md)
+            .frame(height: Self.defaultGroupControlHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(viewModel.isContextDropdownOpen ? Constants.VisualStyle.sidebarHover : .clear)
+            )
+            .hoverHighlight(fill: Constants.VisualStyle.sidebarHover)
+            .roundedHitTarget(cornerRadius: 6)
+        }
+        .buttonStyle(.plain)
+        .ppHelp("切换快捷面板默认分组，当前为「\(name)」")
+        .padding(.horizontal, Design.Space.lg)
+        .padding(.vertical, Self.defaultGroupInset)
+    }
+
+    private var projectGroups: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Design.Space.xl) {
+            VStack(alignment: .leading, spacing: Design.Space.lg) {
                 // Section 1: 全部与速记
                 VStack(alignment: .leading, spacing: 2) {
                     SidebarGroupRow(
@@ -120,8 +174,7 @@ struct LibraryView: View {
                         systemImage: "tray.2",
                         count: viewModel.totalEntryCount,
                         isSelected: viewModel.selectedProjectId == MainWindowViewModel.allProjectsSelection,
-                        isCurrentContext: false,
-                        badgeText: nil
+                        isCurrentContext: false
                     ) {
                         viewModel.selectedProjectId = MainWindowViewModel.allProjectsSelection
                     }
@@ -133,7 +186,6 @@ struct LibraryView: View {
                             count: viewModel.entryCount(forProjectId: inbox.id),
                             isSelected: viewModel.selectedProjectId == inbox.id,
                             isCurrentContext: inbox.id == viewModel.currentProjectId,
-                            badgeText: nil,
                             onSetCurrentContext: {
                                 viewModel.setCurrentProject(inbox.id)
                             },
@@ -144,12 +196,12 @@ struct LibraryView: View {
                             viewModel.selectedProjectId = inbox.id
                         }
                         .contextMenu {
-                            Button("设为快捷面板当前上下文") {
-                                viewModel.selectedProjectId = inbox.id
-                                viewModel.setCurrentProjectToSelected()
+                            Button("设为快捷面板默认分组") {
+                                viewModel.setCurrentProject(inbox.id)
                             }
                             Button("新建待办或笔记") {
                                 viewModel.selectedProjectId = inbox.id
+                                guard viewModel.selectedProjectId == inbox.id else { return }
                                 viewModel.startCreateEntry()
                             }
                         }
@@ -169,7 +221,6 @@ struct LibraryView: View {
                             count: viewModel.entryCount(forProjectId: category.id),
                             isSelected: viewModel.selectedProjectId == category.id,
                             isCurrentContext: category.id == viewModel.currentProjectId,
-                            badgeText: nil,
                             onSetCurrentContext: {
                                 viewModel.setCurrentProject(category.id)
                             },
@@ -194,7 +245,7 @@ struct LibraryView: View {
                     if viewModel.activeProjects.isEmpty {
                         Text("暂无项目")
                             .font(.ui(.caption))
-                            .foregroundStyle(Constants.VisualStyle.textTertiary)
+                            .foregroundStyle(Constants.VisualStyle.sidebarMuted)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                     } else {
@@ -205,7 +256,6 @@ struct LibraryView: View {
                                 count: viewModel.entryCount(forProjectId: project.id),
                                 isSelected: viewModel.selectedProjectId == project.id,
                                 isCurrentContext: project.id == viewModel.currentProjectId,
-                                badgeText: nil,
                                 onSetCurrentContext: {
                                     viewModel.setCurrentProject(project.id)
                                 },
@@ -226,19 +276,19 @@ struct LibraryView: View {
                 if !viewModel.archivedProjects.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
                                 viewModel.isArchivedSectionExpanded.toggle()
                             }
                         } label: {
                             HStack(spacing: 4) {
                                 Text("已归档 \(viewModel.archivedProjects.count)")
-                                    .font(.ui(.micro, weight: .semibold))
+                                    .font(.ui(.caption, weight: .medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                                    .foregroundStyle(Constants.VisualStyle.sidebarMuted)
                                 Spacer()
                                 Image(systemName: viewModel.isArchivedSectionExpanded ? "chevron.down" : "chevron.right")
                                     .font(.icon(.micro, weight: .semibold))
-                                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                                    .foregroundStyle(Constants.VisualStyle.sidebarMuted)
                             }
                             .padding(.horizontal, 8)
                             .frame(height: 22)
@@ -255,8 +305,7 @@ struct LibraryView: View {
                                         systemImage: "archivebox",
                                         count: viewModel.entryCount(forProjectId: archived.id),
                                         isSelected: viewModel.selectedProjectId == archived.id,
-                                        isCurrentContext: false,
-                                        badgeText: nil
+                                        isCurrentContext: false
                                     ) {
                                         viewModel.selectedProjectId = archived.id
                                     }
@@ -269,31 +318,30 @@ struct LibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Design.Space.lg)
+            .padding(.vertical, Design.Space.sm)
         }
     }
 
     @ViewBuilder
     private func projectContextMenu(for project: Project) -> some View {
         if !project.isArchived {
-            Button("设为快捷面板当前上下文") {
-                viewModel.selectedProjectId = project.id
-                viewModel.setCurrentProjectToSelected()
+            Button("设为快捷面板默认分组") {
+                viewModel.setCurrentProject(project.id)
             }
             .disabled(project.id == viewModel.currentProjectId)
         }
 
-        Button("打开参考窗口 (⌘⇧N)") {
+        Button("打开参考词库 (⌘⇧N)") {
             viewModel.selectedProjectId = project.id
+            guard viewModel.selectedProjectId == project.id else { return }
             viewModel.openReferenceWindow()
         }
 
         Divider()
 
         Button("重命名…") {
-            viewModel.selectedProjectId = project.id
-            viewModel.startRenameSelectedProject()
+            viewModel.startRenameProject(project)
         }
 
         if !project.isSystemProtected {
@@ -322,27 +370,28 @@ struct LibraryView: View {
 
     private var entriesColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: Design.Space.md) {
-                HStack(spacing: Design.Space.md) {
-                    searchBar
-                    createSplitButton
-                }
-                quickJotBar
+            HStack(spacing: Design.Space.md) {
+                searchBar
+                createSplitButton
             }
             .padding(.horizontal, Design.Space.lg)
-            .padding(.top, Design.Space.lg)
-            .padding(.bottom, Design.Space.xs)
-
+            .padding(.top, Design.Space.md)
             filterRow
             horizontalDivider
-
             entriesList
+            horizontalDivider
+
+            // 速记固定在列表底部，展开操作区时搜索框和首条结果保持原位。
+            quickJotBar
+                .padding(.horizontal, Design.Space.md)
+                .padding(.vertical, Design.Space.sm)
+                .frame(minHeight: Self.defaultGroupFooterHeight)
         }
     }
 
     private var quickJotBar: some View {
         let isJotEmpty = viewModel.quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let isQuickJotExpanded = !isJotEmpty || isQuickJotFocused
+        let isQuickJotExpanded = !isJotEmpty || isQuickJotFocused.wrappedValue
         let canToggleInboxRouting: Bool = {
             guard viewModel.selectedProjectId != MainWindowViewModel.allProjectsSelection,
                   let selected = viewModel.selectedProject,
@@ -364,23 +413,23 @@ struct LibraryView: View {
                         Text(viewModel.quickCaptureAsTodo ? "待办" : "便签")
                             .font(.ui(.micro, weight: .semibold))
                     }
-                    .foregroundStyle(viewModel.quickCaptureAsTodo ? Constants.VisualStyle.warn : Constants.VisualStyle.accent)
+                    .foregroundStyle(Constants.VisualStyle.accent)
                     .padding(.horizontal, 6)
-                    .frame(height: 20)
+                    .frame(height: Constants.Layout.compactControlHeight)
                     .background(
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(viewModel.quickCaptureAsTodo ? Constants.VisualStyle.warnDim : Constants.VisualStyle.accentDim)
+                            .fill(Constants.VisualStyle.accentDim)
                     )
                 }
                 .buttonStyle(.plain)
-                .help("点击切换回车默认保存类型（便签 / 待办）")
+                .help("切换速记类型（便签 / 待办）")
 
                 ZStack(alignment: .leading) {
                     if viewModel.quickCaptureText.isEmpty {
                         Text(
                             viewModel.quickCaptureAsTodo
-                                ? "记待办，回车即存，支持 #标签"
-                                : "记便签，回车即存，⌥↩ 存为待办"
+                                ? "输入待办，回车保存"
+                                : "随手记，回车保存，支持 #标签"
                         )
                         .font(.ui(.body))
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
@@ -390,7 +439,7 @@ struct LibraryView: View {
 
                     QuickJotInputField(
                         text: $viewModel.quickCaptureText,
-                        isFocused: isQuickJotFocusedState.projectedValue,
+                        isFocused: isQuickJotFocused.projectedValue,
                         onSubmitNote: {
                             _ = viewModel.submitQuickCapture(type: viewModel.quickCaptureAsTodo ? .todo : .note)
                         },
@@ -421,7 +470,7 @@ struct LibraryView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("点击切换速记落盘位置（当前分组 / 速记与待办）")
+                        .help("切换保存位置（当前分组 / 速记与待办）")
                     } else {
                         Text("存到 \(viewModel.quickCaptureDestinationName)")
                             .font(.ui(.caption))
@@ -432,13 +481,13 @@ struct LibraryView: View {
                     Spacer(minLength: 4)
 
                     if isJotEmpty {
-                        PPActionButton("剪贴板待办", variant: .ghost) {
+                        PPActionButton("待办", systemImage: "doc.on.clipboard", variant: .ghost) {
                             _ = viewModel.quickJotFromClipboard(type: .todo)
                         }
                         .fixedSize()
                         .help("将系统剪贴板文本一键存为待办事项")
 
-                        PPActionButton("剪贴板便签", variant: .ghost) {
+                        PPActionButton("便签", systemImage: "doc.on.clipboard", variant: .ghost) {
                             _ = viewModel.quickJotFromClipboard(type: .note)
                         }
                         .fixedSize()
@@ -447,7 +496,7 @@ struct LibraryView: View {
                         PPActionButton(
                             "存待办",
                             shortcut: viewModel.quickCaptureAsTodo ? "↩" : "⌥↩",
-                            variant: viewModel.quickCaptureAsTodo ? .softWarn : .ghost
+                            variant: viewModel.quickCaptureAsTodo ? .soft : .ghost
                         ) {
                             _ = viewModel.submitQuickCapture(type: .todo)
                         }
@@ -468,31 +517,32 @@ struct LibraryView: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, isQuickJotExpanded ? 6 : 0)
+        .padding(.vertical, isQuickJotExpanded ? 5 : 3)
         .frame(minHeight: Constants.Layout.regularControlHeight)
         .focusableInputSurface(isFocused: isQuickJotExpanded, cornerRadius: 6)
-        .animation(.easeInOut(duration: 0.14), value: isQuickJotExpanded)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isQuickJotExpanded)
     }
 
     private var searchBar: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.icon(.small))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
-            TextField("搜索标题、内容或 #标签", text: $viewModel.entrySearchText, prompt: Text("搜索标题、内容或 #标签"))
+                .foregroundStyle(isEntrySearchFocused ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+            TextField("搜索标题、内容或 #标签", text: $viewModel.entrySearchText, prompt: Text("搜索内容或 #标签"))
                 .textFieldStyle(.plain)
                 .font(.ui(.body))
                 .foregroundStyle(Constants.VisualStyle.text)
                 .focused($isEntrySearchFocused)
-            if viewModel.entrySearchText.isEmpty {
+            if viewModel.entrySearchText.isEmpty && !isEntrySearchFocused {
                 KbdLabel(text: "⌘F")
-            } else {
+            } else if !viewModel.entrySearchText.isEmpty {
                 Button {
                     viewModel.entrySearchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.icon(.small))
                         .foregroundStyle(Constants.VisualStyle.textTertiary)
+                        .frame(width: 20, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -522,7 +572,7 @@ struct LibraryView: View {
             .ppHelp("新建词条 (⌘N)")
 
             Rectangle()
-                .fill(Color.white.opacity(0.28))
+                .fill(Constants.VisualStyle.accentBorder)
                 .frame(width: Constants.Layout.hairline, height: 16)
 
             Menu {
@@ -536,8 +586,8 @@ struct LibraryView: View {
             .ppMenu(cornerRadius: 0)
             .ppHelp("更多新建方式：待办、从剪贴板存入")
         }
-        .foregroundStyle(.white)
-        .background(Constants.VisualStyle.accentSolid)
+        .foregroundStyle(Constants.VisualStyle.accent)
+        .background(Constants.VisualStyle.accentDim)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
@@ -557,107 +607,106 @@ struct LibraryView: View {
 
         Divider()
 
-        let targetId = viewModel.selectedProjectId == MainWindowViewModel.allProjectsSelection
-            ? viewModel.currentProjectId
-            : viewModel.selectedProjectId
+        let targetId = viewModel.newEntryTargetProjectId
 
         Button {
             viewModel.createQuickEntryFromClipboard(intoProjectId: targetId, type: .prompt)
         } label: {
-            Label("从剪贴板直接存为提示词", systemImage: "doc.on.clipboard")
+            Label("剪贴板存为提示词 · \(viewModel.projectName(for: targetId))", systemImage: "doc.on.clipboard")
         }
 
         if let inbox = viewModel.inboxProject {
             Button {
                 viewModel.createQuickEntryFromClipboard(intoProjectId: inbox.id, type: .todo)
             } label: {
-                Label("从剪贴板存为待办事项", systemImage: "checklist")
+                Label("剪贴板存为待办 · \(inbox.name)", systemImage: "checklist")
             }
             Button {
                 viewModel.createQuickEntryFromClipboard(intoProjectId: inbox.id, type: .note)
             } label: {
-                Label("从剪贴板存为临时记录", systemImage: "note.text")
+                Label("剪贴板存为便签 · \(inbox.name)", systemImage: "note.text")
             }
         }
     }
 
-    /// 筛选、条数、排序与已完成项的显示都收在这一行。
+    /// 类型和标签各有固定的菜单入口，组合筛选时两项选择始终可见。
     private var filterRow: some View {
-        HStack(spacing: Design.Space.xs) {
-            filterChips
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if viewModel.displayedEntries.count != viewModel.entries.count {
-                Text("\(viewModel.displayedEntries.count) 条")
-                    .font(.ui(.micro))
-                    .monospacedDigit()
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
-                    .fixedSize()
+        HStack(spacing: 2) {
+            kindMenu
+            if !viewModel.topTags.isEmpty || viewModel.entryTagFilter != nil {
+                tagMenu
             }
+            if viewModel.entryTagFilter != nil || viewModel.entryKindFilter != nil {
+                QuietIconButton(systemImage: "xmark.circle", help: "清除类型和标签筛选") {
+                    viewModel.clearEntryFilters()
+                }
+            }
+
+            Spacer(minLength: 0)
 
             viewOptionsMenu
         }
-        .padding(.trailing, Design.Space.md)
-        .frame(height: 38)
+        .padding(.horizontal, Design.Space.md)
+        .frame(height: 33)
     }
 
-    private var filterChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                FilterChip(
-                    label: "全部",
-                    count: viewModel.entries.count,
-                    isActive: viewModel.entryKindFilter == nil && viewModel.entryTagFilter == nil
-                ) {
-                    viewModel.clearEntryFilters()
-                }
-                if viewModel.availableEntryKinds.isEmpty == false {
-                    Rectangle()
-                        .fill(Constants.VisualStyle.divider)
-                        .frame(width: Constants.Layout.hairline, height: 12)
-                        .padding(.horizontal, 2)
-                    ForEach(viewModel.availableEntryKinds, id: \.rawValue) { kind in
-                        FilterChip(
-                            label: kind.displayName,
-                            systemImage: kind.symbolName,
-                            count: viewModel.entryCount(forKind: kind),
-                            isActive: viewModel.entryKindFilter == kind.rawValue
-                        ) {
-                            viewModel.toggleEntryKindFilter(kind)
-                        }
-                    }
-                }
-                if viewModel.topTags.isEmpty == false {
-                    Rectangle()
-                        .fill(Constants.VisualStyle.divider)
-                        .frame(width: Constants.Layout.hairline, height: 12)
-                        .padding(.horizontal, 2)
-                    ForEach(viewModel.topTags) { facet in
-                        FilterChip(
-                            label: "#\(facet.tag)",
-                            count: facet.count,
-                            isActive: viewModel.entryTagFilter == facet.tag
-                        ) {
-                            viewModel.toggleEntryTagFilter(facet.tag)
-                        }
-                    }
+    private var kindMenu: some View {
+        let selection = viewModel.entryKindFilter.flatMap(Constants.EntryType.init(rawValue:))
+        return Menu {
+            Picker("词条类型", selection: $viewModel.entryKindFilter) {
+                Text("全部类型 (\(viewModel.entries.count))").tag(String?.none)
+                ForEach(viewModel.availableEntryKinds, id: \.rawValue) { kind in
+                    Label("\(kind.displayName) (\(viewModel.entryCount(forKind: kind)))", systemImage: kind.symbolName)
+                        .tag(Optional(kind.rawValue))
                 }
             }
-            .padding(.leading, Design.Space.lg)
-            .padding(.trailing, 20)
+            .pickerStyle(.inline)
+        } label: {
+            filterLabel(selection?.displayName ?? "全部类型", active: selection != nil)
         }
-        // 右侧渐隐，提示还能横向滚动，而不是把标签从中间切断。
-        .mask(
-            HStack(spacing: 0) {
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 20)
+        .ppMenu()
+        .disabled(viewModel.availableEntryKinds.isEmpty && selection == nil)
+        .help("筛选词条类型")
+    }
+
+    private var tagMenu: some View {
+        Menu {
+            Picker("常用标签", selection: $viewModel.entryTagFilter) {
+                Text("全部标签").tag(String?.none)
+                if let tag = viewModel.entryTagFilter, !viewModel.topTags.contains(where: { $0.tag == tag }) {
+                    Text("#\(tag)").tag(Optional(tag))
+                }
+                ForEach(viewModel.topTags) { facet in
+                    Text("#\(facet.tag) (\(facet.count))").tag(Optional(facet.tag))
+                }
             }
-        )
+            .pickerStyle(.inline)
+        } label: {
+            filterLabel(viewModel.entryTagFilter.map { "#\($0)" } ?? "标签", active: viewModel.entryTagFilter != nil)
+        }
+        .ppMenu()
+        .help(viewModel.entryTagFilter.map { "已筛选 #\($0)" } ?? "筛选常用标签，也可在搜索框输入 #标签")
+    }
+
+    private func filterLabel(_ text: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(text)
+                .font(.ui(.caption, weight: active ? .medium : .regular))
+                .lineLimit(1)
+                .frame(maxWidth: 56)
+            Image(systemName: "chevron.down")
+                .font(.icon(.nano, weight: .semibold))
+        }
+        .foregroundStyle(active ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
+        .frame(height: Constants.Layout.compactControlHeight)
+        .padding(.horizontal, 6)
+        .background(active ? Constants.VisualStyle.accentDim : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .hoverHighlight(isEnabled: !active)
+        .roundedHitTarget(cornerRadius: 6)
     }
 
     private var showsCompletedControls: Bool {
-        viewModel.completedEntryCount > 0 || viewModel.selectedProjectId == viewModel.inboxProject?.id
+        viewModel.hideCompletedEntries || viewModel.completedEntryCount > 0 || viewModel.selectedProjectId == viewModel.inboxProject?.id
     }
 
     private var viewOptionsMenu: some View {
@@ -665,6 +714,17 @@ struct LibraryView: View {
             Picker("排序", selection: $viewModel.entrySortMode) {
                 ForEach(MainWindowViewModel.EntrySortMode.allCases) { mode in
                     Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+
+            Divider()
+            Picker("列表密度", selection: Binding(
+                get: { viewModel.libraryDensity },
+                set: { viewModel.setLibraryDensity($0) }
+            )) {
+                ForEach(ListDensity.allCases, id: \.self) { density in
+                    Text(density.title).tag(density)
                 }
             }
             .pickerStyle(.inline)
@@ -703,7 +763,7 @@ struct LibraryView: View {
         }
         .ppMenu()
         .ppHelp(
-            "排序与显示（当前\(viewModel.entrySortMode.title)\(viewModel.hideCompletedEntries ? "，已隐藏完成项" : "")）"
+            "排序与显示（当前\(viewModel.entrySortMode.title)，列表密度：\(viewModel.libraryDensity.title)\(viewModel.hideCompletedEntries ? "，已隐藏完成项" : "")）"
         )
     }
 
@@ -711,19 +771,18 @@ struct LibraryView: View {
         let selectedEntryId = viewModel.selectedEntry?.id
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 1) {
+                LazyVStack(spacing: 0) {
                     if viewModel.displayedEntries.isEmpty {
                         emptyState
                     } else {
                         ForEach(viewModel.displayedEntries) { entry in
                             EntryListRow(
                                 entry: entry,
+                                density: viewModel.libraryDensity,
                                 isSelected: entry.id == selectedEntryId,
-                                projectName: viewModel.selectedProjectId == MainWindowViewModel.allProjectsSelection
+                                projectName: viewModel.libraryDensity == .detailed || viewModel.selectedProjectId == MainWindowViewModel.allProjectsSelection
                                     ? viewModel.projectName(forEntry: entry)
                                     : nil,
-                                isInboxContext: entry.projectId == viewModel.inboxProject?.id,
-                                showsTypeBadge: viewModel.entryKindFilter == nil,
                                 onTap: {
                                     viewModel.selectedEntryId = entry.id
                                 },
@@ -731,7 +790,6 @@ struct LibraryView: View {
                                     viewModel.toggleEntryCompleted(entry)
                                 },
                                 onCopy: {
-                                    viewModel.selectedEntryId = entry.id
                                     viewModel.copyEntryContent(entry)
                                 },
                                 onTogglePin: {
@@ -741,11 +799,11 @@ struct LibraryView: View {
                             .draggable(entry.id)
                             .contextMenu {
                                 Button("复制内容 (⇧⌘C)") {
-                                    viewModel.selectedEntryId = entry.id
                                     viewModel.copyEntryContent(entry)
                                 }
                                 Button("编辑词条 (⌘E)") {
                                     viewModel.selectedEntryId = entry.id
+                                    guard viewModel.selectedEntryId == entry.id else { return }
                                     viewModel.startEditEntry(entry)
                                 }
                                 Button(entry.isCompleted ? "标记为未完成" : "标记为已完成") {
@@ -754,7 +812,7 @@ struct LibraryView: View {
                                 Button(entry.isPinned ? "取消置顶" : "置顶") {
                                     viewModel.togglePin(entry)
                                 }
-                                Menu("移动到项目…") {
+                                Menu("移动到分组…") {
                                     ForEach(viewModel.targetProjects(excluding: entry.projectId)) { target in
                                         Button(target.name) {
                                             viewModel.updateEntryProject(entry, toProjectId: target.id)
@@ -777,8 +835,10 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Design.Space.sm)
-                .padding(.vertical, Design.Space.sm)
+            }
+            .onChange(of: viewModel.libraryDensity, initial: true) { _, _ in
+                // 从设置返回或切换密度时保持当前词条可见，不重置编辑焦点。
+                if let selectedEntryId { proxy.scrollTo(selectedEntryId) }
             }
             .onChange(of: viewModel.programmaticScrollRevision) { _, _ in
                 guard let id = viewModel.selectedEntry?.id else { return }
@@ -794,37 +854,31 @@ struct LibraryView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: Design.Space.xl) {
-            Image(systemName: hasActiveFilters ? "magnifyingglass" : "tray")
-                .font(.icon(.hero, weight: .light))
-                .foregroundStyle(Constants.VisualStyle.textQuaternary)
-                .accessibilityHidden(true)
-
-            VStack(spacing: Design.Space.xs) {
-                Text(hasActiveFilters ? "没有找到匹配的内容" : "这个分组还没有内容")
-                    .font(.ui(.title, weight: .medium))
-                    .foregroundStyle(Constants.VisualStyle.text)
-                Text(hasActiveFilters ? "换个关键词，或清空筛选条件" : "新建一条，或在上方速记栏直接输入")
+        let hiddenCount = viewModel.hideCompletedEntries ? viewModel.clearableCompletedEntryIds.count : 0
+        return VStack(spacing: Design.Space.md) {
+            if hiddenCount > 0 {
+                Text("已隐藏 \(hiddenCount) 条已完成记录")
+                PPActionButton("显示已完成项", variant: .soft) {
+                    viewModel.hideCompletedEntries = false
+                }
+            } else if hasActiveFilters {
+                Text("没有匹配的词条")
+                PPActionButton("清空搜索和筛选", variant: .soft) {
+                    viewModel.entrySearchText = ""
+                    viewModel.clearEntryFilters()
+                }
+            } else {
+                Text("暂无词条")
+                Text("在底部速记栏记下便签或待办")
                     .font(.ui(.caption))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
             }
-            .multilineTextAlignment(.center)
-
-            HStack(spacing: Design.Space.sm) {
-                if hasActiveFilters {
-                    PPActionButton("清空筛选", variant: .soft) {
-                        viewModel.entrySearchText = ""
-                        viewModel.clearEntryFilters()
-                    }
-                }
-                PPActionButton("新建词条", shortcut: "⌘N", variant: hasActiveFilters ? .secondary : .primary) {
-                    viewModel.startCreateEntry()
-                }
-            }
-            .fixedSize()
         }
+        .font(.ui(.body, weight: .medium))
+        .foregroundStyle(Constants.VisualStyle.textSecondary)
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 56)
+        .padding(.vertical, 44)
     }
 }
 
@@ -837,17 +891,17 @@ private struct SidebarSectionHeader: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.ui(.micro, weight: .semibold))
-                .foregroundStyle(Constants.VisualStyle.textTertiary)
+                .font(.ui(.caption, weight: .medium))
+                .foregroundStyle(Constants.VisualStyle.sidebarMuted)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             if let onAdd {
                 Button(action: onAdd) {
                     Image(systemName: "plus")
                         .font(.icon(.small, weight: .medium))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
+                        .foregroundStyle(Constants.VisualStyle.sidebarMuted)
                         .frame(width: 22, height: 22)
-                        .hoverHighlight(cornerRadius: 5)
+                        .hoverHighlight(cornerRadius: 5, fill: Constants.VisualStyle.sidebarHover)
                         .roundedHitTarget(cornerRadius: 5)
                 }
                 .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
@@ -866,7 +920,6 @@ private struct SidebarGroupRow: View {
     let count: Int
     let isSelected: Bool
     let isCurrentContext: Bool
-    let badgeText: String?
     var onSetCurrentContext: (() -> Void)? = nil
     var onDropEntryIds: (([String]) -> Bool)? = nil
     let action: () -> Void
@@ -880,7 +933,6 @@ private struct SidebarGroupRow: View {
         count: Int,
         isSelected: Bool,
         isCurrentContext: Bool,
-        badgeText: String?,
         onSetCurrentContext: (() -> Void)? = nil,
         onDropEntryIds: (([String]) -> Bool)? = nil,
         action: @escaping () -> Void
@@ -890,7 +942,6 @@ private struct SidebarGroupRow: View {
         self.count = count
         self.isSelected = isSelected
         self.isCurrentContext = isCurrentContext
-        self.badgeText = badgeText
         self.onSetCurrentContext = onSetCurrentContext
         self.onDropEntryIds = onDropEntryIds
         self.action = action
@@ -910,22 +961,21 @@ private struct SidebarGroupRow: View {
         isHovered && !isCurrentContext && onSetCurrentContext != nil
     }
 
+    private var highlighted: Bool { isSelected || isDropTargeted }
+
     private var rowBackgroundFill: Color {
-        if isDropTargeted {
-            return Constants.VisualStyle.accentDim
-        }
-        if isSelected {
-            return Constants.VisualStyle.accentDim
+        if highlighted {
+            return Constants.VisualStyle.sidebarSelected
         }
         if isHovered {
-            return Constants.VisualStyle.surfaceHover
+            return Constants.VisualStyle.sidebarHover
         }
         return Color.clear
     }
 
     private var rowBorderColor: Color {
         if isDropTargeted {
-            return Constants.VisualStyle.accent
+            return Constants.VisualStyle.sidebarMuted
         }
         return Color.clear
     }
@@ -935,42 +985,28 @@ private struct SidebarGroupRow: View {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
                     .font(.icon(.base))
-                    .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
+                    .foregroundStyle(highlighted ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarMuted)
                     .frame(width: 16)
 
                 Text(title)
                     .font(.ui(.body, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(Constants.VisualStyle.text)
+                    .foregroundStyle(highlighted ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarText)
                     .lineLimit(1)
-                    .layoutPriority(1)
 
                 Spacer(minLength: 0)
 
                 if isCurrentContext {
-                    // Same `scope` glyph as the header's 当前面板 pill and the hover
-                    // "设为当前" button, so the three read as one concept. A text badge
-                    // cost ~28pt and truncated ordinary project names in a 196pt sidebar.
                     Image(systemName: "scope")
                         .font(.icon(.micro, weight: .semibold))
-                        .foregroundStyle(Constants.VisualStyle.accent)
+                        .foregroundStyle(highlighted ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarMuted)
                         .help("快捷面板当前分组")
-                } else if let badgeText {
-                    Text(badgeText)
-                        .font(.ui(.micro))
-                        .foregroundStyle(Constants.VisualStyle.textSecondary)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Constants.VisualStyle.tintSubtle)
-                        )
-                        .opacity(showsSetContextButton ? 0 : 1)
                 }
 
                 Text("\(count)")
                     .font(.ui(.caption))
                     .monospacedDigit()
-                    .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                    .foregroundStyle(highlighted ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarMuted)
+                    .fixedSize()
                     .frame(minWidth: 18, alignment: .trailing)
                     .opacity(showsSetContextButton ? 0 : 1)
             }
@@ -979,8 +1015,9 @@ private struct SidebarGroupRow: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(height: 28)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help(title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -995,12 +1032,8 @@ private struct SidebarGroupRow: View {
                 Button(action: onSetCurrentContext) {
                     Image(systemName: "scope")
                         .font(.icon(.micro, weight: .semibold))
-                        .foregroundStyle(Constants.VisualStyle.accent)
+                        .foregroundStyle(highlighted ? Constants.VisualStyle.sidebarActiveText : Constants.VisualStyle.sidebarText)
                         .frame(width: 22, height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Constants.VisualStyle.accentDim)
-                        )
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 5)
@@ -1060,6 +1093,8 @@ private struct QuickJotInputField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setAccessibilityLabel("速记，回车保存，按 Option 和回车可存为待办")
         return field
     }
 
@@ -1155,12 +1190,6 @@ private struct QuickJotInputField: NSViewRepresentable {
 // MARK: - Date Formatting Helpers (Explicit Time Display)
 
 enum EntryDateFormat {
-    static let relative: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter
-    }()
-
     static let shortDate: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -1172,10 +1201,6 @@ enum EntryDateFormat {
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter
     }()
-
-    static func lastUsed(_ date: Date?) -> String {
-        PPRelativeTimeFormatter.relativeString(from: date)
-    }
 
     static func shortDay(_ date: Date) -> String {
         shortDate.string(from: date)
@@ -1190,209 +1215,181 @@ enum EntryDateFormat {
 
 private struct EntryListRow: View {
     let entry: Entry
+    let density: ListDensity
     let isSelected: Bool
     let projectName: String?
-    let isInboxContext: Bool
-    let showsTypeBadge: Bool
     let onTap: () -> Void
     let onToggleComplete: () -> Void
     let onCopy: () -> Void
     let onTogglePin: () -> Void
 
-    private var isHoveredState = SwiftUI.State<Bool>(initialValue: false)
+    let isHovered = SwiftUI.State(initialValue: false)
 
-    init(
-        entry: Entry,
-        isSelected: Bool,
-        projectName: String?,
-        isInboxContext: Bool,
-        showsTypeBadge: Bool = true,
-        onTap: @escaping () -> Void,
-        onToggleComplete: @escaping () -> Void,
-        onCopy: @escaping () -> Void,
-        onTogglePin: @escaping () -> Void
-    ) {
-        self.entry = entry
-        self.isSelected = isSelected
-        self.projectName = projectName
-        self.isInboxContext = isInboxContext
-        self.showsTypeBadge = showsTypeBadge
-        self.onTap = onTap
-        self.onToggleComplete = onToggleComplete
-        self.onCopy = onCopy
-        self.onTogglePin = onTogglePin
+    private var rowHeight: CGFloat {
+        switch density {
+        case .compact: return 33
+        case .standard: return 50
+        case .detailed: return 66
+        }
     }
 
-    private var isHovered: Bool {
-        get { isHoveredState.wrappedValue }
-        nonmutating set { isHoveredState.wrappedValue = newValue }
-    }
+    private var type: Constants.EntryType { Constants.EntryType.resolve(entry.type) }
 
-    private var showsCheckbox: Bool {
-        isInboxContext || entry.type == Constants.EntryType.todo.rawValue || entry.type == Constants.EntryType.note.rawValue
+    private var title: String {
+        entry.title.isEmpty ? entry.previewLine : entry.title
     }
 
     private var rowBackgroundColor: Color {
-        if isSelected {
-            return Constants.VisualStyle.accentDim
-        }
-        if isHovered {
-            return Constants.VisualStyle.surfaceHover
-        }
-        return Color.clear
+        if isSelected { return Constants.VisualStyle.accentDim }
+        if isHovered.wrappedValue { return Constants.VisualStyle.surfaceHover }
+        return .clear
     }
 
     var body: some View {
-        let type = Constants.EntryType.resolve(entry.type)
-        let level = Constants.EntryLevel.resolve(useCount: entry.useCount)
-        HStack(alignment: .top, spacing: 8) {
-            if showsCheckbox {
-                Button(action: onToggleComplete) {
-                    Image(systemName: entry.isCompleted ? "checkmark.circle.fill" : "circle")
-                        .font(.icon(.base))
-                        .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.success : Constants.VisualStyle.textTertiary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.plain)
-                .ppHelp(entry.isCompleted ? "标记为未完成" : "完成并划掉")
-            } else {
-                Image(systemName: type.symbolName)
-                    .font(.icon(.base))
-                    .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
-                    .frame(width: 18, height: 18)
-                    .accessibilityLabel(Text(type.displayName))
-            }
-
+        let summary = density == .compact ? "" : entry.listSummary
+        HStack(alignment: .top, spacing: Design.Space.xs) {
+            leadingControl
+                .padding(.top, density == .compact ? 3.5 : 2.5)
             Button(action: onTap) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(entry.title)
-                            .font(.ui(.title, weight: .medium))
-                            .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.text)
-                            .strikethrough(entry.isCompleted)
-                            .lineLimit(1)
-
-                        if entry.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.icon(.micro))
-                                .foregroundStyle(Constants.VisualStyle.warn)
-                        }
-
-                        Spacer(minLength: 4)
-
-                        ZStack(alignment: .trailing) {
-                            if entry.useCount > 0 {
-                                Text("\(entry.useCount)次")
+                VStack(alignment: .leading, spacing: 3) {
+                    if let projectName, !isHovered.wrappedValue,
+                       density == .compact || (density == .standard && !summary.isEmpty) {
+                        // Show the group only when it won't truncate the title.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 0) {
+                                titleLine.fixedSize()
+                                Spacer(minLength: 12)
+                                Text(projectName)
                                     .font(.ui(.micro))
-                                    .monospacedDigit()
-                                    .foregroundStyle(entry.useCount >= 25 ? level.color : Constants.VisualStyle.textTertiary)
+                                    .foregroundStyle(Constants.VisualStyle.textQuaternary)
+                                    .lineLimit(1)
                                     .fixedSize()
-                                    .opacity(isHovered ? 0 : 1)
                             }
-
-                            if isHovered {
-                                rowHoverActionStrip
-                            }
+                            titleLine
                         }
-                        // 悬停按钮比文字高，锁住行高，扫过列表时行距才不会跳。
-                        .frame(height: 18)
-                        .fixedSize()
+                    } else {
+                        titleLine
                     }
-
-                    Text(entry.previewLine)
-                        .font(.ui(.body))
-                        .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.textSecondary)
-                        .strikethrough(entry.isCompleted)
-                        .lineLimit(1)
-
-                    // Explicit Time & Usage Row
-                    HStack(spacing: 4) {
-                        // 前导图标已经表明类型；只有被勾选框占了位置的才需要用文字补上。
-                        if showsTypeBadge, showsCheckbox, type != .todo {
-                            Text(type.displayName)
-                                .fixedSize()
-                            Text("·")
-                                .fixedSize()
-                        }
-
-                        Text(PPRelativeTimeFormatter.relativeString(from: entry.lastUsedAt))
-                            .fixedSize()
-
-                        Text("·")
-                            .fixedSize()
-
-                        if let projectName {
-                            Text(projectName)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        } else {
-                            Text(EntryDateFormat.shortDay(entry.createdAt))
-                                .monospacedDigit()
-                                .fixedSize()
-                        }
-
-                        Spacer(minLength: 4)
-
-                        if !entry.tags.isEmpty {
-                            TagChipsInline(tags: entry.tags, max: 2)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-                    .lineLimit(1)
-                    .font(.ui(.micro))
-                    .foregroundStyle(Constants.VisualStyle.textTertiary)
+                    if density != .compact { supportingLines(summary: summary) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                // 只在显示操作时为两个 26pt 按钮留位，长标题平时可占整行。
+                .padding(.trailing, isHovered.wrappedValue ? 2 * Constants.Layout.compactControlHeight + 6 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .fullHitTarget()
             }
             .buttonStyle(.plain)
-        }
-        .padding(.leading, Design.Space.sm)
-        .padding(.trailing, Design.Space.lg)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
-                .fill(rowBackgroundColor)
-        )
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
+            .help(rowHelp)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .overlay(alignment: .trailing) {
+                if isHovered.wrappedValue {
+                    HStack(spacing: 2) {
+                        QuietIconButton(systemImage: "doc.on.doc", help: "复制内容", action: onCopy)
+                        QuietIconButton(
+                            systemImage: entry.isPinned ? "pin.slash" : "pin",
+                            tint: entry.isPinned ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary,
+                            help: entry.isPinned ? "取消置顶" : "置顶",
+                            action: onTogglePin
+                        )
+                    }
+                }
             }
         }
+        .padding(.leading, Design.Space.md)
+        .padding(.trailing, 12)
+        .frame(height: rowHeight)
+        .background(rowBackgroundColor)
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Rectangle().fill(Constants.VisualStyle.accent).frame(width: 2)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if density != .compact && !isSelected {
+                Rectangle().fill(Constants.VisualStyle.rowDivider)
+                    .frame(height: Constants.Layout.hairline)
+                    .padding(.leading, Design.Space.md + 24 + Design.Space.xs)
+                    .padding(.trailing, 12)
+            }
+        }
+        .onHover { isHovered.wrappedValue = $0 }
     }
 
-    private var rowHoverActionStrip: some View {
-        HStack(spacing: 2) {
-            rowHoverButton("doc.on.doc", tint: Constants.VisualStyle.textSecondary, help: "复制内容", action: onCopy)
-            rowHoverButton(
-                entry.isPinned ? "pin.slash" : "pin",
-                tint: entry.isPinned ? Constants.VisualStyle.warn : Constants.VisualStyle.textSecondary,
-                help: entry.isPinned ? "取消置顶" : "置顶",
-                action: onTogglePin
-            )
+    @ViewBuilder
+    private var leadingControl: some View {
+        if type == .todo || entry.isCompleted {
+            Button(action: onToggleComplete) {
+                Image(systemName: entry.isCompleted ? "checkmark.circle.fill" : "circle")
+                    .font(.icon(.base))
+                    .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.success : Constants.VisualStyle.textTertiary)
+                    .frame(width: 24, height: Constants.Layout.compactControlHeight)
+                    .fullHitTarget()
+            }
+            .buttonStyle(.plain)
+            .ppHelp(entry.isCompleted ? "标记为未完成" : "标记为已完成")
+        } else {
+            Image(systemName: type.symbolName)
+                .font(.icon(.base))
+                .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                .frame(width: 24, height: Constants.Layout.compactControlHeight)
+                .accessibilityLabel(Text(type.displayName))
         }
     }
 
-    private func rowHoverButton(
-        _ systemImage: String,
-        tint: Color,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.icon(.small))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Constants.VisualStyle.surfaceRaised)
-                )
-                .roundedHitTarget(cornerRadius: 5)
+    private var titleLine: some View {
+        HStack(spacing: Design.Space.xs) {
+            Text(title)
+                .font(.ui(density == .compact ? .body : .title, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textTertiary : Constants.VisualStyle.text)
+                .strikethrough(entry.isCompleted)
+                .lineLimit(1)
+            if entry.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.icon(.micro))
+                    .foregroundStyle(Constants.VisualStyle.accent)
+                    .accessibilityLabel("已置顶")
+            }
         }
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 5))
-        .ppHelp(help)
+        .frame(height: 18)
+    }
+
+    @ViewBuilder
+    private func supportingLines(summary: String) -> some View {
+        // 速记常常只有标题。标准模式直接用分组和时间代替重复的摘要。
+        if !summary.isEmpty || density == .detailed {
+            Text(summary.isEmpty ? "\(type.displayName) · 使用 \(entry.useCount) 次" : summary)
+                .font(.ui(.caption))
+                .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textQuaternary : Constants.VisualStyle.textTertiary)
+                .strikethrough(entry.isCompleted)
+                .lineLimit(1)
+                .frame(height: 16)
+        }
+        if density == .detailed || summary.isEmpty {
+            metadataLine
+        }
+    }
+
+    private var metadataLine: some View {
+        HStack(spacing: Design.Space.md) {
+            Text(projectName ?? type.displayName)
+            if !entry.tags.isEmpty {
+                Text(entry.tags.prefix(3).map { "#\($0)" }.joined(separator: "  "))
+            }
+            Spacer(minLength: 0)
+            Text(entry.lastUsedAt.map { PPRelativeTimeFormatter.relativeString(from: $0) }
+                ?? EntryDateFormat.shortDay(entry.createdAt))
+                .monospacedDigit()
+                .fixedSize()
+        }
+        .font(.ui(.micro))
+        .foregroundStyle(Constants.VisualStyle.textQuaternary)
+        .lineLimit(1)
+        .frame(height: 14)
+    }
+
+    private var rowHelp: String {
+        let context = projectName ?? entry.lastUsedAt.map { "上次使用 \(EntryDateFormat.full($0))" }
+            ?? "创建于 \(EntryDateFormat.full(entry.createdAt))"
+        return "\(title) · \(context)"
     }
 }
 
@@ -1404,13 +1401,15 @@ private struct PreviewPane: View {
 
     var body: some View {
         if let entry = viewModel.selectedEntry {
-            detailContent(for: entry)
-                .onAppear {
-                    viewModel.syncInlineDraft(with: entry)
-                }
-                .onChange(of: entry) { _, newValue in
-                    viewModel.syncInlineDraft(with: newValue)
-                }
+            GeometryReader { geometry in
+                detailContent(for: entry, inset: min(24, max(16, geometry.size.width * 0.04)))
+            }
+            .onAppear {
+                viewModel.syncInlineDraft(with: entry)
+            }
+            .onChange(of: entry) { _, newValue in
+                viewModel.syncInlineDraft(with: newValue)
+            }
         } else {
             emptyState
         }
@@ -1418,25 +1417,19 @@ private struct PreviewPane: View {
 
     private var emptyState: some View {
         VStack(spacing: Design.Space.xl) {
-            Image(systemName: "doc.text")
+            Image(systemName: "square.and.pencil")
                 .font(.icon(.hero, weight: .light))
                 .foregroundStyle(Constants.VisualStyle.textQuaternary)
                 .accessibilityHidden(true)
-            Text("选择一条内容查看或编辑")
+            Text("新建词条，或从参考词库中选取")
                 .font(.ui(.title, weight: .medium))
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
-            HStack(spacing: Design.Space.xl) {
-                HStack(spacing: 4) {
-                    KbdLabel(text: "⌘N")
-                    Text("新建词条")
-                        .font(.ui(.caption))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
+            HStack(spacing: Design.Space.md) {
+                PPActionButton("新建词条", shortcut: "⌘N", variant: .primary, size: .regular) {
+                    viewModel.startCreateEntry()
                 }
-                HStack(spacing: 4) {
-                    KbdLabel(text: "⌘F")
-                    Text("搜索词库")
-                        .font(.ui(.caption))
-                        .foregroundStyle(Constants.VisualStyle.textTertiary)
+                PPActionButton("参考词库", shortcut: "⇧⌘N", variant: .secondary, size: .regular) {
+                    viewModel.openReferenceWindow()
                 }
             }
         }
@@ -1447,7 +1440,7 @@ private struct PreviewPane: View {
     private func detailBreadcrumb(for entry: Entry, kind currentKind: Constants.EntryType, showsIcons: Bool) -> some View {
         HStack(spacing: 2) {
             inlineProjectMenu(for: entry, showsIcon: showsIcons)
-                .help("归属分组")
+                .help("移动分组，当前为「\(viewModel.projectName(for: inlineSession.projectId))」")
 
             Text("/")
                 .font(.ui(.caption))
@@ -1527,172 +1520,174 @@ private struct PreviewPane: View {
         kind == .todo || kind == .note || inlineSession.isCompleted || entry.projectId == viewModel.inboxProject?.id
     }
 
-    private func detailContent(for entry: Entry) -> some View {
+    private func detailToolbar(for entry: Entry, kind currentKind: Constants.EntryType) -> some View {
+        HStack(spacing: Design.Space.xxs) {
+            ViewThatFits(in: .horizontal) {
+                detailBreadcrumb(for: entry, kind: currentKind, showsIcons: true).fixedSize()
+                detailBreadcrumb(for: entry, kind: currentKind, showsIcons: false).fixedSize()
+                detailBreadcrumb(for: entry, kind: currentKind, showsIcons: false)
+            }
+            .layoutPriority(1)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 2) {
+                if supportsCompletion(entry, kind: currentKind) {
+                    QuietIconButton(
+                        systemImage: inlineSession.isCompleted ? "checkmark.circle.fill" : "circle",
+                        tint: inlineSession.isCompleted ? Constants.VisualStyle.success : Constants.VisualStyle.textSecondary,
+                        help: inlineSession.isCompleted ? "标记为未完成" : "标记为已完成"
+                    ) {
+                        viewModel.toggleEntryCompleted(entry)
+                    }
+                }
+
+                QuietIconButton(
+                    systemImage: inlineSession.isPinned ? "pin.fill" : "pin",
+                    tint: inlineSession.isPinned ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary,
+                    help: inlineSession.isPinned ? "取消置顶" : "置顶此词条"
+                ) {
+                    viewModel.togglePin(entry)
+                }
+
+                Menu {
+                    if !supportsCompletion(entry, kind: currentKind) {
+                        Button("标记为已完成") {
+                            viewModel.toggleEntryCompleted(entry)
+                        }
+                        Divider()
+                    }
+
+                    let cloneTargets = viewModel.targetProjects(excluding: entry.projectId)
+                    Menu("克隆到…") {
+                        let inboxTargets = cloneTargets.filter { $0.groupKind == .inbox }
+                        let categoryTargets = cloneTargets.filter { $0.groupKind == .category }
+                        let projectTargets = cloneTargets.filter { $0.groupKind == .project }
+
+                        if !inboxTargets.isEmpty {
+                            Section("速记与待办") {
+                                ForEach(inboxTargets) { target in
+                                    Button(target.name) {
+                                        viewModel.cloneEntry(entry, toProjectId: target.id)
+                                    }
+                                }
+                            }
+                        }
+                        if !projectTargets.isEmpty {
+                            Section("项目") {
+                                ForEach(projectTargets) { target in
+                                    Button(target.name) {
+                                        viewModel.cloneEntry(entry, toProjectId: target.id)
+                                    }
+                                }
+                            }
+                        }
+                        if !categoryTargets.isEmpty {
+                            Section("常用类型") {
+                                ForEach(categoryTargets) { target in
+                                    Button(target.name) {
+                                        viewModel.cloneEntry(entry, toProjectId: target.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .disabled(cloneTargets.isEmpty)
+
+                    Button("在弹窗中编辑…") {
+                        viewModel.startEditEntry(entry)
+                    }
+
+                    Divider()
+
+                    Button("删除此词条", role: .destructive) {
+                        viewModel.requestDeleteEntry(entry)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.icon(.base))
+                        .foregroundStyle(Constants.VisualStyle.textSecondary)
+                        .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
+                        .hoverHighlight(cornerRadius: 6)
+                        .roundedHitTarget(cornerRadius: 6)
+                }
+                .ppMenu()
+                .ppHelp("更多操作（克隆、删除）")
+
+                PPActionButton("复制", systemImage: "doc.on.doc", variant: .primary, size: .regular) {
+                    viewModel.copyEntryContent(entry)
+                }
+                .fixedSize()
+                .padding(.leading, Design.Space.xs)
+                .help("复制词条内容 (⇧⌘C)")
+            }
+            .fixedSize()
+            .layoutPriority(2)
+        }
+    }
+
+    private func historyButton(for entry: Entry) -> some View {
+        let versionLabel = viewModel.selectedEntryVersions.first.map { "历史 v\($0.versionNumber)" } ?? "版本历史"
+        return Button {
+            viewModel.isShowingVersionPopover.toggle()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.icon(.small))
+                Text(versionLabel)
+                    .font(.ui(.caption, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Constants.VisualStyle.textSecondary)
+            .padding(.horizontal, 6)
+            .frame(height: Constants.Layout.compactControlHeight)
+            .hoverHighlight(cornerRadius: 6)
+            .roundedHitTarget(cornerRadius: 6)
+        }
+        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
+        .fixedSize()
+        .ppHelp("版本历史（共 \(viewModel.selectedEntryVersions.count) 个版本）")
+        .popover(isPresented: $viewModel.isShowingVersionPopover, arrowEdge: .top) {
+            VersionHistoryPopover(
+                versions: viewModel.selectedEntryVersions,
+                currentTitle: entry.title,
+                currentContent: entry.content,
+                onCopyVersion: { version in
+                    NSPasteboard.general.clearContents()
+                    viewModel.bannerMessage = NSPasteboard.general.setString(version.content, forType: .string)
+                        ? "已复制 v\(version.versionNumber) 内容"
+                        : "无法写入剪贴板，请重试。"
+                },
+                onRestoreVersion: { version in
+                    viewModel.restoreEntryVersion(version)
+                    viewModel.isShowingVersionPopover = false
+                }
+            )
+        }
+    }
+
+    private func detailContent(for entry: Entry, inset: CGFloat) -> some View {
         let isDirty = viewModel.hasUnsavedInlineChanges(for: entry)
-        let latestVersionNumber = viewModel.selectedEntryVersions.first?.versionNumber ?? 1
         let currentKind = Constants.EntryType.resolve(inlineSession.type)
 
         return VStack(alignment: .leading, spacing: 0) {
-            // 工具条：左边是归属与类型，右边是操作；创建时间等元信息移到底部状态栏。
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Design.Space.xxs) {
-                    ViewThatFits(in: .horizontal) {
-                        detailBreadcrumb(for: entry, kind: currentKind, showsIcons: true).fixedSize()
-                        detailBreadcrumb(for: entry, kind: currentKind, showsIcons: false).fixedSize()
-                        detailBreadcrumb(for: entry, kind: currentKind, showsIcons: false)
-                    }
-                    .layoutPriority(1)
-
-                    Spacer(minLength: 4)
-
-                    // Right visual group: compact icon actions, history pill, overflow menu, primary 复制 CTA
-                    HStack(spacing: 2) {
-                        if supportsCompletion(entry, kind: currentKind) {
-                            QuietIconButton(
-                                systemImage: inlineSession.isCompleted ? "checkmark.circle.fill" : "circle",
-                                tint: inlineSession.isCompleted ? Constants.VisualStyle.success : Constants.VisualStyle.textSecondary,
-                                help: inlineSession.isCompleted ? "标记为未完成" : "标记为已完成"
-                            ) {
-                                viewModel.toggleEntryCompleted(entry)
-                            }
-                        }
-
-                        QuietIconButton(
-                            systemImage: inlineSession.isPinned ? "pin.fill" : "pin",
-                            tint: inlineSession.isPinned ? Constants.VisualStyle.warn : Constants.VisualStyle.textSecondary,
-                            help: inlineSession.isPinned ? "取消置顶" : "置顶此词条"
-                        ) {
-                            viewModel.togglePin(entry)
-                        }
-
-                        Button {
-                            viewModel.isShowingVersionPopover.toggle()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "clock.arrow.circlepath")
-                                    .font(.icon(.base))
-                                Text("v\(latestVersionNumber)")
-                                    .font(.ui(.caption, weight: .medium))
-                                    .monospacedDigit()
-                            }
-                            .foregroundStyle(Constants.VisualStyle.textSecondary)
-                            .padding(.horizontal, 6)
-                            .frame(height: Constants.Layout.compactControlHeight)
-                            .hoverHighlight(cornerRadius: 6)
-                            .roundedHitTarget(cornerRadius: 6)
-                        }
-                        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-                        .fixedSize()
-                        .ppHelp("版本历史（共 \(max(viewModel.selectedEntryVersions.count, 1)) 个版本）")
-                        .popover(isPresented: $viewModel.isShowingVersionPopover, arrowEdge: .bottom) {
-                            VersionHistoryPopover(
-                                versions: viewModel.selectedEntryVersions,
-                                currentTitle: entry.title,
-                                currentContent: entry.content,
-                                onCopyVersion: { version in
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(version.content, forType: .string)
-                                    viewModel.bannerMessage = "已复制 v\(version.versionNumber) 内容"
-                                },
-                                onRestoreVersion: { version in
-                                    viewModel.restoreEntryVersion(version)
-                                    viewModel.isShowingVersionPopover = false
-                                }
-                            )
-                        }
-
-                        Menu {
-                            if !supportsCompletion(entry, kind: currentKind) {
-                                Button("标记为已完成") {
-                                    viewModel.toggleEntryCompleted(entry)
-                                }
-                                Divider()
-                            }
-
-                            let cloneTargets = viewModel.targetProjects(excluding: entry.projectId)
-                            Menu("克隆到…") {
-                                let inboxTargets = cloneTargets.filter { $0.groupKind == .inbox }
-                                let categoryTargets = cloneTargets.filter { $0.groupKind == .category }
-                                let projectTargets = cloneTargets.filter { $0.groupKind == .project }
-
-                                if !inboxTargets.isEmpty {
-                                    Section("速记与待办") {
-                                        ForEach(inboxTargets) { target in
-                                            Button(target.name) {
-                                                viewModel.cloneEntry(entry, toProjectId: target.id)
-                                            }
-                                        }
-                                    }
-                                }
-                                if !projectTargets.isEmpty {
-                                    Section("项目") {
-                                        ForEach(projectTargets) { target in
-                                            Button(target.name) {
-                                                viewModel.cloneEntry(entry, toProjectId: target.id)
-                                            }
-                                        }
-                                    }
-                                }
-                                if !categoryTargets.isEmpty {
-                                    Section("常用类型") {
-                                        ForEach(categoryTargets) { target in
-                                            Button(target.name) {
-                                                viewModel.cloneEntry(entry, toProjectId: target.id)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            .disabled(cloneTargets.isEmpty)
-
-                            Button("在弹窗中编辑…") {
-                                viewModel.startEditEntry(entry)
-                            }
-
-                            Divider()
-
-                            Button("删除此词条", role: .destructive) {
-                                viewModel.requestDeleteEntry(entry)
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.icon(.base))
-                                .foregroundStyle(Constants.VisualStyle.textSecondary)
-                                .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
-                                .hoverHighlight(cornerRadius: 6)
-                                .roundedHitTarget(cornerRadius: 6)
-                        }
-                        .ppMenu()
-                        .ppHelp("更多操作（克隆、删除）")
-
-                        PPActionButton("复制", systemImage: "doc.on.doc", variant: .primary, size: .compact) {
-                            viewModel.copyEntryContent(entry)
-                        }
-                        .fixedSize()
-                        .padding(.leading, Design.Space.xs)
-                        .help("复制词条内容 (⇧⌘C)")
-                    }
-                    .fixedSize()
-                    .layoutPriority(2)
-                }
-
-            }
-            .padding(.leading, Design.Space.lg)
-            .padding(.trailing, Constants.Layout.sectionInset)
-            .frame(height: 46)
+            detailToolbar(for: entry, kind: currentKind)
+                .padding(.leading, inset - 6)
+                .padding(.trailing, inset)
+                .frame(height: 46)
 
             Rectangle()
                 .fill(Constants.VisualStyle.divider)
                 .frame(height: Constants.Layout.hairline)
 
             // Inline Editable Title & Tags
-            VStack(alignment: .leading, spacing: Design.Space.sm) {
+            VStack(alignment: .leading, spacing: Design.Space.xs) {
                 TextField("标题", text: $inlineSession.title, prompt: Text("输入标题（留空自动取首行）…"))
                     .textFieldStyle(.plain)
-                    .font(.ui(.display, weight: .semibold))
+                    .font(.ui(.hero, weight: .semibold))
                     .foregroundStyle(Constants.VisualStyle.text)
                     // 不写死高度时，SwiftUI 偶尔会按默认字号给输入框排版，把大号标题的上半截裁掉。
-                    .frame(height: 30)
+                    .frame(height: 36)
 
                 HStack(spacing: 6) {
                     Image(systemName: "tag")
@@ -1706,18 +1701,19 @@ private struct PreviewPane: View {
                         .help("多个标签用逗号分隔，单个标签不超过 10 字")
                 }
             }
-            .padding(.horizontal, Constants.Layout.sectionInset)
-            .padding(.top, Design.Space.xl)
-            .padding(.bottom, Design.Space.md)
+            .padding(.horizontal, inset)
+            .padding(.top, 12)
+            .padding(.bottom, Design.Space.sm)
 
-            // Inline Editable Content Area (11pt + NSTextView's 5pt lineFragmentPadding == 16pt alignment)
+            // NSTextView 留出 5pt 的行首内边距，抵消后正文和标题对齐。
             TextEditor(text: $inlineSession.content)
-                .font(.ui(.title, mono: currentKind == .code))
+                .font(.ui(.heading, mono: currentKind == .code))
                 .foregroundStyle(Constants.VisualStyle.text)
-                .lineSpacing(5)
+                .lineSpacing(currentKind == .code ? 3 : 5)
                 .scrollContentBackground(.hidden)
-                .padding(.horizontal, 11)
-                .padding(.vertical, Design.Space.md)
+                .accessibilityLabel("词条正文")
+                .padding(.horizontal, inset - 5)
+                .padding(.vertical, Design.Space.xs)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Constants.VisualStyle.surfaceRaised)
                 // 每个词条用独立的编辑器，否则切换后按 ⌘Z 会把上一条的文字撤销进当前词条。
@@ -1751,12 +1747,14 @@ private struct PreviewPane: View {
 
             autoSaveStatusView(for: entry, isDirty: isDirty)
                 .fixedSize()
+            historyButton(for: entry)
         }
         .font(.ui(.micro))
         .monospacedDigit()
         .foregroundStyle(Constants.VisualStyle.textTertiary)
         .padding(.horizontal, Constants.Layout.sectionInset)
-        .frame(height: Constants.Layout.footerHeight)
+        // The other columns put their separator outside the footer.
+        .frame(height: LibraryView.defaultGroupFooterHeight + Constants.Layout.hairline)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Constants.VisualStyle.divider)
@@ -1797,7 +1795,7 @@ private struct PreviewPane: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("有未落盘修改，点击或按 ⌘S 立即保存")
+            .help("点击或按 ⌘S 立即保存")
         case .failed:
             Button {
                 _ = viewModel.commitInlineChanges(for: entry)
@@ -1845,8 +1843,6 @@ private struct PreviewPane: View {
     }
 }
 
-// MARK: - Preview Toolbar Helpers
-
 // MARK: - Version History Popover
 
 private struct VersionHistoryPopover: View {
@@ -1855,6 +1851,7 @@ private struct VersionHistoryPopover: View {
     let currentContent: String
     let onCopyVersion: (EntryVersion) -> Void
     let onRestoreVersion: (EntryVersion) -> Void
+    let expandedVersion = SwiftUI.State<String?>(initialValue: nil)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1881,7 +1878,7 @@ private struct VersionHistoryPopover: View {
                     .frame(maxWidth: .infinity, minHeight: 100)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(versions) { version in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
@@ -1910,18 +1907,19 @@ private struct VersionHistoryPopover: View {
                                     .foregroundStyle(Constants.VisualStyle.text)
                                     .lineLimit(1)
 
-                                Text(version.content)
-                                    .font(.ui(.caption))
+                                let expanded = expandedVersion.wrappedValue == version.id
+                                Text(expanded ? version.content : Entry.makePreviewLine(from: version.content))
+                                    .font(.ui(.body))
                                     .foregroundStyle(Constants.VisualStyle.textSecondary)
-                                    .lineLimit(3)
+                                    .lineSpacing(3)
+                                    .lineLimit(expanded ? nil : 3)
+                                    .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(Constants.VisualStyle.inputFill)
-                                    )
 
                                 HStack {
+                                    PPActionButton(expanded ? "收起" : "查看全文", variant: .ghost) {
+                                        expandedVersion.wrappedValue = expanded ? nil : version.id
+                                    }
                                     Spacer()
                                     PPActionButton("复制", variant: .secondary, size: .compact) {
                                         onCopyVersion(version)
@@ -1938,29 +1936,31 @@ private struct VersionHistoryPopover: View {
                                     }
                                 }
                             }
-                            .padding(10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Constants.VisualStyle.surfaceRaised)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-                            )
+                            .padding(Design.Space.xl)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(Constants.VisualStyle.divider)
+                                    .frame(height: Constants.Layout.hairline)
+                            }
                         }
                     }
-                    .padding(10)
                 }
             }
         }
-        .frame(width: 420, height: 380)
-        .background(Constants.VisualStyle.surface)
+        .frame(width: 420, height: 390)
+        .background(Constants.VisualStyle.surfaceRaised)
+    }
+}
+
+private extension ClosedRange where Bound == CGFloat {
+    func limited(to width: CGFloat) -> Self {
+        lowerBound...Swift.max(lowerBound, Swift.min(width, upperBound))
     }
 }
 
 private struct ResizableColumnDivider: View {
     @Binding var width: CGFloat
-    @Binding var dragStartWidth: CGFloat?
+    private let dragStartWidth = SwiftUI.State<CGFloat?>(initialValue: nil)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let range: ClosedRange<CGFloat>
     let defaultWidth: CGFloat
 
@@ -1969,12 +1969,10 @@ private struct ResizableColumnDivider: View {
 
     init(
         width: Binding<CGFloat>,
-        dragStartWidth: Binding<CGFloat?>,
         range: ClosedRange<CGFloat>,
         defaultWidth: CGFloat
     ) {
         self._width = width
-        self._dragStartWidth = dragStartWidth
         self.range = range
         self.defaultWidth = defaultWidth
     }
@@ -2023,50 +2021,27 @@ private struct ResizableColumnDivider: View {
             }
         }
         .onTapGesture(count: 2) {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                 width = defaultWidth
             }
         }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
-                    if dragStartWidth == nil {
-                        dragStartWidth = width
+                    if dragStartWidth.wrappedValue == nil {
+                        dragStartWidth.wrappedValue = min(width, range.upperBound)
                     }
                     isDragging = true
-                    let base = dragStartWidth ?? width
+                    let base = dragStartWidth.wrappedValue ?? width
                     let next = min(max(base + value.translation.width, range.lowerBound), range.upperBound)
                     if abs(next - width) >= 0.5 {
                         width = next
                     }
                 }
                 .onEnded { _ in
-                    dragStartWidth = nil
+                    dragStartWidth.wrappedValue = nil
                     isDragging = false
                 }
         )
-    }
-}
-
-struct TagChipsInline: View {
-    let tags: [String]
-    let max: Int
-
-    var body: some View {
-        let visible = Array(tags.prefix(max))
-        let overflow = tags.count - visible.count
-        HStack(spacing: Design.Space.sm) {
-            ForEach(visible, id: \.self) { tag in
-                Text("#\(tag)")
-            }
-            if overflow > 0 {
-                Text("+\(overflow)")
-                    .monospacedDigit()
-            }
-        }
-        .font(.ui(.micro))
-        .foregroundStyle(Constants.VisualStyle.textTertiary)
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
     }
 }

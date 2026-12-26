@@ -317,7 +317,7 @@ final class UpdaterService: NSObject, ObservableObject {
             .flatMap { Self.isAllowedUpdateURL($0) ? $0 : nil }
             ?? Self.canonicalReleasesURL
         NSWorkspace.shared.open(targetURL)
-        return "已打开发布页（v\(candidate.version)）。当前构建未配置开发者证书锚定，请手动下载替换；替换后若自动粘贴失效，可在「设置 → 偏好 → 权限与启动」点击重置辅助功能权限。"
+        return "已打开发布页（v\(candidate.version)）。当前构建未配置开发者证书锚定，请手动下载替换。替换后若自动粘贴失效，可在「设置 → 通用 → 辅助功能权限」重置授权。"
     }
 
     private func performNativeUpdateFlow(userInitiated: Bool) async {

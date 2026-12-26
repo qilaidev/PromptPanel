@@ -17,7 +17,6 @@ struct KeyAwareSearchField: NSViewRepresentable {
     func makeNSView(context: Context) -> PromptSearchField {
         let field = PromptSearchField()
         field.delegate = context.coordinator
-        field.font = .systemFont(ofSize: Design.TextSize.title.rawValue)
         field.updatePlaceholder(placeholder)
         field.sendsSearchStringImmediately = true
         field.sendsWholeSearchString = false
@@ -333,6 +332,7 @@ extension PanelFocusResult {
 }
 
 final class PromptSearchField: NSSearchField {
+    private static let searchFont = NSFont.systemFont(ofSize: 18)
     var keyHandler: ((NSEvent) -> Bool)?
     private var rawPlaceholder: String = ""
 
@@ -366,7 +366,7 @@ final class PromptSearchField: NSSearchField {
         placeholderAttributedString = NSAttributedString(
             string: rawPlaceholder,
             attributes: [
-                .font: NSFont.systemFont(ofSize: Design.TextSize.title.rawValue),
+                .font: Self.searchFont,
                 .foregroundColor: NSColor(Constants.VisualStyle.textTertiary)
             ]
         )
@@ -435,6 +435,10 @@ final class PromptSearchField: NSSearchField {
     }
 
     private func configureAppearance() {
+        font = Self.searchFont
+        textColor = NSColor(Constants.VisualStyle.text)
+        // The field must scroll long queries without widening the panel.
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         focusRingType = .none
         isBordered = false
         drawsBackground = false

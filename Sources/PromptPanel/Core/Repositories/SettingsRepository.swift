@@ -563,13 +563,26 @@ final class SettingsRepository: @unchecked Sendable {
         PPLogger.panel.debug("Panel footer visibility set to: \(isVisible)")
     }
 
-    func isPanelCompactRows() throws -> Bool {
-        try getBool(Constants.SettingsKey.panelCompactRows, default: false)
+    func getPanelDensity() throws -> ListDensity {
+        if let value = try get(Constants.SettingsKey.panelDensity).flatMap(ListDensity.init(rawValue:)) {
+            return value
+        }
+        return try getBool(Constants.SettingsKey.panelCompactRows) ? .compact : .standard
     }
 
-    func setPanelCompactRows(_ isCompact: Bool) throws {
-        try setBool(Constants.SettingsKey.panelCompactRows, value: isCompact)
-        PPLogger.panel.debug("Panel compact rows set to: \(isCompact)")
+    func setPanelDensity(_ density: ListDensity) throws {
+        try dbQueue.write { db in
+            try Self.persist(Constants.SettingsKey.panelDensity, value: density.rawValue, in: db)
+            try Self.persist(Constants.SettingsKey.panelCompactRows, value: density == .compact ? "1" : "0", in: db)
+        }
+    }
+
+    func getLibraryDensity() throws -> ListDensity {
+        try get(Constants.SettingsKey.libraryDensity).flatMap(ListDensity.init(rawValue:)) ?? .standard
+    }
+
+    func setLibraryDensity(_ density: ListDensity) throws {
+        try set(Constants.SettingsKey.libraryDensity, value: density.rawValue)
     }
 
     // MARK: - Theme

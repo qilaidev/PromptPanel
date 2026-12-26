@@ -2,104 +2,80 @@ import AppKit
 import Foundation
 import SwiftUI
 
+enum ListDensity: String, CaseIterable, Sendable {
+    case compact, standard, detailed
+
+    var title: String {
+        switch self {
+        case .compact: return "紧凑"
+        case .standard: return "标准"
+        case .detailed: return "详细"
+        }
+    }
+}
+
 /// Global constants for PromptPanel
 enum Constants {
     private static let appSupportOverrideEnv = "PROMPTPANEL_APP_SUPPORT_DIR"
     private static let logsOverrideEnv = "PROMPTPANEL_LOGS_DIR"
 
-    // MARK: - Visual system (PromptPanel front-end baseline)
-    //
-    // All colors are *dynamic*: they resolve at render time via
-    // `NSColor(name:dynamicProvider:)`, so switching `.preferredColorScheme`
-    // (or the system appearance) automatically re-renders every view without
-    // any explicit bridging.
-    //
-    // Naming contract:
-    //   - `bg / surface / surfaceRaised / surfaceHover / surfaceActive / sidebar`
-    //     are concrete surface colors (do NOT flip sign).
-    //   - `tintSubtle / tintMedium / tintStrong` are overlay tints that flip
-    //     sign between themes (white in dark, black in light). Use these
-    //     instead of hardcoded `Color.white.opacity(x)` / `Color.black.opacity(x)`.
-    //   - `border / borderStrong / divider` are hairline dividers; they also
-    //     flip sign so contrast stays legible.
-    //   - `text / textSecondary / textTertiary / textQuaternary` are the
-    //     text hierarchy; secondary/tertiary/quaternary get *more* contrast
-    //     in light mode because light backgrounds need it.
-    //   - `accent*`, `success*`, `warn*`, `danger*` are semantic colors; the
-    //     solid tone is re-tuned for light mode so it stays readable, and the
-    //     `*Dim` fill gets slightly more opacity so a light fill is visible.
+    // MARK: - Visual system
+
+    /// AppKit and SwiftUI resolve these colors against the window appearance.
+    /// Both appearances use a dark sidebar with its own foreground hierarchy.
     enum VisualStyle {
-        // Surfaces
-        static let bg              = dynamicColor(dark: 0x111215, light: 0xf3f4f7)
-        static let surface         = dynamicColor(dark: 0x17181c, light: 0xf8f9fb)
-        static let surfaceRaised   = dynamicColor(dark: 0x1e2025, light: 0xffffff)
-        static let surfaceHover    = dynamicColor(dark: 0x24272e, light: 0xebedf2)
-        static let surfaceActive   = dynamicColor(dark: 0x2b2e37, light: 0xe2e5ec)
-        static let sidebar         = dynamicColor(dark: 0x141518, light: 0xf1f3f6)
-        static let segmentActiveFill = dynamicColor(dark: 0x41454f, light: 0xffffff)
-        static let inputFill       = dynamicColor(dark: 0x141519, light: 0xf4f5f8)
+        static let bg              = dynamicColor(dark: 0x0c0c0c, light: 0xf2f2f2)
+        static let surfaceNSColor  = dynamicNSColor(dark: 0x101010, light: 0xffffff)
+        static let surface         = Color(nsColor: surfaceNSColor)
+        static let surfaceRaised   = dynamicColor(dark: 0x1a1a1a, light: 0xffffff)
+        static let surfaceHover    = dynamicColor(dark: 0x262626, light: 0xf0f0f0)
+        static let surfaceActive   = dynamicColor(dark: 0x313131, light: 0xe4e4e4)
+        static let inputFill       = dynamicColor(dark: 0x202020, light: 0xf5f5f5)
 
-        // Dividers & borders (sign-flipping hairlines)
-        static let border          = invertingTint(darkAlpha: 0.08, lightAlpha: 0.09)
-        static let borderStrong    = invertingTint(darkAlpha: 0.14, lightAlpha: 0.15)
-        static let divider         = invertingTint(darkAlpha: 0.06, lightAlpha: 0.07)
+        static let sidebar           = dynamicColor(dark: 0x080808, light: 0x151515)
+        static let sidebarText       = Color(white: 0.94)
+        static let sidebarMuted      = Color(white: 0.73)
+        static let sidebarHover      = Color(white: 0.18)
+        static let sidebarSelected   = Color.white
+        static let sidebarActiveText = Color(white: 0.06)
 
-        // Text hierarchy (tuned for WCAG AA legibility in both themes)
-        static let text            = dynamicColor(dark: 0xeceef2, light: 0x16181d)
-        static let textSecondary   = dynamicColor(dark: 0xb5bbc7, light: 0x424752)
-        static let textTertiary    = dynamicColor(dark: 0x9198a6, light: 0x59606d)
-        static let textQuaternary  = dynamicColor(dark: 0x7b8290, light: 0x6c7382)
+        static let border          = invertingTint(darkAlpha: 0.14, lightAlpha: 0.13)
+        static let borderStrong    = invertingTint(darkAlpha: 0.24, lightAlpha: 0.21)
+        static let divider         = invertingTint(darkAlpha: 0.11, lightAlpha: 0.095)
 
-        // Accent (indigo — deeper in light mode for >=4.5:1 contrast)
-        static let accentNSColor   = dynamicNSColor(dark: 0x7c8cf8, light: 0x4f5fe8)
+        static let rowDivider      = invertingTint(darkAlpha: 0.085, lightAlpha: 0.075)
+        static let text            = dynamicColor(dark: 0xf5f5f5, light: 0x151515)
+        static let textSecondary   = dynamicColor(dark: 0xd2d2d2, light: 0x393939)
+        static let textTertiary    = dynamicColor(dark: 0xb8b8b8, light: 0x515151)
+        static let textQuaternary  = dynamicColor(dark: 0xababab, light: 0x5c5c5c)
+
+        // Use onAccent for every label and symbol on a solid selection.
+        static let accentNSColor   = dynamicNSColor(dark: 0xffffff, light: 0x101010)
         static let accent          = Color(nsColor: accentNSColor)
-        /// Fill behind white text (primary buttons). The dark-mode `accent` is tuned
-        /// for text on dark surfaces and only reaches ~3:1 under white labels.
-        static let accentSolid     = dynamicColor(dark: 0x5564e0, light: 0x4f5fe8)
-        static let accentDim       = semanticFill(dark: 0x7c8cf8, darkAlpha: 0.15, light: 0x4f5fe8, lightAlpha: 0.11)
-        static let accentBorder    = semanticFill(dark: 0x7c8cf8, darkAlpha: 0.36, light: 0x4f5fe8, lightAlpha: 0.30)
-        static let infoBannerFill  = dynamicColor(dark: 0x23273a, light: 0xecf0ff)
-        static let infoBannerBorder = dynamicColor(dark: 0x3b4478, light: 0xc7d2fe)
+        static let onAccent        = surface
+        static let accentSolid     = accent
+        static let segmentActiveFill = accent
+        static let accentDim       = accent.opacity(0.10)
+        static let accentHover     = accent.opacity(0.15)
+        static let accentBorder    = accent.opacity(0.52)
+        static let infoBannerFill  = inputFill
+        static let infoBannerBorder = borderStrong
 
-        // Semantic (success / warn / danger)
-        static let success         = dynamicColor(dark: 0x5fb37a, light: 0x227a43)
-        static let successDim      = semanticFill(dark: 0x5fb37a, darkAlpha: 0.14, light: 0x227a43, lightAlpha: 0.11)
-        static let warn            = dynamicColor(dark: 0xd4a35a, light: 0x9a6510)
-        static let warnDim         = semanticFill(dark: 0xd4a35a, darkAlpha: 0.14, light: 0x9a6510, lightAlpha: 0.11)
-        static let danger          = dynamicColor(dark: 0xd97373, light: 0xbf2c2c)
-        static let dangerDim       = semanticFill(dark: 0xd97373, darkAlpha: 0.14, light: 0xbf2c2c, lightAlpha: 0.11)
+        // State labels and their symbols carry meaning independently of hue.
+        static let success         = textSecondary
+        static let successDim      = tintMedium
+        static let warn            = text
+        static let warnDim         = tintStrong
+        static let danger          = accent
+        static let dangerDim       = accentDim
+        static let tintSubtle      = invertingTint(darkAlpha: 0.055, lightAlpha: 0.045)
+        static let tintMedium      = invertingTint(darkAlpha: 0.08, lightAlpha: 0.07)
+        static let tintStrong      = invertingTint(darkAlpha: 0.12, lightAlpha: 0.10)
 
-        // Overlay tints — flip sign between themes
-        static let tintSubtle      = invertingTint(darkAlpha: 0.045, lightAlpha: 0.04)
-        static let tintMedium      = invertingTint(darkAlpha: 0.07, lightAlpha: 0.055)
-        static let tintStrong      = invertingTint(darkAlpha: 0.11, lightAlpha: 0.085)
-
-        /// 快捷面板毛玻璃上的底色。深色下透得太多，背后是白窗口时面板会发灰、
-        /// 文字对比度掉下来，所以深色比浅色更实。
-        static let panelTint       = semanticFill(dark: 0x17181c, darkAlpha: 0.92, light: 0xf8f9fb, lightAlpha: 0.86)
-
-        // Panel footer subtle bar
-        static let scrim           = semanticFill(dark: 0x000000, darkAlpha: 0.22, light: 0x000000, lightAlpha: 0.035)
-
-        // Theme-aware elevation shadows (crisper, lighter diffuse shadows in light mode)
-        static let shadowAmbient   = semanticFill(dark: 0x000000, darkAlpha: 0.24, light: 0x0f172a, lightAlpha: 0.04)
-        static let shadowKey       = semanticFill(dark: 0x000000, darkAlpha: 0.36, light: 0x0f172a, lightAlpha: 0.08)
-
-        // Entry level palette — restrained monochrome-to-accent tiers
-        static let levelBlue       = dynamicColor(dark: 0x9198a6, light: 0x59606d)
-        static let levelBlueDim    = invertingTint(darkAlpha: 0.05, lightAlpha: 0.04)
-        static let levelGreen      = dynamicColor(dark: 0x9ea5b3, light: 0x4c5360)
-        static let levelGreenDim   = invertingTint(darkAlpha: 0.06, lightAlpha: 0.05)
-        static let levelYellow     = dynamicColor(dark: 0xb5bbc7, light: 0x424752)
-        static let levelYellowDim  = invertingTint(darkAlpha: 0.07, lightAlpha: 0.06)
-        static let levelPink       = dynamicColor(dark: 0x919cf5, light: 0x5a68e2)
-        static let levelPinkDim    = semanticFill(dark: 0x7c8cf8, darkAlpha: 0.10, light: 0x4f5fe8, lightAlpha: 0.08)
-        static let levelOrange     = dynamicColor(dark: 0x8594f7, light: 0x4f5fe8)
-        static let levelOrangeDim  = semanticFill(dark: 0x7c8cf8, darkAlpha: 0.13, light: 0x4f5fe8, lightAlpha: 0.10)
-        static let levelPurple     = dynamicColor(dark: 0x7c8cf8, light: 0x4353db)
-        static let levelPurpleDim  = semanticFill(dark: 0x7c8cf8, darkAlpha: 0.16, light: 0x4f5fe8, lightAlpha: 0.12)
-        static let levelMaster     = dynamicColor(dark: 0xeceef2, light: 0x16181d)
-        static let levelMasterDim  = semanticFill(dark: 0x7c8cf8, darkAlpha: 0.20, light: 0x4f5fe8, lightAlpha: 0.14)
+        static let panelTint       = surface
+        static let scrim           = blackTint(darkAlpha: 0.22, lightAlpha: 0.035)
+        static let shadowAmbient   = blackTint(darkAlpha: 0.24, lightAlpha: 0.04)
+        static let shadowKey       = blackTint(darkAlpha: 0.36, lightAlpha: 0.08)
 
         // MARK: - Dynamic color helpers
 
@@ -121,27 +97,22 @@ enum Constants {
             })
         }
 
-        private static func semanticFill(dark: UInt32, darkAlpha: CGFloat, light: UInt32, lightAlpha: CGFloat) -> Color {
+        private static func blackTint(darkAlpha: CGFloat, lightAlpha: CGFloat) -> Color {
             Color(nsColor: NSColor(name: nil) { appearance in
-                appearance.isDark
-                    ? nsColor(hex: dark, alpha: darkAlpha)
-                    : nsColor(hex: light, alpha: lightAlpha)
+                NSColor.black.withAlphaComponent(appearance.isDark ? darkAlpha : lightAlpha)
             })
         }
 
-        private static func nsColor(hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+        private static func nsColor(hex: UInt32) -> NSColor {
             let r = CGFloat((hex >> 16) & 0xff) / 255
             let g = CGFloat((hex >> 8) & 0xff) / 255
             let b = CGFloat(hex & 0xff) / 255
-            return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
         }
     }
 
     /// Layout metrics.
     ///
-    /// The panel and the library are scanning surfaces: what matters is how
-    /// many entries fit on screen, so padding is kept to the minimum that still
-    /// separates rows, and control heights stay large enough to click.
     /// `hairline` is the single line weight used by every divider and border —
     /// 0.5pt renders as one physical pixel on Retina.
     enum Layout {
@@ -274,7 +245,9 @@ enum Constants {
         static let panelWindowOriginX = "panel_window_origin_x"
         static let panelWindowOriginY = "panel_window_origin_y"
         static let panelShowFooter = "panel_show_footer"
-        static let panelCompactRows = "panel_compact_rows"
+        static let panelDensity = "panel_list_density"
+        static let libraryDensity = "library_list_density"
+        static let panelCompactRows = "panel_compact_rows" // Compatibility with the original two-state setting.
         static let appTheme = "app_theme"
         static let entrySortMode = "entry_sort_mode"
         static let cloudSyncEndpoint = "cloud_sync_endpoint"
@@ -314,11 +287,8 @@ enum Constants {
 
         var accentColor: Color {
             switch self {
-            case .prompt: return VisualStyle.accent
-            case .code: return VisualStyle.levelGreen
-            case .todo: return VisualStyle.warn
-            case .note: return VisualStyle.levelBlue
-            case .reply: return VisualStyle.levelPurple
+            case .prompt, .todo, .reply: return VisualStyle.accent
+            case .code, .note: return VisualStyle.textSecondary
             }
         }
 
@@ -332,21 +302,15 @@ enum Constants {
 
     // MARK: - Entry Levels (use-count tiers)
 
-    /// Visible "level" for an entry, derived purely from `useCount`.
-    ///
-    /// Why: gives the user instant feedback that an entry is being used —
-    /// the icon and use-count chip subtly change color as they level up.
-    /// Thresholds ramp like an XP curve (fast → slow), so the first few
-    /// uses bump tiers quickly, while the legendary tier ("master") stays
-    /// rare. Most heavy-use entries land on `.purple`.
+    /// Usage tiers share the interface palette. High-frequency entries gain emphasis.
     enum EntryLevel: Int, CaseIterable {
-        case rookie = 0    // blue
-        case bronze = 1    // green
-        case silver = 2    // yellow
-        case gold = 3      // pink
-        case platinum = 4  // orange
-        case diamond = 5   // purple
-        case master = 6    // black / inverted-white in dark
+        case rookie = 0
+        case bronze = 1
+        case silver = 2
+        case gold = 3
+        case platinum = 4
+        case diamond = 5
+        case master = 6
 
         static func resolve(useCount: Int) -> EntryLevel {
             switch max(useCount, 0) {
@@ -372,29 +336,24 @@ enum Constants {
             }
         }
 
-        /// Foreground color used for icons and the use-count chip text.
         var color: Color {
             switch self {
-            case .rookie:   return VisualStyle.levelBlue
-            case .bronze:   return VisualStyle.levelGreen
-            case .silver:   return VisualStyle.levelYellow
-            case .gold:     return VisualStyle.levelPink
-            case .platinum: return VisualStyle.levelOrange
-            case .diamond:  return VisualStyle.levelPurple
-            case .master:   return VisualStyle.levelMaster
+            case .rookie: return VisualStyle.textTertiary
+            case .bronze, .silver: return VisualStyle.textSecondary
+            case .gold, .platinum, .diamond: return VisualStyle.accent
+            case .master: return VisualStyle.text
             }
         }
 
-        /// Subtle background fill (for chips / pills).
         var fillColor: Color {
             switch self {
-            case .rookie:   return VisualStyle.levelBlueDim
-            case .bronze:   return VisualStyle.levelGreenDim
-            case .silver:   return VisualStyle.levelYellowDim
-            case .gold:     return VisualStyle.levelPinkDim
-            case .platinum: return VisualStyle.levelOrangeDim
-            case .diamond:  return VisualStyle.levelPurpleDim
-            case .master:   return VisualStyle.levelMasterDim
+            case .rookie: return VisualStyle.tintSubtle
+            case .bronze: return VisualStyle.tintMedium
+            case .silver: return VisualStyle.tintStrong
+            case .gold: return VisualStyle.accent.opacity(0.07)
+            case .platinum: return VisualStyle.accentDim
+            case .diamond: return VisualStyle.accentHover
+            case .master: return VisualStyle.accent.opacity(0.20)
             }
         }
     }

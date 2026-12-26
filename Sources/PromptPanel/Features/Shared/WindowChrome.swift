@@ -20,12 +20,7 @@ enum WindowChrome {
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(name: nil) { appearance in
-            // 与 Constants.VisualStyle.surface 相同，窗口拉伸时露出的底色才不会闪。
-            appearance.isDark
-                ? NSColor(srgbRed: 23 / 255, green: 24 / 255, blue: 28 / 255, alpha: 1)
-                : NSColor(srgbRed: 248 / 255, green: 249 / 255, blue: 251 / 255, alpha: 1)
-        }
+        window.backgroundColor = Constants.VisualStyle.surfaceNSColor
         window.isOpaque = true
     }
 }

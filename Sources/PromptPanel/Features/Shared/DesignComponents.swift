@@ -59,7 +59,7 @@ enum Design {
     static let windowCornerRadius: CGFloat = 12
     static let popoverShadowRadius: CGFloat = 36
 
-    /// 字号阶梯，共六档，只用整数点值。
+    /// 字号阶梯，只用整数点值。
     ///
     /// 正文档取 13pt，与 macOS 系统控件一致；中文笔画密，低于 11pt 就难以辨认，
     /// 所以 11pt 是全应用的下限。
@@ -74,8 +74,10 @@ enum Design {
         case title = 14
         /// 弹窗标题。
         case heading = 16
-        /// 详情区的词条标题。
+        /// 页面标题。
         case display = 20
+        /// 编辑区的词条标题。
+        case hero = 24
     }
 
     /// Glyph scale for SF Symbols, deliberately one step finer than the type
@@ -131,8 +133,12 @@ extension View {
     }
 
     /// Subtle macOS pointer hover surface feedback without stealing clicks or focus.
-    func hoverHighlight(cornerRadius: CGFloat = 6, isEnabled: Bool = true) -> some View {
-        modifier(HoverHighlightModifier(cornerRadius: cornerRadius, isEnabled: isEnabled))
+    func hoverHighlight(
+        cornerRadius: CGFloat = 6,
+        isEnabled: Bool = true,
+        fill: Color = Constants.VisualStyle.surfaceHover
+    ) -> some View {
+        modifier(HoverHighlightModifier(cornerRadius: cornerRadius, isEnabled: isEnabled, fill: fill))
     }
 
     /// 图标按钮专用：悬停提示与旁白标签用同一句话，避免只有 `.help` 时读屏读不出按钮用途。
@@ -214,11 +220,13 @@ extension View {
 struct HoverHighlightModifier: ViewModifier {
     let cornerRadius: CGFloat
     let isEnabled: Bool
+    let fill: Color
     private var _isHovered = SwiftUI.State(initialValue: false)
 
-    init(cornerRadius: CGFloat, isEnabled: Bool) {
+    init(cornerRadius: CGFloat, isEnabled: Bool, fill: Color) {
         self.cornerRadius = cornerRadius
         self.isEnabled = isEnabled
+        self.fill = fill
     }
 
     private var isHovered: Bool {
@@ -230,7 +238,7 @@ struct HoverHighlightModifier: ViewModifier {
         content
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(isHovered && isEnabled ? Constants.VisualStyle.surfaceHover : Color.clear)
+                    .fill(isHovered && isEnabled ? fill : Color.clear)
             )
             .onHover { hovering in
                 if isHovered != hovering {
@@ -254,7 +262,7 @@ struct FocusableInputSurfaceModifier: ViewModifier {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
-                        isFocused ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border,
+                        isFocused ? Constants.VisualStyle.accent : Constants.VisualStyle.border,
                         lineWidth: isFocused ? 1 : Constants.Layout.hairline
                     )
             )
@@ -267,6 +275,7 @@ struct PPInteractiveButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 6
     var pressedScale: CGFloat = 0.985
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -274,9 +283,9 @@ struct PPInteractiveButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(configuration.isPressed && isEnabled ? Constants.VisualStyle.tintSubtle : Color.clear)
             )
-            .scaleEffect(configuration.isPressed && isEnabled ? pressedScale : 1)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? pressedScale : 1)
             .opacity(isEnabled ? 1 : 0.45)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 
@@ -370,7 +379,7 @@ struct PPActionButton: View {
                 if let shortcut {
                     Text(shortcut)
                         .font(.ui(.micro, weight: .medium))
-                        .foregroundStyle(variant == .primary ? Color.white.opacity(0.82) : Constants.VisualStyle.textTertiary)
+                        .foregroundStyle(variant == .primary ? Constants.VisualStyle.onAccent.opacity(0.82) : Constants.VisualStyle.textTertiary)
                 }
             }
             .foregroundStyle(foregroundColor)
@@ -397,7 +406,7 @@ struct PPActionButton: View {
 
     private var foregroundColor: Color {
         switch variant {
-        case .primary: return .white
+        case .primary: return Constants.VisualStyle.onAccent
         case .secondary: return Constants.VisualStyle.text
         case .ghost: return isHovered && isEnabled ? Constants.VisualStyle.text : Constants.VisualStyle.textSecondary
         case .soft: return Constants.VisualStyle.accent
@@ -422,7 +431,7 @@ struct PPActionButton: View {
                 : Color.clear
         case .soft:
             return isHovered && isEnabled
-                ? Constants.VisualStyle.accentBorder
+                ? Constants.VisualStyle.accentHover
                 : Constants.VisualStyle.accentDim
         case .softWarn:
             return Constants.VisualStyle.warnDim.opacity(isHovered && isEnabled ? 1 : 0.85)
@@ -505,13 +514,9 @@ struct SyncStatusBadge: View {
                     .scaleEffect(0.6)
                     .frame(width: 11, height: 11)
             } else {
-                Circle()
-                    .fill(foregroundColor)
-                    .frame(width: 5, height: 5)
-                if !compact {
-                    Image(systemName: state.systemImage)
-                        .font(.icon(.micro, weight: .semibold))
-                }
+                Image(systemName: state.systemImage)
+                    .font(.icon(compact ? .small : .base))
+                    .accessibilityHidden(true)
             }
 
             Text(state.label)
@@ -520,51 +525,20 @@ struct SyncStatusBadge: View {
                 .lineLimit(1)
         }
         .foregroundStyle(foregroundColor)
-        .padding(.horizontal, compact ? 7 : 8)
-        .frame(height: compact ? 22 : Constants.Layout.compactControlHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(backgroundColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: Constants.Layout.hairline)
-        )
+        .padding(.horizontal, Design.Space.sm)
+        .frame(height: Constants.Layout.compactControlHeight)
+        .fullHitTarget()
     }
 
     private var foregroundColor: Color {
         switch state {
         case .unconfigured: return Constants.VisualStyle.textTertiary
         case .syncing: return Constants.VisualStyle.accent
-        case .autoSynced: return Constants.VisualStyle.success
+        case .autoSynced: return Constants.VisualStyle.textSecondary
         case .autoPending: return Constants.VisualStyle.warn
         case .manualIdle(_, let hasPending):
-            return hasPending ? Constants.VisualStyle.warn : Constants.VisualStyle.accent
+            return hasPending ? Constants.VisualStyle.warn : Constants.VisualStyle.textSecondary
         case .error: return Constants.VisualStyle.danger
-        }
-    }
-
-    private var backgroundColor: Color {
-        switch state {
-        case .unconfigured: return Constants.VisualStyle.tintSubtle
-        case .syncing: return Constants.VisualStyle.accentDim
-        case .autoSynced: return Constants.VisualStyle.successDim
-        case .autoPending: return Constants.VisualStyle.warnDim
-        case .manualIdle(_, let hasPending):
-            return hasPending ? Constants.VisualStyle.warnDim : Constants.VisualStyle.accentDim
-        case .error: return Constants.VisualStyle.dangerDim
-        }
-    }
-
-    private var borderColor: Color {
-        switch state {
-        case .unconfigured: return Constants.VisualStyle.border
-        case .syncing: return Constants.VisualStyle.accentBorder
-        case .autoSynced: return Constants.VisualStyle.success.opacity(0.26)
-        case .autoPending: return Constants.VisualStyle.warn.opacity(0.28)
-        case .manualIdle(_, let hasPending):
-            return hasPending ? Constants.VisualStyle.warn.opacity(0.28) : Constants.VisualStyle.accentBorder
-        case .error: return Constants.VisualStyle.danger.opacity(0.28)
         }
     }
 }
@@ -668,62 +642,7 @@ struct KbdLabel: View {
     }
 }
 
-struct FilterChip: View {
-    let label: String
-    let systemImage: String?
-    let count: Int?
-    let isActive: Bool
-    let action: () -> Void
-
-    init(
-        label: String,
-        systemImage: String? = nil,
-        count: Int? = nil,
-        isActive: Bool,
-        action: @escaping () -> Void
-    ) {
-        self.label = label
-        self.systemImage = systemImage
-        self.count = count
-        self.isActive = isActive
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: Design.Space.xs) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.icon(.small))
-                }
-                Text(label)
-                    .font(.ui(.caption, weight: .medium))
-                if let count {
-                    Text("\(count)")
-                        .font(.ui(.micro, weight: .medium))
-                        .monospacedDigit()
-                        .opacity(0.72)
-                }
-            }
-            .padding(.horizontal, Design.Space.md)
-            .frame(height: Constants.Layout.compactControlHeight - 2)
-            .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
-            // 没有内容的分类仍可点，但退到背景里，先看到有东西的那几个。
-            .opacity(count == 0 && !isActive ? 0.55 : 1)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? Constants.VisualStyle.accentDim : Color.clear)
-            )
-            .hoverHighlight(cornerRadius: 6, isEnabled: !isActive)
-            .roundedHitTarget(cornerRadius: 6)
-        }
-        .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))
-        .accessibilityLabel(Text(count.map { "\(label)，\($0) 条" } ?? label))
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-    }
-}
-
-/// 全应用统一的分段选择器：主窗口页签、设置分区、主题与排序共用一套外观。
+/// 主窗口页签、主题与排序共用的分段选择器。
 struct PPSegmentedPicker<Value: Hashable>: View {
     struct Option: Identifiable {
         let value: Value
@@ -764,13 +683,12 @@ struct PPSegmentedPicker<Value: Hashable>: View {
                 Text(option.title)
                     .font(.ui(.body, weight: .medium))
             }
-            .foregroundStyle(isActive ? Constants.VisualStyle.text : Constants.VisualStyle.textTertiary)
+            .foregroundStyle(isActive ? Constants.VisualStyle.onAccent : Constants.VisualStyle.textSecondary)
             .padding(.horizontal, Design.Space.lg)
             .frame(height: 22)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(isActive ? Constants.VisualStyle.segmentActiveFill : Color.clear)
-                    .shadow(color: isActive ? Constants.VisualStyle.shadowKey : .clear, radius: 1, y: 0.5)
             )
             .roundedHitTarget(cornerRadius: 5)
         }
@@ -869,12 +787,20 @@ struct GhostActionButton: View {
 struct QuietIconButton: View {
     let systemImage: String
     let tint: Color?
+    let hoverFill: Color
     let help: String?
     let action: () -> Void
 
-    init(systemImage: String, tint: Color? = nil, help: String? = nil, action: @escaping () -> Void) {
+    init(
+        systemImage: String,
+        tint: Color? = nil,
+        hoverFill: Color = Constants.VisualStyle.surfaceHover,
+        help: String? = nil,
+        action: @escaping () -> Void
+    ) {
         self.systemImage = systemImage
         self.tint = tint
+        self.hoverFill = hoverFill
         self.help = help
         self.action = action
     }
@@ -885,7 +811,7 @@ struct QuietIconButton: View {
                 .font(.icon(.base))
                 .foregroundStyle(tint ?? Constants.VisualStyle.textTertiary)
                 .frame(width: Constants.Layout.compactControlHeight, height: Constants.Layout.compactControlHeight)
-                .hoverHighlight(cornerRadius: 6)
+                .hoverHighlight(cornerRadius: 6, fill: hoverFill)
                 .roundedHitTarget(cornerRadius: 6)
         }
         .buttonStyle(PPInteractiveButtonStyle(cornerRadius: 6))

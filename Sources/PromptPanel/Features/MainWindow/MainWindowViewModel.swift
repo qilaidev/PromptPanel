@@ -238,7 +238,7 @@ final class MainWindowViewModel: ObservableObject {
     }
     @Published var entrySearchText: String = "" {
         didSet {
-            guard oldValue != entrySearchText else { return }
+            guard oldValue != entrySearchText, canChangeFilter(orRevert: { entrySearchText = oldValue }) else { return }
             scheduleEntriesRefresh(delayMs: Constants.mainWindowSearchDebounceMs, pruneStaleFilters: true)
         }
     }
@@ -247,8 +247,8 @@ final class MainWindowViewModel: ObservableObject {
     @Published var quickCaptureAsTodo: Bool = false
     @Published var hideCompletedEntries: Bool = false {
         didSet {
-            guard oldValue != hideCompletedEntries else { return }
-            refreshDisplayedEntriesUnlessBatching()
+            guard oldValue != hideCompletedEntries, canChangeFilter(orRevert: { hideCompletedEntries = oldValue }) else { return }
+            refreshDisplayedEntries()
         }
     }
     @Published private(set) var completedEntryCount: Int = 0
@@ -358,12 +358,14 @@ final class MainWindowViewModel: ObservableObject {
     @Published private(set) var searchFocusToken: Int = 0
     @Published var entryKindFilter: String? {
         didSet {
-            refreshDisplayedEntriesUnlessBatching()
+            guard oldValue != entryKindFilter, canChangeFilter(orRevert: { entryKindFilter = oldValue }) else { return }
+            refreshDisplayedEntries()
         }
     }
     @Published var entryTagFilter: String? {
         didSet {
-            refreshDisplayedEntriesUnlessBatching()
+            guard oldValue != entryTagFilter, canChangeFilter(orRevert: { entryTagFilter = oldValue }) else { return }
+            refreshDisplayedEntries()
         }
     }
     @Published var entrySortMode: EntrySortMode = .uses {
@@ -420,7 +422,8 @@ final class MainWindowViewModel: ObservableObject {
     @Published var pendingClearCompletedIds: [String]?
     @Published var isPanelPinned: Bool = false
     @Published var panelShowFooter: Bool = true
-    @Published var panelCompactRows: Bool = false
+    @Published private(set) var panelDensity: ListDensity = .standard
+    @Published private(set) var libraryDensity: ListDensity = .standard
     @Published var panelContentSize: NSSize = Constants.panelContentSize
     @Published var appTheme: AppTheme = .system
     @Published var cloudSyncEnabled: Bool = false
@@ -835,7 +838,7 @@ final class MainWindowViewModel: ObservableObject {
         } else if selectedEntryId == nil {
             selectedEntryId = displayedEntries.first?.id
         }
-        if let entry = selectedEntry {
+        if let entry = selectedEntry, selectedEntryId == entry.id {
             syncInlineDraft(with: entry)
         }
         refreshSelectedEntryVersions()
@@ -1070,9 +1073,9 @@ final class MainWindowViewModel: ObservableObject {
             || parsedTags != entry.tags
     }
 
-    private func flushAndResolveLatestEntry(_ entry: Entry) -> Entry {
-        if inlineDraftEntryId == entry.id {
-            commitPendingInlineChangesIfNeeded(forEntryId: entry.id)
+    private func flushAndResolveLatestEntry(_ entry: Entry) -> Entry? {
+        if inlineDraftEntryId == entry.id, !commitPendingInlineChangesIfNeeded(forEntryId: entry.id) {
+            return nil
         }
         return (try? entryRepository.fetchById(entry.id))
             ?? entries.first(where: { $0.id == entry.id })
@@ -1207,7 +1210,8 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func refreshClipboardPreview() {
-        clipboardPreviewText = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        clipboardPreviewText = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : text
     }
 
     func refreshSelectedEntryVersions(immediate: Bool = false) {
@@ -1242,14 +1246,18 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    private func refreshDisplayedEntriesUnlessBatching() {
-        guard !isBatchingEntryFilterUpdate else {
-            return
-        }
-        refreshDisplayedEntries()
+    // A filter can remove the editor's row before the selection observer gets a chance to veto the switch.
+    private func canChangeFilter(orRevert revert: () -> Void) -> Bool {
+        guard !isBatchingEntryFilterUpdate else { return false }
+        if commitPendingInlineChangesIfNeeded() { return true }
+        isBatchingEntryFilterUpdate = true
+        revert()
+        isBatchingEntryFilterUpdate = false
+        return false
     }
 
     private func updateEntryFilters(kind: String?, tag: String?) {
+        guard commitPendingInlineChangesIfNeeded() else { return }
         isBatchingEntryFilterUpdate = true
         entryKindFilter = kind
         entryTagFilter = tag
@@ -1499,14 +1507,16 @@ final class MainWindowViewModel: ObservableObject {
 
     func copyEntryContent(_ entry: Entry) {
         var effectiveEntry = entry
-        if inlineDraftEntryId == entry.id,
-           hasUnsavedInlineChanges(for: entry),
-           !inlineDraftContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if inlineDraftEntryId == entry.id, hasUnsavedInlineChanges(for: entry) {
             let draftTitle = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !draftTitle.isEmpty {
                 effectiveEntry.title = draftTitle
             }
             effectiveEntry.content = inlineDraftContent
+        }
+        guard !effectiveEntry.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            bannerMessage = "正文为空，无法复制。"
+            return
         }
         if let onCopyEntry, onCopyEntry(effectiveEntry) {
             bannerMessage = "已复制到剪贴板：\(effectiveEntry.title)"
@@ -1528,7 +1538,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func togglePin(_ entry: Entry) {
-        let latest = flushAndResolveLatestEntry(entry)
+        guard let latest = flushAndResolveLatestEntry(entry) else { return }
         do {
             try entryRepository.setPinned(id: latest.id, isPinned: !latest.isPinned)
             let updated = try entryRepository.fetchById(latest.id) ?? latest
@@ -1573,7 +1583,6 @@ final class MainWindowViewModel: ObservableObject {
         hasAccessibilityPermission = permissionService.isAccessibilityGranted
         isPanelPinned = appState.isPanelPinned
         panelShowFooter = appState.panelShowFooter
-        panelCompactRows = appState.panelCompactRows
         panelContentSize = appState.panelContentSize
         appTheme = appState.appTheme
         refreshLaunchAtLoginState()
@@ -1626,15 +1635,25 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func setPanelCompactRows(_ isCompact: Bool) {
+    func setPanelDensity(_ density: ListDensity) {
+        guard density != appState.panelDensity else { return }
         do {
-            try settingsRepository.setPanelCompactRows(isCompact)
-            appState.panelCompactRows = isCompact
-            panelCompactRows = isCompact
+            try settingsRepository.setPanelDensity(density)
+            appState.panelDensity = density
         } catch {
-            PPLogger.panel.error("Failed to persist panel compact rows: \(error.localizedDescription)")
-            panelCompactRows = appState.panelCompactRows
-            bannerMessage = "保存紧凑行高开关失败，请重试。"
+            PPLogger.panel.error("Failed to persist panel density: \(error.localizedDescription)")
+            bannerMessage = "保存快捷面板密度失败，请重试。"
+        }
+    }
+
+    func setLibraryDensity(_ density: ListDensity) {
+        guard density != appState.libraryDensity else { return }
+        do {
+            try settingsRepository.setLibraryDensity(density)
+            appState.libraryDensity = density
+        } catch {
+            PPLogger.entry.error("Failed to persist library density: \(error.localizedDescription)")
+            bannerMessage = "保存内容库密度失败，请重试。"
         }
     }
 
@@ -2715,9 +2734,9 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func setCurrentProject(_ projectId: String) {
-        persistCurrentProject(projectId)
+        guard persistCurrentProject(projectId) else { return }
         if let project = projects.first(where: { $0.id == projectId }) {
-            bannerMessage = "当前项目已切换为 \(project.name)。"
+            bannerMessage = "快捷面板默认分组已设为「\(project.name)」。"
         }
     }
 
@@ -2738,24 +2757,11 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func setCurrentProjectToSelected() {
-        guard let project = selectedProject else {
-            bannerMessage = "请先选择一个具体项目。"
-            return
-        }
-        persistCurrentProject(project.id)
-        bannerMessage = "当前项目已切换为 \(project.name)。"
-    }
-
     func startCreateProject(kind: Project.GroupKind = .project) {
         projectDraft = ProjectDraft(existingProject: nil, defaultKind: kind)
     }
 
-    func startRenameSelectedProject() {
-        guard let project = selectedProject else {
-            bannerMessage = "请先选择要重命名的项目或分类。"
-            return
-        }
+    func startRenameProject(_ project: Project) {
         projectDraft = ProjectDraft(existingProject: project, defaultKind: project.groupKind)
     }
 
@@ -2916,9 +2922,18 @@ final class MainWindowViewModel: ObservableObject {
         return (cleaned.isEmpty ? trimmedRaw : cleaned, tags)
     }
 
-    func startCreateEntry(preferredType: Constants.EntryType? = nil) {
+    var newEntryTargetProjectId: String {
         let resolvedCurrentId = currentProjectId.isEmpty ? appState.effectiveProjectId : currentProjectId
-        let defaultProjectId = selectedProjectId == Self.allProjectsSelection ? resolvedCurrentId : selectedProjectId
+        if let selectedProject, !selectedProject.isArchived { return selectedProject.id }
+        if projects.isEmpty || projects.contains(where: { $0.id == resolvedCurrentId && !$0.isArchived }) {
+            return resolvedCurrentId
+        }
+        return appState.defaultProjectId ?? projects.first(where: { $0.isDefault && !$0.isArchived })?.id ?? ""
+    }
+
+    func startCreateEntry(preferredType: Constants.EntryType? = nil) {
+        guard commitPendingInlineChangesIfNeeded() else { return }
+        let defaultProjectId = newEntryTargetProjectId
         let isInboxTarget = defaultProjectId == Constants.inboxProjectId
             || defaultProjectId == inboxProject?.id
             || selectedProjectId == Constants.inboxProjectId
@@ -2944,8 +2959,20 @@ final class MainWindowViewModel: ObservableObject {
 
     func startEditEntry(_ entry: Entry) {
         // 先落盘内联编辑区的改动，否则弹窗里是旧内容，保存后会把刚打的字覆盖掉。
-        let latest = flushAndResolveLatestEntry(entry)
+        guard let latest = flushAndResolveLatestEntry(entry) else { return }
         entryDraft = EntryDraft(existingEntry: latest, defaultProjectId: latest.projectId)
+    }
+
+    // Never point selection at a row outside the current group or inject an unverified search result.
+    private func showNewEntryIfVisible(_ entry: Entry) {
+        guard selectedProjectId == Self.allProjectsSelection || selectedProjectId == entry.projectId,
+              entrySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        entries.insert(entry, at: 0)
+        refreshEntryFacets()
+        refreshDisplayedEntries()
+        guard displayedEntries.contains(where: { $0.id == entry.id }) else { return }
+        selectedEntryId = entry.id
+        if selectedEntryId == entry.id { requestProgrammaticScroll(anchor: .top) }
     }
 
     func saveEntryDraft() -> Bool {
@@ -3001,14 +3028,8 @@ final class MainWindowViewModel: ObservableObject {
                     tags: parsedTags
                 )
                 try entryRepository.create(entry)
-                if selectedProjectId == Self.allProjectsSelection || selectedProjectId == entry.projectId {
-                    entries.insert(entry, at: 0)
-                    refreshEntryFacets()
-                    refreshDisplayedEntries()
-                }
-                selectedEntryId = entry.id
-                requestProgrammaticScroll(anchor: .top)
-                bannerMessage = "词条已创建。"
+                showNewEntryIfVisible(entry)
+                bannerMessage = "词条已创建到「\(projectName(for: entry.projectId))」。"
             }
 
             entryDraft = nil
@@ -3058,19 +3079,10 @@ final class MainWindowViewModel: ObservableObject {
 
         do {
             try entryRepository.create(newEntry, changeNote: "快速速记")
-            if text == nil || quickCaptureText.trimmingCharacters(in: .whitespacesAndNewlines) == rawInput {
+            if text == nil {
                 quickCaptureText = ""
             }
-            if let activeKind = entryKindFilter, activeKind != newEntry.type {
-                entryKindFilter = nil
-            }
-            if selectedProjectId == Self.allProjectsSelection || selectedProjectId == targetProjectId {
-                entries.insert(newEntry, at: 0)
-                refreshEntryFacets()
-                refreshDisplayedEntries()
-            }
-            selectedEntryId = newEntry.id
-            requestProgrammaticScroll(anchor: .top)
+            showNewEntryIfVisible(newEntry)
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             let destName = quickCaptureDestinationName
             let kindLabel = type == .todo ? "待办" : "便签"
@@ -3136,11 +3148,11 @@ final class MainWindowViewModel: ObservableObject {
         entryPendingDeletion = entry
     }
 
-    func updateEntryProject(_ entry: Entry, toProjectId targetProjectId: String) {
-        let latest = flushAndResolveLatestEntry(entry)
-        guard latest.projectId != targetProjectId else { return }
+    @discardableResult
+    func updateEntryProject(_ entry: Entry, toProjectId targetProjectId: String) -> Bool {
+        guard let latest = flushAndResolveLatestEntry(entry), latest.projectId != targetProjectId else { return false }
         do {
-            _ = try entryRepository.moveEntries(ids: [latest.id], toProjectId: targetProjectId)
+            guard try entryRepository.moveEntries(ids: [latest.id], toProjectId: targetProjectId) > 0 else { return false }
             let updated = try entryRepository.fetchById(latest.id) ?? latest
             rebaseInlineDraft(onto: updated)
             if selectedProjectId != Self.allProjectsSelection && selectedProjectId != targetProjectId {
@@ -3152,9 +3164,11 @@ final class MainWindowViewModel: ObservableObject {
             refreshDisplayedEntries()
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             bannerMessage = "已移至「\(projectName(for: targetProjectId))」。"
+            return true
         } catch {
             PPLogger.entry.error("Failed to update entry project: \(error.localizedDescription)")
             bannerMessage = "更改归属分组失败，请重试。"
+            return false
         }
     }
 
@@ -3162,15 +3176,15 @@ final class MainWindowViewModel: ObservableObject {
     func moveEntries(withIds ids: [String], toProjectId targetProjectId: String) -> Int {
         let uniqueIds = Array(Set(ids))
         guard !uniqueIds.isEmpty else { return 0 }
-        if !inlineDraftEntryId.isEmpty, uniqueIds.contains(inlineDraftEntryId) {
-            commitPendingInlineChangesIfNeeded(forEntryId: inlineDraftEntryId)
+        if !inlineDraftEntryId.isEmpty, uniqueIds.contains(inlineDraftEntryId),
+           !commitPendingInlineChangesIfNeeded(forEntryId: inlineDraftEntryId) {
+            return 0
         }
         if uniqueIds.count == 1,
            let singleId = uniqueIds.first,
            let entry = entries.first(where: { $0.id == singleId }) ?? (try? entryRepository.fetchById(singleId)) {
             guard entry.projectId != targetProjectId else { return 0 }
-            updateEntryProject(entry, toProjectId: targetProjectId)
-            return 1
+            return updateEntryProject(entry, toProjectId: targetProjectId) ? 1 : 0
         }
 
         let movedCount = (try? entryRepository.moveEntries(ids: uniqueIds, toProjectId: targetProjectId)) ?? 0
@@ -3198,7 +3212,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func updateEntryType(_ entry: Entry, toType newType: String) {
-        let latest = flushAndResolveLatestEntry(entry)
+        guard let latest = flushAndResolveLatestEntry(entry) else { return }
         guard latest.type != newType else { return }
         do {
             try entryRepository.setType(id: latest.id, type: newType)
@@ -3219,7 +3233,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func toggleEntryCompleted(_ entry: Entry) {
-        let latest = flushAndResolveLatestEntry(entry)
+        guard let latest = flushAndResolveLatestEntry(entry) else { return }
         let nextState = !latest.isCompleted
         do {
             try entryRepository.setCompleted(id: latest.id, isCompleted: nextState)
@@ -3414,7 +3428,7 @@ final class MainWindowViewModel: ObservableObject {
 
     @discardableResult
     func cloneEntry(_ entry: Entry, toProjectId targetProjectId: String) -> Entry? {
-        let latest = flushAndResolveLatestEntry(entry)
+        guard let latest = flushAndResolveLatestEntry(entry) else { return nil }
         do {
             let cloned = try entryRepository.cloneEntry(id: latest.id, toProjectId: targetProjectId)
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
@@ -3428,10 +3442,18 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    func createQuickEntryFromClipboard(intoProjectId targetProjectId: String, type: Constants.EntryType = .prompt) {
-        guard let rawText = NSPasteboard.general.string(forType: .string),
+    func createQuickEntryFromClipboard(
+        intoProjectId targetProjectId: String,
+        type: Constants.EntryType = .prompt,
+        preview: String? = nil
+    ) {
+        guard let rawText = preview ?? NSPasteboard.general.string(forType: .string),
               !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             bannerMessage = "当前剪贴板中没有可用的文本内容。"
+            return
+        }
+        guard let target = try? projectRepository.fetchById(targetProjectId), !target.isArchived else {
+            bannerMessage = "目标分组不可用，请重新选择。"
             return
         }
         let title = Self.deriveEntryTitle(from: rawText, fallback: "剪贴板快贴")
@@ -3443,15 +3465,9 @@ final class MainWindowViewModel: ObservableObject {
         )
         do {
             try entryRepository.create(newEntry, changeNote: "从剪贴板创建")
-            if selectedProjectId == Self.allProjectsSelection || selectedProjectId == targetProjectId {
-                entries.insert(newEntry, at: 0)
-                refreshEntryFacets()
-                refreshDisplayedEntries()
-            }
-            selectedEntryId = newEntry.id
-            requestProgrammaticScroll(anchor: .top)
+            showNewEntryIfVisible(newEntry)
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
-            bannerMessage = "已从剪贴板创建词条：\(title)"
+            bannerMessage = "已从剪贴板存入「\(target.name)」：\(title)"
         } catch {
             PPLogger.entry.error("Failed to create entry from clipboard: \(error.localizedDescription)")
             bannerMessage = "从剪贴板创建失败，请重试。"
@@ -3493,12 +3509,8 @@ final class MainWindowViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        appState.$panelCompactRows
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] value in
-                self?.panelCompactRows = value
-            }
-            .store(in: &cancellables)
+        appState.$panelDensity.removeDuplicates().assign(to: &$panelDensity)
+        appState.$libraryDensity.removeDuplicates().assign(to: &$libraryDensity)
 
         appState.$panelContentSize
             .throttle(for: .milliseconds(120), scheduler: DispatchQueue.main, latest: true)
@@ -3693,18 +3705,21 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    private func persistCurrentProject(_ projectId: String?) {
+    @discardableResult
+    private func persistCurrentProject(_ projectId: String?) -> Bool {
         guard let projectId else {
-            return
+            return false
         }
 
         do {
             try settingsRepository.setCurrentProjectId(projectId)
             appState.currentProjectId = projectId
             NotificationCenter.default.post(name: .currentProjectDidChange, object: nil)
+            return true
         } catch {
             PPLogger.project.error("Failed to persist current project: \(error.localizedDescription)")
             bannerMessage = "切换当前项目失败，请重试。"
+            return false
         }
     }
 

@@ -238,6 +238,25 @@ public enum CoreTestSuite {
             try check(entry.tags == ["review", "并发"])
             try check(entry.previewLine == "请重点检查： 1. 边界条件 2. 并发安全")
 
+            var note = Entry(projectId: workProject.id, title: "开发计划", content: "开发计划\n先补测试")
+            try check(note.listSummary == "先补测试")
+            try check(note.previewLine == "开发计划 先补测试", "列表摘要不应改写原预览")
+            note.content = "开发计划"
+            try check(note.listSummary.isEmpty)
+            note.title = ""
+            try check(note.listSummary.isEmpty, "标题已由正文代替时不应重复摘要")
+            note.title = "开发  计划"
+            note.content = "\n   开发\t计划  \r\n  先补测试\n再发布"
+            try check(note.listSummary == "先补测试 再发布")
+            note.content = "开发计划"
+            note.title = "开发"
+            try check(note.listSummary == "开发计划", "手写短标题不应截断正文中的同前缀词语")
+            for length in [28, 36] {
+                note.title = String(repeating: "文", count: length)
+                note.content = note.title + "接下来的内容"
+                try check(note.listSummary == "接下来的内容", "自动生成的 \(length) 字标题不应在摘要中重复")
+            }
+
             try entryRepo.create(entry)
             let updatedAtBeforeExec = try unwrap(entryRepo.fetchById(entry.id)).updatedAt
             Thread.sleep(forTimeInterval: 0.02)
@@ -390,8 +409,67 @@ public enum CoreTestSuite {
     }
 
     static func verifySettingsAndWindowPlacement() throws {
-        try withTempDatabase { manager, _ in
+        try withTempDatabase { manager, dbURL in
             let settingsRepo = SettingsRepository(dbQueue: manager.dbQueue)
+
+            let sync = CloudSyncService(dbQueue: manager.dbQueue)
+            let beforeDensity = try sync.pendingSyncState()
+            let legacyKey = Constants.SettingsKey.panelCompactRows
+            try check(try settingsRepo.getPanelDensity() == .standard)
+            try check(try settingsRepo.getLibraryDensity() == .standard)
+            try settingsRepo.setBool(legacyKey, value: false)
+            try check(try settingsRepo.getPanelDensity() == .standard)
+            try settingsRepo.set(legacyKey, value: "yes")
+            try check(try settingsRepo.getPanelDensity() == .compact)
+            try settingsRepo.set(Constants.SettingsKey.panelDensity, value: "unknown")
+            try settingsRepo.set(Constants.SettingsKey.libraryDensity, value: "unknown")
+            try check(try settingsRepo.getPanelDensity() == .compact, "面板新值无效时应沿用旧开关")
+            try check(try settingsRepo.getLibraryDensity() == .standard, "内容库不应受面板旧开关影响")
+            try settingsRepo.set(Constants.SettingsKey.panelDensity, value: ListDensity.detailed.rawValue)
+            try check(try settingsRepo.getPanelDensity() == .detailed, "有效的新偏好应优先于旧开关")
+
+            // A separate connection reads only committed values, as on the next launch.
+            let reopened = try SettingsRepository(dbQueue: DatabaseQueue(path: dbURL.path))
+            for panel in ListDensity.allCases {
+                let previousLibrary = try reopened.getLibraryDensity()
+                try settingsRepo.setPanelDensity(panel)
+                try check(try reopened.getLibraryDensity() == previousLibrary)
+                for library in ListDensity.allCases {
+                    try settingsRepo.setLibraryDensity(library)
+                    try check(try reopened.getPanelDensity() == panel)
+                    try check(try reopened.getLibraryDensity() == library)
+                    try check(try reopened.get(legacyKey) == (panel == .compact ? "1" : "0"))
+                }
+            }
+            try settingsRepo.setPanelDensity(.detailed)
+            try settingsRepo.setLibraryDensity(.compact)
+            let restored = AppState()
+            restored.loadPersistedState(
+                currentProjectId: nil, defaultProjectId: nil,
+                panelDensity: try reopened.getPanelDensity(),
+                libraryDensity: try reopened.getLibraryDensity()
+            )
+            try check(restored.panelDensity == .detailed && restored.libraryDensity == .compact)
+
+            // If the legacy write fails, the new preference must roll back with it.
+            try manager.dbQueue.write { db in
+                try db.execute(sql: """
+                    CREATE TEMP TRIGGER reject_legacy_density BEFORE UPDATE ON app_settings
+                    WHEN NEW.key = 'panel_compact_rows'
+                    BEGIN SELECT RAISE(ABORT, 'legacy write failed'); END
+                    """)
+            }
+            do {
+                try settingsRepo.setPanelDensity(.compact)
+                try check(false, "应报告旧开关写入失败")
+            } catch is DatabaseError {
+                try check(try reopened.getPanelDensity() == .detailed)
+                try check(try reopened.get(legacyKey) == "0")
+            }
+            let afterDensity = try sync.pendingSyncState()
+            try check(afterDensity.localSeq == beforeDensity.localSeq)
+            try check(afterDensity.pendingDelta == beforeDensity.pendingDelta)
+            try check(afterDensity.hasUsageChanges == beforeDensity.hasUsageChanges)
 
             try settingsRepo.setPanelPinned(true)
             try check(try settingsRepo.isPanelPinned())
@@ -1661,6 +1739,17 @@ public enum CoreTestSuite {
             try check(viewModel.quickCaptureDraft?.type == .note)
             try check(viewModel.quickCaptureDraft?.hasContent == false)
 
+            // A shortcut on an empty draft must never save unrelated clipboard text.
+            let beforeEmptyShortcut = try entryRepo.fetchByProject(inboxProject.id).count
+            _ = viewModel.handlePanelKeyCommand(.quickCreateTodo)
+            try check(try entryRepo.fetchByProject(inboxProject.id).count == beforeEmptyShortcut, "Blank draft saved clipboard")
+            try check(viewModel.quickCaptureDraft?.type == .todo)
+            try check(viewModel.quickCaptureDraft?.hasContent == false)
+            viewModel.query = ""
+            _ = viewModel.handlePanelKeyCommand(.quickCreateNote)
+            try check(viewModel.quickCaptureDraft?.type == .note)
+            try check(try entryRepo.fetchByProject(inboxProject.id).count == beforeEmptyShortcut)
+
             viewModel.query = "; 一键写便签直接切换类型 #ux"
             let tokenBeforeSwitchToTodo = viewModel.focusToken
             viewModel.startQuickCapture(type: .todo)
@@ -1736,6 +1825,9 @@ public enum CoreTestSuite {
             try check(viewModel.entries.allSatisfy { $0.type == Constants.EntryType.code.rawValue })
             try check(viewModel.defaultQuickCreateType == .code)
 
+            viewModel.activeKindFilter = .todo
+            try check(viewModel.defaultQuickCreateType == .todo)
+
             viewModel.activeKindFilter = .noteAndTodo
             try check(viewModel.entries.allSatisfy {
                 $0.type == Constants.EntryType.note.rawValue || $0.type == Constants.EntryType.todo.rawValue
@@ -1784,6 +1876,14 @@ public enum CoreTestSuite {
 
             _ = viewModel.handlePanelKeyCommand(.closePanel) // Esc #3 closes panel
             try check(panelCloseCount == 1)
+
+            viewModel.query = "; 还没写完 #work"
+            viewModel.handleEscape()
+            viewModel.prepareForPresentation()
+            try check(viewModel.query == "; 还没写完 #work")
+            viewModel.query = "普通搜索"
+            viewModel.handleEscape()
+            try check(viewModel.query.isEmpty)
 
             // 8. Chinese IME (`hasMarkedText()`) guard prevents swallowing Esc / Return / Shift+Enter / Option+Enter during Pinyin composition
             let imeTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 28))
@@ -2167,6 +2267,13 @@ public enum CoreTestSuite {
             panelVM.selectEntry(at: 1)
             try check(panelVM.selectedIndex == 1)
             try check(panelVM.scrollSelectionRevision == basePanelScrollRev, "Pointer selectEntry(at:) must not increment scrollSelectionRevision")
+            let selectedPanelId = try unwrap(panelVM.selectedEntry?.id)
+            panelVM.setPanelDensity(.compact)
+            try check(appState.panelDensity == .compact && mainVM.panelDensity == .compact)
+            try check(try settingsRepo.getPanelDensity() == .compact)
+            try check(panelVM.selectedEntry?.id == selectedPanelId && panelVM.selectedIndex == 1)
+            try check(panelVM.displayIndex(forEntryId: selectedPanelId) == 1, "切换密度应保留快捷键对应的词条序号")
+            try check(panelVM.scrollSelectionRevision == basePanelScrollRev)
             panelVM.moveSelection(.down)
             try check(panelVM.selectedIndex == 2)
             try check(panelVM.scrollSelectionRevision == basePanelScrollRev + 1)
@@ -2185,6 +2292,14 @@ public enum CoreTestSuite {
             try check(mainVM.programmaticScrollRevision == baseLibraryScrollRev, "Clicking an EntryListRow must not increment programmaticScrollRevision")
             mainVM.selectedEntryId = secondEntry.id
             try check(mainVM.programmaticScrollRevision == baseLibraryScrollRev)
+            mainVM.setPanelDensity(.detailed)
+            mainVM.setLibraryDensity(.compact)
+            try check(appState.panelDensity == .detailed && appState.libraryDensity == .compact)
+            try check(mainVM.panelDensity == .detailed && mainVM.libraryDensity == .compact)
+            try check(try settingsRepo.getPanelDensity() == .detailed)
+            try check(try settingsRepo.getLibraryDensity() == .compact)
+            try check(mainVM.selectedEntryId == secondEntry.id && mainVM.programmaticScrollRevision == baseLibraryScrollRev)
+            try check(panelVM.selectedEntry?.id == selectedPanelId && panelVM.scrollSelectionRevision == basePanelScrollRev + 2)
             try check(mainVM.moveSelection(delta: -1))
             try check(mainVM.selectedEntryId == firstEntry.id)
             try check(mainVM.programmaticScrollRevision == baseLibraryScrollRev + 1, "Keyboard arrow selection must increment programmaticScrollRevision")
@@ -3623,6 +3738,7 @@ extension CoreTestSuite {
                 logRepository: logRepo,
                 databaseURL: rootDBURL
             )
+            var copiedDraft: String?
             let viewModel = MainWindowViewModel(
                 appState: appState,
                 projectRepository: projectRepo,
@@ -3637,7 +3753,8 @@ extension CoreTestSuite {
                     publicKey: nil,
                     expectedTeamIdentifier: nil
                 )),
-                launchRecoveryReport: nil
+                launchRecoveryReport: nil,
+                onCopyEntry: { entry in copiedDraft = entry.content; return true }
             )
             defer { viewModel.cancelPendingBackgroundTasks() }
 
@@ -3677,12 +3794,52 @@ extension CoreTestSuite {
                 "Invalid blank draft must revert project switch instead of discarding edits"
             )
             try check(viewModel.inlineDraftContent == "   ")
+            viewModel.toggleEntryKindFilter(.prompt)
+            try check(viewModel.inlineDraftContent == "   ", "A filter must not replace an invalid draft")
+            try check(viewModel.entryKindFilter == nil && viewModel.selectedEntry?.id == codeAlpha.id)
+            viewModel.entrySearchText = "Prompt Alpha"
+            try check(viewModel.entrySearchText.isEmpty && viewModel.inlineDraftEntryId == codeAlpha.id)
+            viewModel.startEditEntry(codeAlpha)
+            try check(viewModel.entryDraft == nil, "Editing again must not load the old saved body over a draft")
+            viewModel.copyEntryContent(codeAlpha)
+            try check(copiedDraft == nil, "Copying an empty draft must not substitute the previously saved text")
+            viewModel.updateEntryProject(codeAlpha, toProjectId: inboxProject.id)
+            try check(viewModel.moveEntries(withIds: [codeAlpha.id], toProjectId: inboxProject.id) == 0)
+            try check(viewModel.moveEntries(withIds: [codeAlpha.id, promptAlpha.id], toProjectId: inboxProject.id) == 0)
+            try check(try entryRepo.fetchById(codeAlpha.id)?.projectId == activeProj.id)
+            try check(try entryRepo.fetchById(promptAlpha.id)?.projectId == activeProj.id)
+            viewModel.startRenameProject(emptyProj)
+            try check(viewModel.projectDraft?.existingProject?.id == emptyProj.id)
+            try check(viewModel.selectedProjectId == activeProj.id)
+            viewModel.projectDraft = nil
             viewModel.selectedTab = .settings
             try check(
                 viewModel.selectedTab == .library,
                 "Invalid blank draft must revert tab switch instead of leaving unsaved edits behind"
             )
             viewModel.inlineDraftContent = codeAlpha.content
+
+            viewModel.quickCapturePreferInbox = true
+            viewModel.toggleEntryKindFilter(.code)
+            let beforeCapture = viewModel.selectedEntryId
+            let beforeScroll = viewModel.programmaticScrollRevision
+            let captured = try unwrap(viewModel.submitQuickCapture(text: "跨分组速记", type: .note))
+            try check(captured.projectId == inboxProject.id)
+            try check(viewModel.selectedEntryId == beforeCapture && viewModel.programmaticScrollRevision == beforeScroll)
+            try check(viewModel.entryKindFilter == Constants.EntryType.code.rawValue)
+            let preview = "    保留缩进\n第二行\n"
+            viewModel.createQuickEntryFromClipboard(intoProjectId: inboxProject.id, type: .todo, preview: preview)
+            try check(try entryRepo.fetchByProject(inboxProject.id).contains(where: { $0.content == preview }))
+            try check(viewModel.selectedEntryId == beforeCapture)
+            viewModel.createQuickEntryFromClipboard(intoProjectId: archivedProj.id, preview: preview)
+            try check(try !entryRepo.fetchByProject(archivedProj.id).contains(where: { $0.content == preview }))
+            viewModel.clearEntryFilters()
+            viewModel.quickCapturePreferInbox = false
+            viewModel.entrySearchText = "Build Script"
+            await waitUntilAsync(timeout: 1.5) { viewModel.displayedEntries.count == 1 }
+            let unrelated = try unwrap(viewModel.submitQuickCapture(text: "不匹配搜索的新词条", type: .note))
+            try check(!viewModel.displayedEntries.contains(where: { $0.id == unrelated.id }))
+            try check(viewModel.selectedEntryId == beforeCapture)
 
             // Right-click empty project deletion prompts confirmation without mutating selectedProjectId.
             viewModel.requestDeleteProject(emptyProj)
