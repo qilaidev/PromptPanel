@@ -5,7 +5,13 @@ set -euo pipefail
 SCRIPT_DIR=${0:A:h}
 REPO_ROOT=${SCRIPT_DIR:h}
 ANDROID_PROJECT_DIR="${SCRIPT_DIR}/android"
-OUTPUT_DIR="${REPO_ROOT}/dist/release"
+MANIFEST="${ANDROID_PROJECT_DIR}/AndroidManifest.xml"
+JAVA_DIR="${ANDROID_PROJECT_DIR}/src/com/promptpanel/mobile"
+APP_ID="com.promptpanel.mobile"
+APK_PREFIX="PromptPanel"
+OUTPUT_DIR=""
+VARIANT="release"
+PREVIEW_SUFFIX=""
 
 ANDROID_SDK="${ANDROID_HOME:-${HOME}/Library/Android/sdk}"
 BUILD_TOOLS="${ANDROID_SDK}/build-tools/34.0.0"
@@ -14,15 +20,27 @@ PLATFORM_JAR="${ANDROID_SDK}/platforms/android-34/android.jar"
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
 export PATH="${JAVA_HOME}/bin:${BUILD_TOOLS}:${PATH}"
 
-SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${REPO_ROOT}/Sources/PromptPanel/Resources/Info.plist")"
-BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${REPO_ROOT}/Sources/PromptPanel/Resources/Info.plist")"
-
 EPHEMERAL_KEYSTORE="false"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --output-dir)
+            [[ -n "${2:-}" && "$2" != --* ]] || { echo "--output-dir requires a directory" >&2; exit 64; }
             OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        --preview)
+            VARIANT="preview"
+            shift
+            ;;
+        --preview-suffix)
+            [[ "${2:-}" =~ '^[a-z][a-z0-9]{0,31}$' ]] || {
+                echo "--preview-suffix expects a lowercase identifier (e.g. density)" >&2
+                exit 64
+            }
+            # A suffix always implies preview, even if --preview was omitted.
+            VARIANT="preview"
+            PREVIEW_SUFFIX="$2"
             shift 2
             ;;
         --ephemeral-keystore)
@@ -35,6 +53,26 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ "$EPHEMERAL_KEYSTORE" == "true" || "$VARIANT" == "preview" ]]; then
+    # Explicit verification builds never inherit a release signer.
+    unset ANDROID_KEYSTORE_PATH ANDROID_KEY_PASS ANDROID_KEY_ALIAS
+    EPHEMERAL_KEYSTORE="true"
+fi
+if [[ "$VARIANT" == "preview" ]]; then
+    APP_ID="com.promptpanel.studio${PREVIEW_SUFFIX:+.$PREVIEW_SUFFIX}"
+    APK_PREFIX="PromptPanel-studio${PREVIEW_SUFFIX:+-$PREVIEW_SUFFIX}"
+    OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/dist/android-preview}"
+elif [[ "$EPHEMERAL_KEYSTORE" == "true" ]]; then
+    VARIANT="verification"
+    OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/dist/android-verification}"
+else
+    OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/dist/release}"
+fi
+PACKAGE_PATH="${APP_ID//.//}"
+
+SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${REPO_ROOT}/Sources/PromptPanel/Resources/Info.plist")"
+BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${REPO_ROOT}/Sources/PromptPanel/Resources/Info.plist")"
 
 [[ -f "$PLATFORM_JAR" ]] || { echo "Android platform jar not found: $PLATFORM_JAR" >&2; exit 1; }
 [[ -x "${BUILD_TOOLS}/aapt2" ]] || { echo "aapt2 not found in $BUILD_TOOLS" >&2; exit 1; }
@@ -54,11 +92,52 @@ CLASSES_DIR="${WORK_DIR}/classes"
 DEX_DIR="${WORK_DIR}/dex"
 mkdir -p "$RES_DIR" "$GEN_DIR" "$CLASSES_DIR" "$DEX_DIR" "$OUTPUT_DIR"
 
+if [[ "$VARIANT" == "preview" ]]; then
+    echo "[android-build] Staging 快贴·体验 ($APP_ID) with a single-use signing key..."
+    # Both the manifest and Java provider use a literal authority. Keep them in
+    # sync in the temporary source tree without touching the production files.
+    python3 - "$MANIFEST" "$JAVA_DIR" "$WORK_DIR" "$APP_ID" "${ANDROID_PREVIEW_LABEL:-快贴·体验}" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+manifest, source, work = map(Path, sys.argv[1:4])
+app_id = sys.argv[4]
+android = "http://schemas.android.com/apk/res/android"
+ET.register_namespace("android", android)
+tree = ET.parse(manifest)
+root = tree.getroot()
+original_id = root.get("package")
+if original_id != "com.promptpanel.mobile":
+    raise SystemExit("Unexpected production package in AndroidManifest.xml")
+root.set("package", app_id)
+app = root.find("application")
+app.set(f"{{{android}}}label", sys.argv[5])
+for component in app:
+    name = component.get(f"{{{android}}}name", "")
+    if name.startswith(original_id + "."):
+        component.set(f"{{{android}}}name", name.replace(original_id, app_id, 1))
+authority = app_id + ".apkprovider"
+app.find("provider").set(f"{{{android}}}authorities", authority)
+tree.write(work / "AndroidManifest.xml", encoding="utf-8", xml_declaration=True)
+
+staged = work / "src"
+staged.mkdir()
+for java in source.glob("*.java"):
+    text = java.read_text(encoding="utf-8").replace(original_id, app_id)
+    (staged / java.name).write_text(text, encoding="utf-8")
+if authority not in (staged / "UpdateApkProvider.java").read_text(encoding="utf-8"):
+    raise SystemExit("Preview APK provider does not match manifest authority")
+PY
+    MANIFEST="${WORK_DIR}/AndroidManifest.xml"
+    JAVA_DIR="${WORK_DIR}/src"
+fi
+
 echo "[android-build] Generating multi-density & Adaptive Icon resources (mdpi ~ xxxhdpi + anydpi-v26)..."
 python3 - "$RES_DIR" "${REPO_ROOT}/Sources/PromptPanel/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png" <<'PY'
 import sys
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 res_dir = Path(sys.argv[1])
 master_icon_path = Path(sys.argv[2])
@@ -197,7 +276,7 @@ echo "[android-build] Compiling resources with aapt2..."
 echo "[android-build] Linking APK resources and assets..."
 "${BUILD_TOOLS}/aapt2" link \
     -I "$PLATFORM_JAR" \
-    --manifest "${ANDROID_PROJECT_DIR}/AndroidManifest.xml" \
+    --manifest "$MANIFEST" \
     -A "${ANDROID_PROJECT_DIR}/assets" \
     --java "$GEN_DIR" \
     --version-code "$BUILD_VERSION" \
@@ -210,11 +289,11 @@ javac -source 1.8 -target 1.8 \
     -bootclasspath "$PLATFORM_JAR" \
     -encoding UTF-8 \
     -d "$CLASSES_DIR" \
-    "${GEN_DIR}/com/promptpanel/mobile/R.java" \
-    "${ANDROID_PROJECT_DIR}/src/com/promptpanel/mobile/"*.java
+    "${GEN_DIR}/${PACKAGE_PATH}/R.java" \
+    "${JAVA_DIR}/"*.java
 
 echo "[android-build] Converting bytecode to DEX (all-ABI universal bytecode)..."
-CLASS_FILES=("${CLASSES_DIR}"/com/promptpanel/mobile/*.class)
+CLASS_FILES=("${CLASSES_DIR}/${PACKAGE_PATH}/"*.class)
 "${BUILD_TOOLS}/d8" \
     --release \
     --min-api 21 \
@@ -247,7 +326,7 @@ elif [[ "${CI:-}" == "true" || "$EPHEMERAL_KEYSTORE" == "true" ]]; then
     KEYSTORE_PATH="${WORK_DIR}/ephemeral-dev.p12"
     KEY_PASS="$(openssl rand -hex 24)"
     echo "[android-build] Generating ephemeral local keystore for verification build..."
-    keytool -genkeypair \
+    KEY_PASS="$KEY_PASS" keytool -genkeypair \
         -v \
         -keystore "$KEYSTORE_PATH" \
         -storetype PKCS12 \
@@ -256,22 +335,28 @@ elif [[ "${CI:-}" == "true" || "$EPHEMERAL_KEYSTORE" == "true" ]]; then
         -keysize 2048 \
         -sigalg SHA256withRSA \
         -validity 365 \
-        -storepass "$KEY_PASS" \
-        -keypass "$KEY_PASS" \
+        -storepass:env KEY_PASS \
+        -keypass:env KEY_PASS \
         -dname "CN=PromptPanel Dev Build, OU=Mobile, O=qilaidev, C=CN" >/dev/null 2>&1
 else
     SIGNING_DIR="${HOME}/.config/promptpanel/android-signing"
     KEYSTORE_PATH="${SIGNING_DIR}/promptpanel-release.p12"
     KEYPASS_FILE="${SIGNING_DIR}/keystore.pass"
-    if [[ ! -f "$KEYSTORE_PATH" || ! -f "$KEYPASS_FILE" ]]; then
+    if [[ -f "$KEYSTORE_PATH" && -f "$KEYPASS_FILE" ]]; then
+        KEY_PASS="$(<"$KEYPASS_FILE")"
+        echo "[android-build] Reusing persistent local release keystore."
+    elif [[ -e "$KEYSTORE_PATH" || -L "$KEYSTORE_PATH" || -e "$KEYPASS_FILE" || -L "$KEYPASS_FILE" ]]; then
+        echo "Incomplete Android signing pair. Restore the matching keystore and password before building." >&2
+        exit 1
+    else
         mkdir -p "$SIGNING_DIR"
         chmod 700 "$SIGNING_DIR"
         KEY_PASS="$(openssl rand -hex 24)"
         umask 077
-        printf '%s' "$KEY_PASS" > "$KEYPASS_FILE"
+        (setopt noclobber; printf '%s' "$KEY_PASS" > "$KEYPASS_FILE")
         chmod 600 "$KEYPASS_FILE"
         echo "[android-build] Creating persistent local release keystore at ${KEYSTORE_PATH}..."
-        keytool -genkeypair \
+        KEY_PASS="$KEY_PASS" keytool -genkeypair \
             -v \
             -keystore "$KEYSTORE_PATH" \
             -storetype PKCS12 \
@@ -280,23 +365,20 @@ else
             -keysize 2048 \
             -sigalg SHA256withRSA \
             -validity 10950 \
-            -storepass "$KEY_PASS" \
-            -keypass "$KEY_PASS" \
+            -storepass:env KEY_PASS \
+            -keypass:env KEY_PASS \
             -dname "CN=PromptPanel Local Release, OU=Mobile, O=qilaidev, C=CN" >/dev/null 2>&1
         chmod 600 "$KEYSTORE_PATH"
-    else
-        KEY_PASS="$(<"$KEYPASS_FILE")"
-        echo "[android-build] Reusing persistent local release keystore at ${KEYSTORE_PATH}"
     fi
 fi
 
-FINAL_APK="${OUTPUT_DIR}/PromptPanel-${SHORT_VERSION}+${BUILD_VERSION}-android.apk"
+FINAL_APK="${OUTPUT_DIR}/${APK_PREFIX}-${SHORT_VERSION}+${BUILD_VERSION}-android.apk"
 echo "[android-build] Signing APK with V1 + V2 + V3 signature schemes..."
-"${BUILD_TOOLS}/apksigner" sign \
+KEY_PASS="$KEY_PASS" "${BUILD_TOOLS}/apksigner" sign \
     --ks "$KEYSTORE_PATH" \
     --ks-key-alias "$KEY_ALIAS" \
-    --ks-pass "pass:${KEY_PASS}" \
-    --key-pass "pass:${KEY_PASS}" \
+    --ks-pass env:KEY_PASS \
+    --key-pass env:KEY_PASS \
     --v1-signing-enabled true \
     --v2-signing-enabled true \
     --v3-signing-enabled true \
@@ -306,4 +388,4 @@ echo "[android-build] Signing APK with V1 + V2 + V3 signature schemes..."
 echo "[android-build] Verifying APK signature schemes..."
 "${BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$FINAL_APK"
 
-echo "[android-build] Signed release APK ready: ${FINAL_APK}"
+echo "[android-build] Signed ${VARIANT} APK ready: ${FINAL_APK}"
