@@ -1,0 +1,270 @@
+function showBanner(msg, withUndo = false, withInstall = false) {
+  const strip = document.getElementById('bannerStrip');
+  const undoBtn = document.getElementById('bannerUndoBtn');
+  const installBtn = document.getElementById('bannerInstallBtn');
+  document.getElementById('bannerText').textContent = msg;
+  if (undoBtn) {
+    undoBtn.style.display = withUndo ? 'inline-flex' : 'none';
+  }
+  if (installBtn) {
+    installBtn.style.display = withInstall ? 'inline-flex' : 'none';
+  }
+  strip.classList.add('visible');
+  clearTimeout(window.__bannerTimer);
+  const timeoutMs = withInstall ? 15000 : (withUndo ? 6500 : 5000);
+  window.__bannerTimer = setTimeout(() => {
+    strip.classList.remove('visible');
+    if (undoBtn) undoBtn.style.display = 'none';
+    if (installBtn) installBtn.style.display = 'none';
+  }, timeoutMs);
+}
+
+function dismissBanner() {
+  document.getElementById('bannerStrip').classList.remove('visible');
+  const undoBtn = document.getElementById('bannerUndoBtn');
+  const installBtn = document.getElementById('bannerInstallBtn');
+  if (undoBtn) undoBtn.style.display = 'none';
+  if (installBtn) installBtn.style.display = 'none';
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toastEl');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 1800);
+}
+
+function openSheet(id) {
+  const el = byId(id);
+  if (!el.classList.contains('open')) {
+    const body = el.querySelector('.sheet-body');
+    if (body) body.scrollTop = 0;
+    el.classList.add('open');
+  }
+  syncModalOpenBridge();
+}
+
+let backIntercepted = null;
+function syncModalOpenBridge() {
+  const open = document.querySelectorAll('.modal-backdrop.open');
+  const shell = document.querySelector('.app-shell');
+  if (shell) shell.inert = open.length > 0;
+  open.forEach((el, i) => { el.inert = i !== open.length - 1; });
+  const intercept = open.length > 0 || mainSegment === 'settings' || searchOpen || !!(entryKindFilter || entryTagFilter);
+  if (backIntercepted !== intercept && window.AndroidBridge && AndroidBridge.setModalOpen) {
+    AndroidBridge.setModalOpen(intercept);
+    backIntercepted = intercept;
+  }
+}
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && window.__handleBackPress()) event.preventDefault();
+});
+
+function closeModals() {
+  document.querySelectorAll('.modal-backdrop.open').forEach(el => el.classList.remove('open'));
+  syncModalOpenBridge();
+}
+
+// User-initiated close: only the top sheet closes, and unsaved edits are never dropped silently.
+function requestCloseTopModal() {
+  const openList = document.querySelectorAll('.modal-backdrop.open');
+  if (openList.length === 0) return false;
+  const top = openList[openList.length - 1];
+  if (top.id === 'groupModal' && !confirmDiscardGroupChanges()) return true;
+  if (top.id === 'editorModal') {
+    if (isEditorDirty() && !window.confirm('有未保存的修改，确定放弃吗？')) return true;
+    clearEditorDraft();
+  }
+  top.classList.remove('open');
+  syncModalOpenBridge();
+  return true;
+}
+
+window.__handleBackPress = function() {
+  if (requestCloseTopModal()) return true;
+  if (mainSegment === 'settings') {
+    switchMainSegment('library');
+    return true;
+  }
+  if (searchOpen) {
+    closeLibrarySearch();
+    return true;
+  }
+  if (entryKindFilter || entryTagFilter) {
+    resetFilters();
+    return true;
+  }
+  return false;
+};
+
+// Both the activity and the page report a return to the foreground; one sync is enough.
+let lastForegroundSyncMs = 0;
+function syncOnForeground() {
+  if (Date.now() - lastForegroundSyncMs < 3000) return;
+  if (!isAutoSyncEnabled() || !getSyncCredentials().ep) return;
+  lastForegroundSyncMs = Date.now();
+  triggerCloudSync(true);
+}
+
+window.__onAppResume = function() {
+  syncOnForeground();
+  triggerSilentUpdateCheckIfNeeded(false);
+};
+
+function saveLocalWork() {
+  saveJotDraft();
+  saveEditorDraftNow();
+  flushPendingStoreSave();
+}
+
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'hidden') {
+    saveLocalWork();
+  } else {
+    syncOnForeground();
+  }
+});
+
+window.addEventListener('pagehide', saveLocalWork);
+
+const entryListScrollEl = document.getElementById('entryList');
+if (entryListScrollEl) {
+  entryListScrollEl.addEventListener('scroll', function() {
+    lastListScrollTimeMs = Date.now();
+  }, { passive: true });
+}
+
+setInterval(function() {
+  if (document.visibilityState === 'visible' && isAutoSyncEnabled() && getSyncCredentials().ep) {
+    triggerCloudSync(true);
+  }
+}, 45000);
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/`/g, '&#96;');
+}
+
+function hydrateSafeAreaInsets() {
+  try {
+    if (window.AndroidBridge && AndroidBridge.getSafeAreaInsets) {
+      const insets = JSON.parse(AndroidBridge.getSafeAreaInsets());
+      const st = document.documentElement.style;
+      if (typeof insets.left === 'number') st.setProperty('--safe-left', insets.left + 'px');
+      if (typeof insets.right === 'number') st.setProperty('--safe-right', insets.right + 'px');
+      if (typeof insets.night === 'boolean') setSystemAppearance(insets.night);
+      document.documentElement.classList.toggle('keyboard', insets.ime > 0);
+      if (typeof insets.top === 'number') st.setProperty('--safe-top', insets.top + 'px');
+      if (typeof insets.bottom === 'number') st.setProperty('--safe-bottom', insets.bottom + 'px');
+      if (typeof insets.ime === 'number') st.setProperty('--ime-bottom', insets.ime + 'px');
+    }
+  } catch (e) {}
+}
+
+document.addEventListener('click', function(event) {
+  const el = event.target && event.target.closest ? event.target.closest('[data-action]') : null;
+  if (!el) {
+    if (event.target.classList && event.target.classList.contains('modal-backdrop')) requestCloseTopModal();
+    return;
+  }
+  if (window.__suppressNextRowTap && el.closest('.entry-swipe-wrap')) return;
+  const action = el.dataset.action;
+  if (!action) return;
+
+  if (action === 'toggle-todo') {
+    event.stopPropagation();
+    toggleTodoDone(el.dataset.entryId);
+  } else if (action === 'copy-entry') {
+    event.stopPropagation();
+    copyEntry(el.dataset.entryId);
+  } else if (action === 'open-editor') {
+    openEditorSheet(el.dataset.entryId);
+  } else if (action === 'select-group') {
+    selectGroup(el.dataset.groupId);
+  } else if (action === 'toggle-archived') {
+    toggleShowArchived();
+  } else if (action === 'new-group') {
+    openGroupManagerModal(null);
+  } else if (action === 'edit-group') {
+    openGroupManagerModal(el.dataset.groupId);
+  } else if (action === 'quick-kind') {
+    selectQuickKind(el.dataset.value || null);
+  } else if (action === 'filter-kind' || action === 'filter-tag') {
+    const key = action === 'filter-kind' ? 'kind' : 'tag';
+    filterDraft[key] = el.dataset.value === filterDraft[key] ? null : (el.dataset.value || null);
+    renderFilterChoices();
+  } else if (action === 'toggle-completed') {
+    if (byId('searchInput').value.trim()) searchCompletedExpanded = !searchCompletedExpanded;
+    else completedExpanded = !completedExpanded;
+    render();
+  } else if (action === 'copy-version') {
+    copyVersionContent(el.dataset.versionId);
+  } else if (action === 'rollback-version') {
+    rollbackToVersion(el.dataset.entryId, el.dataset.versionId);
+  } else if (action === 'clone-entry') {
+    cloneEntryToProject(el.dataset.entryId, el.dataset.projectId);
+  } else if (action === 'ref-clone-entry') {
+    cloneEntryToProject(el.dataset.entryId, el.dataset.projectId);
+    renderReferenceWindow();
+  }
+});
+
+function setSystemAppearance(dark) {
+  document.documentElement.setAttribute('data-system-theme', dark ? 'dark' : 'light');
+}
+
+// Modern hosts send IME insets. Older ones resize the WebView itself.
+function updateInputLayout() {
+  const active = document.activeElement;
+  const root = document.documentElement;
+  const editing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+  root.classList.toggle('short-input', !!editing && window.innerHeight < 400);
+  const withinTools = active && active.closest && active.closest('.composer-tools');
+  root.classList.toggle('writing-jot', active === byId('mobileQuickJotInput') ||
+    (!!withinTools && root.classList.contains('writing-jot')));
+}
+document.addEventListener('focusin', updateInputLayout);
+document.addEventListener('focusout', () => requestAnimationFrame(updateInputLayout));
+
+if (window.matchMedia) {
+  const scheme = window.matchMedia('(prefers-color-scheme: dark)');
+  setSystemAppearance(scheme.matches);
+  scheme.addListener(event => {
+    setSystemAppearance(event.matches);
+    hydrateSafeAreaInsets();
+  });
+}
+for (const id of ['syncEndpoint', 'syncToken']) {
+  byId(id).addEventListener('input', () => {
+    syncConfigEditing = byId('syncEndpoint').value !== syncFormBaseline.ep || byId('syncToken').value !== syncFormBaseline.tk;
+    byId('syncDraftHint').hidden = !syncConfigEditing;
+  });
+}
+window.addEventListener('resize', () => {
+  updateInputLayout();
+  if (currentTab === 1) resizeJot();
+  if (byId('editorModal').classList.contains('open')) resizeTitle();
+});
+hydrateSafeAreaInsets();
+loadPreferencesAndStore();
+loadListDensity();
+restoreJotDraft();
+updateBottomNavActiveState();
+hydrateSyncInputsFromStorage();
+refreshAppUpdateCardUI();
+render();
+resizeJot();
+restoreEditorDraft();
+if (isAutoSyncEnabled() && getSyncCredentials().ep) {
+  setTimeout(function() { triggerCloudSync(true); }, 900);
+}
+if (isAutoUpdateEnabled()) {
+  setTimeout(function() { triggerSilentUpdateCheckIfNeeded(true); }, 2500);
+}

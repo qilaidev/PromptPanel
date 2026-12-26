@@ -13,6 +13,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -54,6 +55,7 @@ import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.Iterator;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -78,6 +80,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private static final String KEY_ENDPOINT = "promptpanel_cloud_endpoint";
     private static final String KEY_LEGACY_API_KEY = "promptpanel_cloud_api_key";
     private static final String KEY_ENCRYPTED_API_KEY = "promptpanel_cloud_api_key_enc_v1";
+    private static final String KEY_SYNC_TARGET_ID = "promptpanel_sync_target_id";
     private static final String KEY_THEME = "promptpanel_app_theme";
     private static final String KEY_SORT_MODE = "promptpanel_entry_sort_mode";
     private static final String KEY_AUTO_SYNC = "promptpanel_cloud_sync_enabled";
@@ -95,6 +98,10 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
 
     private static final int REQUEST_SELECT_FILE = 1001;
     private static final int REQUEST_EXPORT_FILE = 1002;
+
+    // Match the page canvas while the local assets load and behind system bars.
+    private static final int LIGHT_SURFACE = 0xFFFFFFFF;
+    private static final int DARK_SURFACE = 0xFF101010;
 
     private WebView webView;
     private SQLiteDatabase sqliteDb;
@@ -125,7 +132,10 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
 
     private volatile int safeTopDp = 0;
     private volatile int safeBottomDp = 0;
+    private volatile int safeLeftDp = 0;
+    private volatile int safeRightDp = 0;
     private volatile int imeBottomDp = 0;
+    private volatile boolean systemNight;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -134,15 +144,21 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         initSqliteStorageAndMigrate();
         migrateLegacyPlaintextToken();
         if (Build.VERSION.SDK_INT >= 30) {
+            // The page owns all insets in edge-to-edge mode. A second resize
+            // here would shorten editors by the keyboard height twice.
             getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
-        applySystemBarAppearance(getThemeMode());
 
         final long currentVersionCode = getAppVersionCode();
         dbWriteExecutor.execute(new PruneUpdatesTask(this, currentVersionCode));
 
         webView = new WebView(this);
         WebSettings settings = webView.getSettings();
+        if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33) {
+            // The page provides both color schemes, including a manual override.
+            settings.setForceDark(WebSettings.FORCE_DARK_OFF);
+        }
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
@@ -168,22 +184,29 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             backInvokedCallback = new BackInvokedHandler(this);
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+        // Older devices already fit system bars and use manifest adjustResize.
+        if (Build.VERSION.SDK_INT >= 30) {
             webView.setOnApplyWindowInsetsListener(new InsetsApplyListener(this));
         }
 
         setContentView(webView);
+        applySystemBarAppearance(getThemeMode());
         webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (webView == null || isActivityDestroyed) return;
+        // uiMode is handled here to preserve the page and any unsaved input.
+        applySystemBarAppearance(getThemeMode());
+        webView.requestApplyInsets();
+        injectSafeAreaInsetsToWebView();
     }
 
     private void injectSafeAreaInsetsToWebView() {
         if (webView == null || isActivityDestroyed) return;
-        final String js = "try{var r=document.documentElement.style;"
-                + "r.setProperty('--safe-top','" + safeTopDp + "px');"
-                + "r.setProperty('--safe-bottom','" + safeBottomDp + "px');"
-                + "r.setProperty('--ime-bottom','" + imeBottomDp + "px');"
-                + "}catch(e){}";
-        webView.post(new EvalJsTask(this, js));
+        webView.post(new EvalJsTask(this, "if(window.hydrateSafeAreaInsets)window.hydrateSafeAreaInsets();"));
     }
 
     void evalJsOnUiThread(String js) {
@@ -193,24 +216,16 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     }
 
     void handleInsetsChanged(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT < 30) return;
         float density = getResources().getDisplayMetrics().density;
         if (density <= 0f) density = 1f;
-        int topPx = 0;
-        int bottomPx = 0;
-        int imePx = 0;
-        if (Build.VERSION.SDK_INT >= 30) {
-            Insets sysBars = insets.getInsets(WindowInsets.Type.systemBars());
-            Insets imeInsets = insets.getInsets(WindowInsets.Type.ime());
-            topPx = sysBars.top;
-            bottomPx = sysBars.bottom;
-            imePx = Math.max(0, imeInsets.bottom - sysBars.bottom);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            topPx = insets.getSystemWindowInsetTop();
-            bottomPx = insets.getSystemWindowInsetBottom();
-        }
-        safeTopDp = Math.round(topPx / density);
-        safeBottomDp = Math.round(bottomPx / density);
-        imeBottomDp = Math.round(imePx / density);
+        Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        Insets ime = insets.getInsets(WindowInsets.Type.ime());
+        safeTopDp = Math.round(safe.top / density);
+        safeBottomDp = Math.round(safe.bottom / density);
+        safeLeftDp = Math.round(safe.left / density);
+        safeRightDp = Math.round(safe.right / density);
+        imeBottomDp = Math.max(0, Math.round(ime.bottom / density) - safeBottomDp);
         injectSafeAreaInsetsToWebView();
     }
 
@@ -350,6 +365,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK
                 && event.getAction() == KeyEvent.ACTION_UP
+                && !event.isCanceled()
                 && hasOpenModal) {
             if (webView != null && !isActivityDestroyed) {
                 webView.evaluateJavascript("if(window.__handleBackPress)window.__handleBackPress();", null);
@@ -526,24 +542,26 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             values.put("k", DB_STORE_KEY);
             values.put("v", toPersist);
             values.put("updated_at", now);
-            db.insertWithOnConflict("kv_store", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+            if (db.insertWithOnConflict("kv_store", null, values, SQLiteDatabase.CONFLICT_REPLACE) == -1) {
+                throw new IllegalStateException("Unable to save the local library");
+            }
 
             if (takeSnapshot) {
-                lastSnapshotTimeMs = now;
                 ContentValues snap = new ContentValues();
                 snap.put("payload", toPersist);
                 snap.put("created_at", now);
-                db.insert("store_snapshots", null, snap);
+                db.insertOrThrow("store_snapshots", null, snap);
                 db.execSQL(
                         "DELETE FROM store_snapshots WHERE id NOT IN ("
                                 + "SELECT id FROM store_snapshots ORDER BY id DESC LIMIT 5)"
                 );
             }
             db.setTransactionSuccessful();
-            lastPersistedStoreJson = safeJson;
         } finally {
             db.endTransaction();
         }
+        lastPersistedStoreJson = safeJson;
+        if (takeSnapshot) lastSnapshotTimeMs = now;
     }
 
     private synchronized SecretKey getOrCreateHardwareSecretKey() throws Exception {
@@ -657,13 +675,21 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private void applySystemBarAppearance(String themeMode) {
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                    | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            boolean sysNight = (getResources().getConfiguration().uiMode
+            systemNight = (getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-            boolean isNight = "dark".equals(themeMode) || (!"light".equals(themeMode) && sysNight);
+            boolean isNight = "dark".equals(themeMode) || (!"light".equals(themeMode) && systemNight);
+            int surface = isNight ? DARK_SURFACE : LIGHT_SURFACE;
+            window.setBackgroundDrawable(new ColorDrawable(surface));
+            if (webView != null) webView.setBackgroundColor(surface);
 
             if (Build.VERSION.SDK_INT >= 30) {
+                // The solid canvas and matching icon appearance provide contrast
+                // even in three-button navigation, without a separate gray scrim.
+                window.setStatusBarContrastEnforced(false);
+                window.setNavigationBarContrastEnforced(false);
                 window.setStatusBarColor(Color.TRANSPARENT);
                 window.setNavigationBarColor(Color.TRANSPARENT);
                 WindowInsetsController controller = window.getInsetsController();
@@ -673,16 +699,16 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
                     controller.setSystemBarsAppearance(isNight ? 0 : lightMask, lightMask);
                 }
             } else {
-                window.setStatusBarColor(Color.parseColor(isNight ? "#17181C" : "#FFFFFF"));
-                window.setNavigationBarColor(Color.parseColor(isNight ? "#141518" : "#F3F4F7"));
+                // Dark icons arrived separately for status (23) and navigation (26).
+                window.setStatusBarColor(Build.VERSION.SDK_INT < 23 ? DARK_SURFACE : surface);
+                window.setNavigationBarColor(Build.VERSION.SDK_INT < 26 ? DARK_SURFACE : surface);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     int flags = window.getDecorView().getSystemUiVisibility();
-                    if (isNight) {
-                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    } else {
-                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    int lightMask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        lightMask |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
                     }
-                    window.getDecorView().setSystemUiVisibility(flags);
+                    window.getDecorView().setSystemUiVisibility(isNight ? flags & ~lightMask : flags | lightMask);
                 }
             }
         }
@@ -700,7 +726,9 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
 
     @JavascriptInterface
     public String getSafeAreaInsets() {
-        return "{\"top\":" + safeTopDp + ",\"bottom\":" + safeBottomDp + ",\"ime\":" + imeBottomDp + "}";
+        return "{\"top\":" + safeTopDp + ",\"bottom\":" + safeBottomDp
+                + ",\"left\":" + safeLeftDp + ",\"right\":" + safeRightDp
+                + ",\"ime\":" + imeBottomDp + ",\"night\":" + systemNight + "}";
     }
 
     @JavascriptInterface
@@ -731,8 +759,12 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     }
 
     @JavascriptInterface
-    public synchronized void clearQuarantinedStore() {
-        getDb().delete("kv_store", "k = ?", new String[]{DB_QUARANTINE_KEY});
+    public void clearQuarantinedStore() {
+        // saveStore only enqueues the merged snapshot. Keep the recovery copy
+        // until that exact snapshot has committed on the same serial writer.
+        final String merged = cachedStoreJson;
+        if (merged == null || merged.isEmpty() || isActivityDestroyed) return;
+        dbWriteExecutor.execute(new ClearRecoveryCopyTask(this, merged));
     }
 
     @JavascriptInterface
@@ -810,14 +842,23 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         return prefs().getBoolean(KEY_AUTO_SYNC, false);
     }
 
+    // WebView sync metadata needs a stable target identity, never the token.
+    @JavascriptInterface
+    public String getSyncTargetId() {
+        return prefs().getString(KEY_SYNC_TARGET_ID, "initial");
+    }
+
     @JavascriptInterface
     public void saveSettings(String endpoint, String apiKey) {
         String cleanEp = endpoint != null ? endpoint.trim() : "";
         String cleanKey = apiKey != null ? apiKey.trim() : "";
+        String targetId = cleanEp.equals(getEndpoint()) && cleanKey.equals(getApiKey())
+                ? getSyncTargetId() : UUID.randomUUID().toString();
         cachedApiKey = cleanKey;
         String encKey = cleanKey.isEmpty() ? "" : encryptToken(cleanKey);
         prefs().edit()
                 .putString(KEY_ENDPOINT, cleanEp)
+                .putString(KEY_SYNC_TARGET_ID, targetId)
                 .putString(KEY_ENCRYPTED_API_KEY, encKey)
                 .remove(KEY_LEGACY_API_KEY)
                 .apply();
@@ -1486,7 +1527,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         @Override
         public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
             activity.handleInsetsChanged(insets);
-            return insets;
+            return WindowInsets.CONSUMED;
         }
     }
 
@@ -1517,6 +1558,28 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         @Override
         public void run() {
             activity.syncBackInvokedCallback(open);
+        }
+    }
+
+    private static final class ClearRecoveryCopyTask implements Runnable {
+        private final MainActivity activity;
+        private final String merged;
+
+        ClearRecoveryCopyTask(MainActivity activity, String merged) {
+            this.activity = activity;
+            this.merged = merged;
+        }
+
+        @Override
+        public void run() {
+            synchronized (activity) {
+                if (activity.isActivityDestroyed || !merged.equals(activity.lastPersistedStoreJson)) return;
+                try {
+                    activity.getDb().delete("kv_store", "k = ?", new String[]{DB_QUARANTINE_KEY});
+                } catch (Exception e) {
+                    Log.w("PromptPanel", "Recovery copy retained for next launch", e);
+                }
+            }
         }
     }
 

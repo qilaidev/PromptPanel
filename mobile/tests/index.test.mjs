@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const html = readFileSync(new URL('../android/assets/index.html', import.meta.url), 'utf8');
-const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+// Execute the same classic scripts, in the same order, as the offline WebView.
+const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(([, filename]) =>
+  new vm.Script(readFileSync(new URL('../android/assets/' + filename, import.meta.url), 'utf8'), { filename })
+);
 const T0 = '2026-11-18T00:00:00.000Z';
 const T1 = '2026-11-18T01:00:00.000Z';
 
@@ -54,7 +57,7 @@ function boot({ bridge = {}, saved, storage = {}, confirm = () => true, http } =
     setTimeout: () => 0, clearTimeout() {}, setInterval() {}, requestAnimationFrame() {}, cancelAnimationFrame() {}, addEventListener() {}
   });
   context.window = context;
-  vm.runInContext(script, context);
+  for (const script of scripts) script.runInContext(context);
   return { run: code => vm.runInContext(code, context), byId, calls, prefs, local };
 }
 
@@ -82,6 +85,21 @@ test('data set aside earlier is merged back once readable', () => {
   assert.ok(cleared);
 });
 
+test('a failed recovery write keeps the recovery copy for the next launch', () => {
+  let cleared = false;
+  const app = boot({
+    saved: library([]),
+    bridge: {
+      readQuarantinedStore: () => JSON.stringify(library([entry('recover')])),
+      saveStore: () => { throw Error('storage unavailable'); },
+      clearQuarantinedStore: () => { cleared = true; }
+    }
+  });
+  assert.ok(find(app, 'recover'));
+  assert.equal(cleared, false);
+  assert.equal(app.run('hasPendingStoreFlush'), true);
+});
+
 test('samples lose against anything already in the cloud', () => {
   const app = boot();
   const id = app.run('store.entries[0].id');
@@ -103,6 +121,62 @@ test('a token is not carried over to a different host', () => {
   app.byId('syncToken').value = 'my-secret-token-1';
   app.run(`applyParsedSyncConfig(parseSyncConfigText('https://other.example/v1/sync'), 'test')`);
   assert.deepEqual(app.calls.settings.at(-1), ['https://other.example/v1/sync', '']);
+  assert.equal(app.prefs.auto, false);
+});
+
+test('sync cursor survives a restart without storing credentials in WebView metadata', () => {
+  const endpoint = 'https://mine.example/v1/sync';
+  const token = 'fixture-' + crypto.randomUUID();
+  const key = 'promptpanel_sync_runtime_v1';
+  let target = 'first';
+  const bridge = { getEndpoint: () => endpoint, getApiKey: () => token, getSyncTargetId: () => target };
+  const first = boot({ saved: library([]), bridge, storage: {
+    [key]: JSON.stringify({ lastSyncedCredKey: endpoint + '|' + token, lastSyncedRevision: 42, localMutationSeq: 5 })
+  } });
+  assert.equal(first.run('lastSyncedRevision'), null);
+  assert.equal(first.run('localMutationSeq'), 5);
+  assert.ok(!first.local.get(key).includes(token));
+  first.run('lastSyncedRevision = 7; lastSyncedMutationSeq = 5; saveSyncRuntimeState()');
+  const next = boot({ saved: library([]), bridge, storage: Object.fromEntries(first.local) });
+  assert.equal(next.run('lastSyncedRevision'), 7);
+  target = 'second';
+  next.run('hydrateSyncInputsFromStorage()');
+  assert.equal(next.run('lastSyncedRevision'), null);
+  assert.equal(next.run('lastSyncedMutationSeq'), -1);
+  assert.ok(!next.local.get(key).includes(token));
+  assert.ok(!next.local.get(key).includes(endpoint));
+});
+
+test('browser preview does not persist real pairing credentials', () => {
+  const app = boot({ saved: library([]) });
+  const token = 'fixture-' + crypto.randomUUID();
+  app.run('delete window.AndroidBridge');
+  app.byId('syncEndpoint').value = 'https://mine.example/v1/sync';
+  app.byId('syncToken').value = token;
+  assert.equal(app.run('saveSyncSettings()'), false);
+  assert.ok([...app.local.values()].every(value => !value.includes(token)));
+});
+
+test('switching servers during a pull discards the old response before merging or uploading', async () => {
+  const app = boot({ saved: library([]), http: () => [200, { ...library([entry('old')]), revision: 8 }] });
+  Object.assign(app.prefs, { endpoint: 'https://one.example/v1/sync', token: crypto.randomUUID() });
+  const pending = app.run('triggerCloudSync(true)');
+  app.byId('syncEndpoint').value = 'https://two.example/v1/sync';
+  app.byId('syncToken').value = crypto.randomUUID();
+  assert.equal(app.run('saveSyncSettings()'), true);
+  await pending;
+  assert.equal(find(app, 'old'), undefined);
+  assert.equal(app.run('lastSyncedRevision'), null);
+  assert.equal(app.calls.http.length, 1);
+});
+
+test('saving an empty address cannot detach a token from its server', () => {
+  const app = boot({ saved: library([]) });
+  Object.assign(app.prefs, { endpoint: 'https://one.example/v1/sync', token: crypto.randomUUID() });
+  app.run('openSyncSettings()');
+  app.byId('syncEndpoint').value = '';
+  assert.equal(app.run('saveSyncSettings()'), false);
+  assert.equal(app.calls.settings.length, 0);
 });
 
 test('confirmed deletions from the server are not resurrected; the push carries the confirmation', async () => {
@@ -219,6 +293,16 @@ test('unsaved text needs a confirmation to be closed and survives a restart', ()
   assert.equal(app.local.has('promptpanel_editor_draft_v1'), false);
 });
 
+test('a new draft with only tags is protected on back and restored on restart', () => {
+  const app = boot({ saved: library([]), confirm: () => false });
+  edit(app, null, { fieldTags: '稍后，工作' });
+  app.run('window.__handleBackPress()');
+  assert.ok(app.byId('editorModal').classList.contains('open'));
+  app.run('saveEditorDraftNow()');
+  const restarted = boot({ saved: library([]), storage: Object.fromEntries(app.local) });
+  assert.equal(restarted.byId('fieldTags').value, '稍后，工作');
+});
+
 test('cleanup of completed todos leaves completed prompts alone', () => {
   const app = boot({ saved: library([entry('prompt', { isCompleted: true }), entry('todo', { isCompleted: true, type: 'todo' })]) });
   app.run('clearCompletedTodos()');
@@ -249,4 +333,467 @@ test('background sync never sends the token to a half-typed address', async () =
 test('dates use the local calendar day', () => {
   const local = new Date(2026, 11, 23, 0, 30);
   assert.equal(boot({ saved: library([]) }).run(`formatShortDay(${JSON.stringify(local.toISOString())})`), '2026-12-23');
+});
+
+test('library search combines the tag and text, escapes highlighted titles and resets on back', () => {
+  const app = boot({ saved: library([
+    entry('a', {title: 'A <img> & 回执', tags: ['工作']}),
+    entry('b', {title: 'B 回执', tags: ['个人']}),
+    entry('c', {title: 'C 收藏', tags: ['工作']})
+  ]) });
+  app.run('switchTab(0)');
+  app.byId('searchInput').value = '＃工作 回执';
+  app.run('render()');
+  const html = app.byId('entryList').innerHTML;
+  assert.match(html, /A &lt;img&gt; &amp; <mark>回执<\/mark>/);
+  assert.doesNotMatch(html, /B 回执|C 收藏|<img>/);
+  assert.equal(app.byId('entryCountLabel').textContent, '1 条');
+  assert.equal(app.run('window.__handleBackPress()'), true);
+  assert.equal(app.byId('entryCountLabel').textContent, '3 条');
+});
+
+test('list density is a device preference, with one-line summaries as the fallback', () => {
+  const app = boot({ storage: { promptpanel_list_density: 'unknown' } });
+  assert.equal(app.run('document.documentElement.dataset.density'), 'standard');
+  const before = app.run('JSON.stringify(store)');
+  for (const mode of ['detailed', 'compact', 'standard']) {
+    app.run(`setListDensity('${mode}', true)`);
+    assert.equal(app.byId('densitySelect').value, mode);
+    const reopened = boot({ storage: Object.fromEntries(app.local) });
+    assert.equal(reopened.run('document.documentElement.dataset.density'), mode);
+  }
+  assert.equal(app.run('JSON.stringify(store)'), before);
+  assert.equal(app.calls.settings.length, 0);
+});
+
+test('snippets skip auto-titles and preserve the underlying editable content', () => {
+  const content = '明天评审\n要点一\n要点二';
+  const app = boot({ saved: library([entry('a', { title:'明天评审', content, type:'note' })]) });
+  const html = app.byId('entryList').innerHTML;
+  assert.match(html, /class="entry-preview">要点一 要点二/);
+  assert.doesNotMatch(html, /class="entry-preview">明天评审/);
+  assert.equal(app.run("entrySnippet('相同', '相同', '')"), '');
+  assert.equal(app.run("entrySnippet('长'.repeat(28) + '后续', '长'.repeat(28), '')"), '…后续');
+  app.run("openEditorSheet('a')");
+  assert.equal(app.byId('fieldContent').value, content);
+});
+
+test('compact search surfaces a matching phrase deep in the body and a matching third tag', () => {
+  const app = boot({ saved: library([entry('a', {
+    type:'note', content:'背景'.repeat(160) + '回执 <img>', tags:['其他','记录','工作']
+  })]) });
+  app.run("setListDensity('compact')");
+  app.byId('searchInput').value = '#工作 回执';
+  app.run('render()');
+  const html = app.byId('entryList').innerHTML;
+  assert.match(html, /entry-summary match/);
+  assert.match(html, /#<mark>工作<\/mark>/);
+  assert.match(html, /<mark>回执<\/mark> &lt;img&gt;/);
+  assert.doesNotMatch(html, /<img>/);
+});
+
+test('the quick composer expands for an unsent draft and contracts on submission', () => {
+  const app = boot();
+  const wrap = app.byId('mobileQuickJotWrap');
+  assert.equal(wrap.classList.contains('has-text'), false);
+  app.byId('mobileQuickJotInput').value = '项目进度\n第二行';
+  app.run("resizeJot(); switchTab(0); switchTab(1)");
+  assert.equal(wrap.classList.contains('has-text'), true);
+  app.run("submitMobileQuickJot('note')");
+  assert.equal(wrap.classList.contains('has-text'), false);
+});
+
+test('search replaces the quick composer and back restores its unsent text and type', () => {
+  const app = boot();
+  app.run("setJotKind('note')");
+  app.byId('mobileQuickJotInput').value = '整理材料';
+  app.run('openLibrarySearch()');
+  assert.equal(app.byId('librarySearch').hidden, false);
+  assert.equal(app.byId('mobileQuickJotWrap').hidden, true);
+  app.run("switchMainSegment('settings')");
+  assert.equal(app.byId('mainNav').hidden, true);
+  assert.equal(app.run('window.__handleBackPress()'), true);
+  assert.equal(app.byId('librarySearch').hidden, false);
+  assert.equal(app.run('window.__handleBackPress()'), true);
+  assert.equal(app.byId('librarySearch').hidden, true);
+  assert.equal(app.byId('mobileQuickJotWrap').hidden, false);
+  assert.equal(app.byId('mobileQuickJotInput').value, '整理材料');
+  assert.equal(app.run('jotKind'), 'note');
+  assert.equal(app.run('window.__handleBackPress()'), false);
+});
+
+test('tag shortcut preserves the selected characters and the rest of the quick note', () => {
+  const app = boot();
+  const input = app.byId('mobileQuickJotInput');
+  assert.equal(app.byId('submitJot').disabled, true);
+  input.value = '整理资料工作 明天';
+  input.selectionStart = 4;
+  input.selectionEnd = 6;
+  input.setSelectionRange = (start, end) => { input.selectionStart = start; input.selectionEnd = end; };
+  app.run('insertJotTag()');
+  assert.equal(input.value, '整理资料 #工作 明天');
+  assert.equal(input.value.slice(input.selectionStart, input.selectionEnd), '工作');
+  assert.equal(app.byId('submitJot').disabled, false);
+});
+
+test('cloud action is contextual, settings stay accessible before pairing', () => {
+  const app = boot();
+  assert.equal(app.byId('topbarSyncBtn').hidden, true);
+  app.run('openSyncSettings()');
+  assert.equal(app.byId('settingsAreaSync').hidden, false);
+  app.prefs.endpoint = 'https://test.example/v1/sync';
+  app.run('updateTopbarSyncIndicator()');
+  assert.equal(app.byId('topbarSyncBtn').hidden, false);
+});
+
+test('type and tag filters apply together, cancel leaves the previous selection intact', () => {
+  const app = boot({ saved: library([
+    entry('a', {type: 'todo', tags: ['工作']}),
+    entry('b', {type: 'note', tags: ['工作']}),
+    entry('c', {type: 'todo', tags: ['生活']})
+  ]) });
+  app.run(`openFilterSheet(); filterDraft = { kind: 'todo', tag: '工作' }; renderFilterChoices()`);
+  assert.equal(app.byId('applyFilters').textContent, '查看 1 条结果');
+  app.run('applyFilters()');
+  assert.equal(app.byId('entryCountLabel').textContent, '1 条');
+  app.run(`openFilterSheet(); filterDraft.tag = '生活'; requestCloseTopModal()`);
+  assert.equal(app.run('entryTagFilter'), '工作');
+  app.run('resetFilters()');
+  assert.equal(app.byId('entryCountLabel').textContent, '3 条');
+});
+
+test('quick jot respects IME composition, multiline input, duplicate tags and note mode', () => {
+  const app = boot();
+  const count = app.run('store.entries.length');
+  app.run(`setJotKind('note')`);
+  app.byId('mobileQuickJotInput').value = '设计草稿 #设计\n  第二行 #设计';
+  app.run(`handleJotKey({key: 'Enter', isComposing: true}); handleJotKey({key: 'Enter', shiftKey: true})`);
+  assert.equal(app.run('store.entries.length'), count);
+  app.run(`handleJotKey({key: 'Enter', preventDefault() {}})`);
+  const first = app.run('store.entries[0]');
+  assert.equal(first.type, 'note');
+  assert.equal(first.projectId, 'builtin-inbox');
+  assert.equal(first.title, '设计草稿');
+  assert.equal(first.content, '设计草稿\n  第二行');
+  assert.deepEqual([...first.tags], ['设计']);
+  assert.equal(app.byId('mobileQuickJotInput').value, '');
+  app.run('switchTab(0)');
+  assert.equal(app.byId('mobileQuickJotWrap').hidden, true);
+  assert.equal(app.byId('createBar').hidden, false);
+});
+
+test('group and default destinations stay distinct, archived projects are opt-in and read-only for new entries', () => {
+  const app = boot({ storage: { promptpanel_current_project_id: 'cat-dev' } });
+  app.run(`switchTab(3); openEditorSheet(null)`);
+  assert.equal(app.byId('fieldProject').value, 'proj-sample');
+  app.run('requestCloseTopModal(); switchTab(0); openEditorSheet(null)');
+  assert.equal(app.byId('fieldProject').value, 'cat-dev');
+  app.run(`requestCloseTopModal(); store.projects.find(p => p.id === 'proj-sample').isArchived = true; render()`);
+  assert.doesNotMatch(app.byId('entryList').innerHTML, /seed-proj-1/);
+  app.run('switchTab(3); toggleShowArchived()');
+  assert.match(app.byId('entryList').innerHTML, /seed-proj-1/);
+  assert.equal(app.byId('createBar').hidden, true);
+  assert.equal(app.run('destinationGroup()'), 'cat-dev');
+});
+
+test('completed records can be collapsed without removing other rows or losing undo', () => {
+  const app = boot();
+  app.run(`toggleTodoDone('seed-todo-1'); completedExpanded = false; render()`);
+  assert.match(app.byId('entryList').innerHTML, /已完成 1/);
+  assert.doesNotMatch(app.byId('entryList').innerHTML, /seed-todo-1/);
+  assert.match(app.byId('entryList').innerHTML, /seed-note-1/);
+  app.run(`softDeleteEntryWithUndo('seed-note-1'); undoLastDeletedEntry()`);
+  assert.equal(find(app, 'seed-note-1').deletedAt, null);
+});
+
+test('cleanup preserves notes, inbox prompts and archived todos', () => {
+  const saved = library([
+    entry('a', {type: 'note', isCompleted: true}),
+    entry('b', {projectId: 'builtin-inbox', isCompleted: true}),
+    entry('c', {projectId: 'archive', type: 'todo', isCompleted: true}),
+    entry('d', {type: 'todo', isCompleted: true})
+  ]);
+  saved.projects.push({...project, id: 'archive', isDefault: false, groupKindRaw: 'project', isArchived: true});
+  const app = boot({ saved });
+  app.run('clearCompletedTodos()');
+  for (const id of ['a','b','c']) assert.equal(find(app, id).deletedAt, null);
+  assert.ok(find(app, 'd').deletedAt);
+});
+
+test('versions with the same body and different titles can be restored', () => {
+  const app = boot({ saved: library([entry('a')]) });
+  edit(app, 'a', { fieldTitle: '改名' });
+  app.run('saveCurrentEntry()');
+  assert.match(app.byId('versionList').innerHTML, /恢复此版本/);
+  assert.equal(app.byId('versionList').innerHTML.match(/当前版本/g).length, 1);
+  app.run(`rollbackToVersion('a', store.versions[0].id)`);
+  assert.equal(find(app, 'a').title, 'a');
+  assert.equal(find(app, 'a').content, 'body a');
+});
+
+test('copy acts on the draft without saving, and the action sheet closes before the editor', () => {
+  let copied = '';
+  const app = boot({saved: library([entry('a')]), bridge: {copyText: (_, text) => { copied = text; return true; }}});
+  edit(app, 'a', { fieldContent: 'draft only' });
+  app.run(`openSheet('entryActionsModal'); window.__handleBackPress(); copyEditingEntry()`);
+  assert.equal(app.byId('entryActionsModal').classList.contains('open'), false);
+  assert.equal(app.byId('editorModal').classList.contains('open'), true);
+  assert.equal(copied, 'draft only');
+  assert.equal(find(app, 'a').content, 'body a');
+  assert.equal(find(app, 'a').useCount, 1);
+});
+
+test('connection testing never saves the draft or sends a saved token to a different origin', async () => {
+  const app = boot({ saved: library([]), http: () => [503, {}] });
+  const prior = {endpoint: 'https://one.example/v1/sync', token: 'saved-token-for-one'};
+  Object.assign(app.prefs, prior);
+  app.run('openSyncSettings()');
+  app.byId('syncEndpoint').value = 'https://two.example/v1/sync';
+  await app.run('testCloudConnection()');
+  assert.equal(app.calls.http.length, 0);
+  app.byId('syncToken').value = 'another-token-for-two';
+  await app.run('testCloudConnection()');
+  assert.equal(app.calls.http.length, 1);
+  assert.equal(app.calls.http[0].url, 'https://two.example/v1/health');
+  assert.equal(app.calls.settings.length, 0);
+  assert.equal(app.prefs.endpoint, prior.endpoint);
+  assert.equal(app.prefs.token, prior.token);
+});
+
+test('health checks distinguish a working sync service from HTTP 200 with no authentication', async () => {
+  const replies = [{authenticated: false}, {}, {authenticated: true, entryCount: 5}];
+  const app = boot({ saved: library([]), http: () => [200, replies.shift()] });
+  app.byId('syncEndpoint').value = 'https://sync.example/v1/sync';
+  app.byId('syncToken').value = crypto.randomUUID();
+  await app.run('testCloudConnection()');
+  assert.equal(app.byId('syncBadgeText').textContent, '未鉴权');
+  assert.match(app.byId('syncStatusText').textContent, /令牌未通过/);
+  await app.run('testCloudConnection()');
+  assert.equal(app.byId('syncBadgeText').textContent, '连接异常');
+  await app.run('testCloudConnection()');
+  assert.equal(app.byId('syncBadgeText').textContent, '连接正常');
+  assert.match(app.byId('syncStatusText').textContent, /5 条/);
+  assert.deepEqual(app.calls.http.map(call => call.method), ['GET', 'GET', 'GET']);
+  assert.equal(app.calls.settings.length, 0);
+});
+
+test('Android insets and system appearance update without resetting editor contents', () => {
+  let ime = 250;
+  const app = boot({ bridge: { getSafeAreaInsets: () => JSON.stringify({left: 30, bottom: 20, ime, night: true}) } });
+  assert.ok(app.run(`document.documentElement.classList.contains('keyboard')`));
+  edit(app, 'seed-note-1', {fieldContent: '转屏时保留'});
+  ime = 0;
+  app.run('hydrateSafeAreaInsets()');
+  assert.equal(app.run(`document.documentElement.classList.contains('keyboard')`), false);
+  assert.equal(app.byId('fieldContent').value, '转屏时保留');
+});
+
+test('back unwinds sheet, search and filters before handing Android control', () => {
+  const states = [];
+  const app = boot({bridge: {setModalOpen: value => states.push(value)}});
+  app.run("openFilterSheet(); filterDraft.kind='todo'; applyFilters(); openLibrarySearch(); openFilterSheet()");
+  for (const expected of [true, true, false]) {
+    assert.equal(app.run('window.__handleBackPress()'), true);
+    assert.equal(states.at(-1), expected);
+  }
+  assert.equal(app.run('entryKindFilter'), null);
+  assert.equal(app.run('window.__handleBackPress()'), false);
+  app.run("entryKindFilter = 'note'; render()");
+  assert.equal(states.at(-1), true);
+  app.run('resetFilters()');
+  assert.equal(states.at(-1), false);
+});
+
+test('quick drafts survive restarts alongside a separate editor draft and clear on submit', () => {
+  const app = boot();
+  const text = '跟进会议\n  保留格式 #周报';
+  app.byId('mobileQuickJotInput').value = text;
+  app.run("setJotKind('note'); openEditorSheet(null)");
+  app.byId('fieldContent').value = '独立草稿';
+  app.run('saveEditorDraftNow()');
+  const next = boot({ storage: Object.fromEntries(app.local) });
+  assert.equal(next.byId('fieldContent').value, '独立草稿');
+  assert.equal(next.byId('mobileQuickJotInput').value, text);
+  assert.equal(next.run('jotKind'), 'note');
+  assert.equal(next.byId('submitJot').disabled, false);
+  next.run('requestCloseTopModal(); submitMobileQuickJot(jotKind)');
+  assert.equal(next.run('store.entries[0].type'), 'note');
+  assert.equal(boot({ storage: Object.fromEntries(next.local) }).byId('mobileQuickJotInput').value, '');
+});
+
+test('right swipe is only for todos, and cancelling or adding another finger cannot delete', () => {
+  const app = boot({ saved: library([
+    entry('note', {type: 'note'}), entry('prompt', {projectId:'builtin-inbox'}), entry('todo', {type:'todo'})
+  ]) });
+  const swipe = (id, dx, interrupt = '') => app.run(`{
+    const row = {style:{}};
+    const wrap = {getAttribute: () => '${id}', querySelector: () => row};
+    onRowTouchStart({touches:[{clientX:130,clientY:20}]},wrap);
+    onRowTouchMove({touches:[{clientX:130+${dx},clientY:21}]},wrap);
+    ${interrupt}
+    onRowTouchEnd({touches:[]},wrap);
+  }`);
+  for (const id of ['note', 'prompt', 'todo']) swipe(id, 100);
+  assert.equal(find(app,'note').isCompleted, false);
+  assert.equal(find(app,'prompt').isCompleted, false);
+  assert.equal(find(app,'todo').isCompleted, true);
+  swipe('todo', 100);
+  assert.equal(find(app,'todo').isCompleted, false);
+  swipe('note', -100, 'onRowTouchCancel(wrap)');
+  swipe('note', -100, 'onRowTouchMove({touches:[{},{}]},wrap)');
+  swipe('note', -100, 'onRowTouchMove({touches:[{clientX:25,clientY:130}]},wrap)');
+  assert.equal(find(app,'note').deletedAt, null);
+  swipe('note', -100);
+  assert.ok(find(app,'note').deletedAt);
+  app.run('undoLastDeletedEntry()');
+  assert.equal(find(app,'note').deletedAt, null);
+});
+
+test('group changes land on the saved group, closing an edited group protects unsaved input', () => {
+  const app = boot({confirm:()=>false});
+  app.run("switchTab(2); openSheet('groupsModal'); openGroupManagerModal(null)");
+  app.byId('groupModalName').value = '新建项目';
+  app.byId('groupModalKind').value = 'project';
+  app.run('window.__handleBackPress()');
+  assert.equal(app.byId('groupModal').classList.contains('open'), true);
+  app.run('saveEditingGroup()');
+  assert.equal(app.run('currentTab'), 3);
+  assert.equal(app.run('projectNameById(selectedGroupId)'), '新建项目');
+  app.run("openGroupManagerModal(selectedGroupId); byId('groupModalKind').value='category'; saveEditingGroup()");
+  assert.equal(app.run('currentTab'), 2);
+  assert.equal(app.run('projectNameById(selectedGroupId)'), '新建项目');
+});
+
+test('clipboard import saves the exact preview, even if the system clipboard changes', () => {
+  let text = '  保留缩进\n第二行\n';
+  const app = boot({bridge: {readClipboardText:()=>text}});
+  app.run('openClipboardMenuSheet()');
+  text = '另外的内容';
+  app.run("quickCreateFromClipboard('inbox','note')");
+  assert.equal(app.run('store.entries[0].content'), '  保留缩进\n第二行\n');
+  app.run("openReferenceModal(); refreshClipboardPreview()");
+  text = '第三条内容';
+  app.run("importClipboardToRefTarget()");
+  assert.equal(app.run('store.entries[0].content'), '另外的内容');
+});
+
+test('copying blank drafts or denied web clipboard writes never counts as usage', async () => {
+  let calls = 0;
+  const app = boot({ saved: library([entry('a')]), bridge: {copyText:()=>{ calls++; return true; }}});
+  edit(app, 'a', { fieldContent:'   ' });
+  app.run('copyEditingEntry()');
+  assert.equal(calls, 0);
+  await app.run("delete AndroidBridge.copyText; navigator.clipboard={writeText:async()=>{throw Error('denied')}}; copyEntry('a')");
+  assert.equal(find(app,'a').useCount, 0);
+  assert.equal(app.run('lastCopiedEntryId'), null);
+  assert.match(app.byId('toastEl').textContent, /失败/);
+  await app.run("navigator.clipboard.writeText=async()=>{}; copyEntry('a')");
+  assert.equal(find(app,'a').useCount, 1);
+});
+
+test('quick type follows an empty composer only; filtering never converts existing text', () => {
+  const app = boot();
+  app.run("selectQuickKind('note')");
+  assert.equal(app.run('jotKind'), 'note');
+  assert.match(app.byId('mobileQuickJotInput').placeholder, /便签/);
+  app.byId('mobileQuickJotInput').value = '原先的便签';
+  app.run("onJotInput(); selectQuickKind('todo'); saveLocalWork()");
+  assert.equal(app.run('entryKindFilter'), 'todo');
+  assert.equal(app.run('jotKind'), 'note');
+  const restored = boot({storage:Object.fromEntries(app.local)});
+  assert.equal(restored.byId('mobileQuickJotInput').value, '原先的便签');
+  assert.equal(restored.run('jotKind'), 'note');
+  restored.byId('mobileQuickJotInput').value = '';
+  restored.run('onJotInput()');
+  assert.equal(boot({storage:Object.fromEntries(restored.local)}).byId('mobileQuickJotInput').value, '');
+});
+
+test('returning from search, filters and other tabs restores the original scroll position', () => {
+  const app = boot();
+  const list = app.byId('entryList');
+  list.scrollTop = 640;
+  app.run("openLibrarySearch(); byId('searchInput').value='no hits'; render(); window.__handleBackPress()");
+  assert.equal(list.scrollTop, 640);
+  app.run("selectQuickKind('todo')");
+  assert.equal(list.scrollTop, 0);
+  app.run('window.__handleBackPress(); switchTab(0)');
+  list.scrollTop = 175;
+  app.run('switchTab(1)');
+  assert.equal(list.scrollTop, 640);
+  app.run('switchTab(0)');
+  assert.equal(list.scrollTop, 175);
+});
+
+test('a collapsed completed item is searchable without permanently expanding the section', () => {
+  const app = boot({saved:library([entry('已完成的周报',{type:'todo',isCompleted:true})])});
+  app.run('completedExpanded=false; render()');
+  assert.doesNotMatch(app.byId('entryList').innerHTML,/已完成的周报/);
+  app.run("byId('searchInput').value='周报';render()");
+  assert.match(app.byId('entryList').innerHTML,/已完成的周报/);
+  app.run('closeLibrarySearch()');
+  assert.doesNotMatch(app.byId('entryList').innerHTML,/已完成的周报/);
+});
+
+test('discarding an edited entry requires confirmation and never clears the draft on cancel', () => {
+  const app = boot({saved:library([entry('a')]),confirm:()=>false});
+  edit(app, 'a', {fieldContent:'editing'});
+  app.run('saveEditorDraftNow(); discardInlineDraft()');
+  assert.equal(app.byId('fieldContent').value,'editing');
+  assert.equal(find(app,'a').content,'body a');
+  assert.equal(boot({saved:library([entry('a')]),storage:Object.fromEntries(app.local)}).byId('fieldContent').value,'editing');
+});
+
+test('a rejected save retains input, and retry writes only one record and one initial version', () => {
+  let full = true;
+  const app = boot({saved:library([]),bridge:{saveStore:()=>{ if(full) throw Error('storage full'); }}});
+  app.byId('mobileQuickJotInput').value = '离线时写的便签';
+  app.run("setJotKind('note'); submitMobileQuickJot(jotKind)");
+  assert.equal(app.byId('mobileQuickJotInput').value, '离线时写的便签');
+  assert.equal(app.run('store.entries.length'), 0);
+  full = false;
+  app.run('submitMobileQuickJot(jotKind)');
+  assert.equal(app.run('store.entries.length'), 1);
+  assert.equal(app.run('store.versions.length'), 1);
+  assert.equal(app.byId('mobileQuickJotInput').value,'');
+  full = true;
+  app.run("openEditorSheet(store.entries[0].id); byId('fieldContent').value='修改中的便签'; saveCurrentEntry()");
+  assert.equal(app.run('isEditorDirty()'), true);
+  assert.equal(app.run('store.entries[0].content'),'离线时写的便签');
+  full = false;
+  app.run('saveCurrentEntry()');
+  assert.equal(app.run('store.entries[0].content'),'修改中的便签');
+  assert.equal(app.run('store.versions.length'), 2);
+});
+
+test('native write failure hides stale success and retries the current snapshot on background', () => {
+  const app = boot();
+  app.byId('mobileQuickJotInput').value = '原生写入失败样例';
+  app.run("submitMobileQuickJot('todo'); window.__onStorageError('space')");
+  const callsBeforeRetry = app.calls.saved.length;
+  assert.equal(app.byId('toastEl').style.display, 'none');
+  assert.match(app.byId('bannerText').textContent, /导出词库/);
+  app.run('saveLocalWork(); saveLocalWork()');
+  assert.equal(app.calls.saved.length, callsBeforeRetry + 1);
+  assert.equal(app.calls.saved.at(-1).entries.filter(e => e.content === '原生写入失败样例').length, 1);
+});
+
+test('a missing editor destination cannot silently redirect a draft into the inbox', () => {
+  const app = boot({ saved:library([]) });
+  app.run('openEditorSheet(null)');
+  app.byId('fieldContent').value = '草稿还在';
+  app.byId('fieldProject').value = '';
+  app.run('saveCurrentEntry()');
+  assert.equal(app.run('store.entries.length'), 0);
+  assert.equal(app.run('isEditorDirty()'), true);
+  assert.match(app.byId('toastEl').textContent, /重新选择/);
+  app.run('saveLocalWork()');
+  const restarted = boot({ saved: library([]), storage: Object.fromEntries(app.local) });
+  assert.equal(restarted.byId('fieldProject').value, '');
+  restarted.run('saveCurrentEntry()');
+  assert.equal(restarted.run('store.entries.length'), 0);
+  assert.match(restarted.byId('toastEl').textContent, /重新选择/);
+  restarted.byId('fieldProject').value = project.id;
+  restarted.run('saveCurrentEntry()');
+  assert.equal(restarted.run('store.entries[0].projectId'), project.id);
+  assert.equal(restarted.run('store.entries[0].content'), '草稿还在');
 });

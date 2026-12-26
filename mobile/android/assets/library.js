@@ -1,0 +1,1027 @@
+let mainSegment = 'library'; // 'library' | 'settings'
+let settingsArea = 'preferences'; // 'preferences' | 'sync' | 'maintenance'
+let currentTab = 1; // 0: 全部内容, 1: 速记与待办, 2: 常用类型, 3: 项目
+let selectedGroupId = null;
+let entryKindFilter = null;
+let entryTagFilter = null;
+let showArchived = false;
+let sortMode = 'uses'; // 'uses' | 'by_level' | 'recent' | 'alpha'
+let currentScopeProjectId = 'default-general';
+let editingEntryId = null;
+let editingGroupId = null;
+let draftIsCompleted = false;
+let draftIsPinned = false;
+let lastCopiedEntryId = null;
+let clipboardPreviewText = '';
+
+const TYPE_META = {
+  prompt: {
+    name: '提示词',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+  },
+  code: {
+    name: '代码',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>'
+  },
+  todo: {
+    name: '待办',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>'
+  },
+  note: {
+    name: '便签',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
+  },
+  reply: {
+    name: '回复',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>'
+  }
+};
+
+function usageTier(useCount) {
+  return [1, 4, 10, 25, 60, 150].filter(threshold => useCount >= threshold).length;
+}
+
+function formatShortDay(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso).slice(0, 10);
+  // Local calendar day: slicing the UTC string shows yesterday every morning in UTC+8.
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatFullDateTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return formatShortDay(iso);
+  return formatShortDay(iso) + ' ' + date.toTimeString().slice(0, 5);
+}
+
+function formatRelativeTime(iso) {
+  if (!iso) return '未使用';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return Math.floor(diffSec / 60) + ' 分钟前';
+  if (diffSec < 86400) return Math.floor(diffSec / 3600) + ' 小时前';
+  const days = Math.floor(diffSec / 86400);
+  if (days < 30) return days + ' 天前';
+  return formatShortDay(iso);
+}
+
+const byId = id => document.getElementById(id);
+const icon = name => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
+const pageNames = ['全部', '速记', '分类', '项目', '设置'];
+let jotKind = 'todo';
+let searchOpen = false;
+let completedExpanded = true;
+let searchCompletedExpanded = true;
+let filterDraft = null;
+let filterSource = [];
+let highlightedText = '';
+let highlightedTag = '';
+const lastGroup = {};
+const listPositions = new Map();
+let rememberingList = false;
+
+const DENSITY_KEY = 'promptpanel_list_density';
+function setListDensity(value, persist = false) {
+  const mode = ['compact', 'standard', 'detailed'].includes(value) ? value : 'standard';
+  document.documentElement.dataset.density = mode;
+  byId('densitySelect').value = mode;
+  if (persist) {
+    try { localStorage.setItem(DENSITY_KEY, mode); }
+    catch (_) { showToast('本次已切换，未能保存列表偏好'); }
+  }
+}
+
+function loadListDensity() {
+  let saved = null;
+  try { saved = localStorage.getItem(DENSITY_KEY); } catch (_) {}
+  setListDensity(saved);
+}
+
+function updateBottomNavActiveState() {
+  const index = mainSegment === 'settings' ? 4 : currentTab;
+  document.documentElement.classList.toggle('in-settings', index === 4);
+  byId('pageTitle').textContent = pageNames[index];
+  byId('libraryActions').hidden = index === 4;
+  byId('settingsBack').hidden = index !== 4;
+  byId('entryCountLabel').hidden = index === 4;
+  byId('mainNav').hidden = index === 4;
+  updateSearchLayout();
+  for (let i = 0; i < pageNames.length; i++) {
+    byId('nav-' + i).classList.toggle('active', i === index);
+    byId('nav-' + i).setAttribute('aria-current', i === index ? 'page' : 'false');
+  }
+}
+
+function switchMainSegment(seg) {
+  mainSegment = seg;
+  byId('librarySegment').hidden = seg !== 'library';
+  byId('settingsSegment').style.display = seg === 'settings' ? 'flex' : 'none';
+  updateBottomNavActiveState();
+  syncModalOpenBridge();
+  if (seg === 'settings') switchSettingsArea(settingsArea);
+  else render();
+}
+
+function switchSettingsArea(area) {
+  settingsArea = area;
+  for (const [key, suffix] of [['preferences','Pref'], ['sync','Sync'], ['maintenance','Maint']]) {
+    byId('areaBtn' + suffix).classList.toggle('active', area === key);
+    byId('areaBtn' + suffix).setAttribute('aria-pressed', String(area === key));
+    byId('settingsArea' + suffix).hidden = area !== key;
+  }
+  byId('settingsScroll').scrollTop = 0;
+  renderSettingsView();
+}
+
+function openSyncSettings() {
+  settingsArea = 'sync';
+  switchMainSegment('settings');
+}
+
+function onChangeThemeMode(mode) {
+  document.documentElement.setAttribute('data-theme', mode);
+  if (window.AndroidBridge && AndroidBridge.setThemeMode) {
+    AndroidBridge.setThemeMode(mode);
+  }
+  localStorage.setItem('promptpanel_app_theme', mode);
+}
+
+function syncSortSelectUI() {
+  const labels = { uses: '使用次数', by_level: '使用等级', recent: '最近使用', alpha: '标题顺序' };
+  document.getElementById('sortModeLabel').textContent = labels[sortMode] || labels.uses;
+  document.getElementById('sortSelect').value = sortMode;
+  const prefSort = document.getElementById('prefSortSelect');
+  if (prefSort) prefSort.value = sortMode;
+}
+
+function onChangeSortMode(mode) {
+  sortMode = mode;
+  syncSortSelectUI();
+  if (window.AndroidBridge && AndroidBridge.setSortMode) {
+    AndroidBridge.setSortMode(mode);
+  }
+  localStorage.setItem('promptpanel_entry_sort_mode', mode);
+  render();
+}
+
+function onChangeCurrentScope(projId) {
+  currentScopeProjectId = projId;
+  localStorage.setItem('promptpanel_current_project_id', projId);
+  showToast('默认分组已设为“' + projectNameById(projId) + '”');
+}
+
+function updateSearchLayout() {
+  const searching = mainSegment === 'library' && searchOpen;
+  byId('librarySearch').hidden = !searching;
+  byId('openSearch').setAttribute('aria-expanded', String(searching));
+  byId('mobileQuickJotWrap').hidden = currentTab !== 1 || searching;
+  document.documentElement.classList.toggle('searching', searching);
+}
+
+function openLibrarySearch() {
+  if (searchOpen) return closeLibrarySearch();
+  searchOpen = true;
+  updateSearchLayout();
+  syncModalOpenBridge();
+  byId('searchInput').focus();
+}
+
+function closeLibrarySearch() {
+  searchOpen = false;
+  clearSearch();
+  updateSearchLayout();
+  if (currentTab === 1) resizeJot();
+}
+
+function onSearchInput() {
+  searchCompletedExpanded = true;
+  if (byId('searchInput').value) searchOpen = true;
+  updateSearchLayout();
+  syncModalOpenBridge();
+  const val = byId('searchInput').value;
+  byId('clearSearchBtn').style.display = val ? 'inline-flex' : 'none';
+  clearTimeout(window.__searchDebounceTimer);
+  if (val) window.__searchDebounceTimer = setTimeout(render, 80);
+  else render();
+}
+
+function clearSearch() {
+  byId('searchInput').value = '';
+  onSearchInput();
+}
+
+function onRefSearchInput() {
+  clearTimeout(window.__refSearchDebounceTimer);
+  window.__refSearchDebounceTimer = setTimeout(renderReferenceWindow, 80);
+}
+
+function switchTab(idx) {
+  if (idx !== currentTab) {
+    if (searchOpen && !byId('searchInput').value) searchOpen = false;
+    entryKindFilter = entryTagFilter = null;
+    selectedGroupId = lastGroup[idx] || null;
+    currentTab = idx;
+  }
+  switchMainSegment('library');
+  if (idx === 1) resizeJot();
+}
+
+const JOT_DRAFT_KEY = 'promptpanel_jot_draft_v1';
+function saveJotDraft() {
+  clearTimeout(window.__jotDraftTimer);
+  const text = byId('mobileQuickJotInput').value;
+  try {
+    if (text) localStorage.setItem(JOT_DRAFT_KEY, JSON.stringify({ text, kind: jotKind }));
+    else localStorage.removeItem(JOT_DRAFT_KEY);
+  } catch (_) {
+    if (text) showToast('暂时无法保留速记草稿，请及时保存');
+  }
+}
+
+function restoreJotDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(JOT_DRAFT_KEY) || 'null');
+    if (!draft || typeof draft.text !== 'string' || !draft.text) return;
+    byId('mobileQuickJotInput').value = draft.text;
+    setJotKind(draft.kind === 'note' ? 'note' : 'todo', false);
+  } catch (_) {}
+}
+
+function onJotInput() {
+  resizeJot();
+  clearTimeout(window.__jotDraftTimer);
+  if (!byId('mobileQuickJotInput').value) saveJotDraft();
+  else window.__jotDraftTimer = setTimeout(saveJotDraft, 180);
+}
+
+function setJotKind(kind, focus = true) {
+  jotKind = kind;
+  byId('mobileQuickJotInput').placeholder = kind === 'todo' ? '写待办…' : '写便签…';
+  byId('jotTodo').setAttribute('aria-pressed', String(kind === 'todo'));
+  byId('jotNote').setAttribute('aria-pressed', String(kind === 'note'));
+  byId('submitJot').setAttribute('aria-label', '添加' + TYPE_META[kind].name);
+  if (focus) {
+    byId('mobileQuickJotInput').focus();
+    saveJotDraft();
+  }
+}
+
+function selectQuickKind(kind) {
+  entryKindFilter = kind;
+  // Browsing a different type should never convert an existing draft.
+  if ((kind === 'todo' || kind === 'note') && !byId('mobileQuickJotInput').value && !searchOpen) {
+    setJotKind(kind, false);
+  }
+  render();
+}
+
+function insertJotTag() {
+  const input = byId('mobileQuickJotInput');
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  const prefix = start && !/\s/.test(input.value[start - 1]) ? ' #' : '#';
+  input.value = input.value.slice(0, start) + prefix + input.value.slice(start);
+  input.focus();
+  input.setSelectionRange(start + prefix.length, end + prefix.length);
+  onJotInput();
+}
+
+function resizeJot() {
+  const input = byId('mobileQuickJotInput');
+  byId('mobileQuickJotWrap').classList.toggle('has-text', !!input.value);
+  byId('submitJot').disabled = !input.value.trim();
+  input.style.height = '';
+  if (input.value) input.style.height = input.scrollHeight + 'px';
+}
+
+function handleJotKey(event) {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 ||
+      event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  submitMobileQuickJot(jotKind);
+}
+
+function extractQuickTagsAndContent(rawText) {
+  const tags = [];
+  const content = String(rawText).replace(/(^|[ \t]+|[\r\n])[#＃]([^\s#＃]+)/g, (match, before, value) => {
+    const tag = value.replace(/[,，、;；]+$/g, '').slice(0, 10);
+    if (!tag) return match;
+    if (!tags.includes(tag)) tags.push(tag);
+    return before;
+  }).replace(/[ \t]+$/gm, '').trim();
+  return { content: content || String(rawText).trim(), tags };
+}
+
+function submitMobileQuickJot(type) {
+  const inputEl = document.getElementById('mobileQuickJotInput');
+  const raw = (inputEl && inputEl.value ? inputEl.value : '').trim();
+  if (!raw) {
+    showToast('请先输入内容');
+    if (inputEl) inputEl.focus();
+    return;
+  }
+  const wasFocused = document.activeElement === inputEl;
+  const parsed = extractQuickTagsAndContent(raw);
+  const title = parsed.content.split('\n')[0].slice(0, 28) || (type === 'todo' ? '待办事项' : '随手速记');
+  const created = createLocalEntry({
+    projectId: BUILTIN_INBOX_ID, title, content: parsed.content, type: type || 'todo', tags: parsed.tags
+  }, '快速速记');
+  if (!created) {
+    saveJotDraft();
+    return;
+  }
+  if (inputEl) {
+    inputEl.value = '';
+    saveJotDraft();
+    resizeJot();
+    if (wasFocused) inputEl.focus();
+  }
+  if (entryKindFilter && entryKindFilter !== type) entryKindFilter = null;
+  if (!matchesFilters(created, null, entryTagFilter)) entryTagFilter = null;
+  byId('searchInput').value = '';
+  byId('clearSearchBtn').style.display = 'none';
+  searchOpen = false;
+  updateSearchLayout();
+  syncModalOpenBridge();
+  triggerHaptic(10);
+  revealCreatedEntry(created.id);
+  showToast((type === 'todo' ? '已添加待办：' : '已记便签：') + title);
+}
+
+function revealCreatedEntry(newId) {
+  lastCreatedEntryId = newId;
+  render(newId);
+  clearTimeout(window.__justCreatedTimer);
+  window.__justCreatedTimer = setTimeout(() => {
+    lastCreatedEntryId = null;
+    const rowEl = document.querySelector(`.entry-swipe-wrap[data-entry-id="${newId}"] .entry-row`);
+    if (rowEl) rowEl.classList.remove('just-created-row');
+  }, 1100);
+}
+
+function selectGroup(id) {
+  selectedGroupId = id;
+  entryKindFilter = entryTagFilter = null;
+  requestCloseTopModal();
+  render();
+}
+
+function matchesFilters(e, kind, tag) {
+  return (!kind || (e.type || 'prompt') === kind) &&
+    (!tag || e.tags.some(t => String(t).toLowerCase() === tag.toLowerCase()));
+}
+
+function openFilterSheet() {
+  clearTimeout(window.__searchDebounceTimer);
+  render();
+  filterDraft = { kind: entryKindFilter, tag: entryTagFilter };
+  renderFilterChoices();
+  openSheet('filterModal');
+}
+
+function renderFilterChoices() {
+  const kinds = new Map();
+  const tags = new Map();
+  let count = 0;
+  for (const item of filterSource) {
+    if (matchesFilters(item, filterDraft.kind, filterDraft.tag)) count++;
+    const key = TYPE_META[item.type] ? item.type : 'prompt';
+    kinds.set(key, (kinds.get(key) || 0) + 1);
+    for (const tag of new Set(item.tags)) tags.set(tag, (tags.get(tag) || 0) + 1);
+  }
+  if (filterDraft.kind && !kinds.has(filterDraft.kind)) kinds.set(filterDraft.kind, 0);
+  if (filterDraft.tag && !tags.has(filterDraft.tag)) tags.set(filterDraft.tag, 0);
+  function choices(key, options) {
+    const choice = (value, name, n) => {
+      const active = value === filterDraft[key];
+      return `<button class="${active ? 'active' : ''}" aria-pressed="${active}"
+        data-action="filter-${key}" data-value="${escapeHtml(value)}">${escapeHtml(name)} <small>${n}</small></button>`;
+    };
+    return `<div class="choices">${choice(null, '全部', filterSource.length)}${options.map(([value, n]) =>
+      choice(value, key === 'kind' ? TYPE_META[value].name : '#' + value, n)).join('')}</div>`;
+  }
+  const top = byId('facetStrip').scrollTop;
+  byId('facetStrip').innerHTML = '<h3>词条类型</h3>' + choices('kind', [...kinds]) +
+    (tags.size ? '<h3>标签</h3>' + choices('tag', [...tags].sort((a, b) => b[1] - a[1])) : '');
+  byId('facetStrip').scrollTop = top;
+  byId('applyFilters').textContent = `查看 ${count} 条结果`;
+}
+
+function applyFilters() {
+  entryKindFilter = filterDraft.kind;
+  entryTagFilter = filterDraft.tag;
+  requestCloseTopModal();
+  if (currentTab === 1) selectQuickKind(entryKindFilter);
+  else render();
+}
+
+function resetFilters() {
+  if (byId('filterModal').classList.contains('open')) requestCloseTopModal();
+  entryKindFilter = entryTagFilter = null;
+  render();
+}
+
+function toggleShowArchived() {
+  showArchived = !showArchived;
+  render();
+}
+
+function compareEntriesByRecencyThenTitle(a, b) {
+  const aTouchMs = parseIsoEpochMs(a.lastUsedAt || a.updatedAt);
+  const bTouchMs = parseIsoEpochMs(b.lastUsedAt || b.updatedAt);
+  if (aTouchMs !== bTouchMs) return bTouchMs - aTouchMs;
+  return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
+}
+
+function renderScopeHeaderSelect() {
+  const projects = activeProjectsList().filter(p => !(p.isArchived || p.is_archived));
+  if (!projects.some(p => p.id === currentScopeProjectId)) {
+    currentScopeProjectId = projects.length > 0 ? projects[0].id : BUILTIN_INBOX_ID;
+  }
+  const sel = document.getElementById('scopeBindSelect');
+  sel.innerHTML = projects.map(p =>
+    `<option value="${escapeHtml(p.id)}" ${p.id === currentScopeProjectId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+  ).join('');
+}
+
+const COPY_ICON_DEFAULT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const COPY_ICON_COPIED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+function highlight(value, query = highlightedText) {
+  const text = String(value || '');
+  const index = query ? text.toLowerCase().indexOf(query) : -1;
+  if (index < 0) return escapeHtml(text);
+  const end = index + query.length;
+  return escapeHtml(text.slice(0, index)) + '<mark>' + escapeHtml(text.slice(index, end)) + '</mark>' + escapeHtml(text.slice(end));
+}
+
+function entryMeta(item, projectName) {
+  const tags = item.tags.slice(0, 2).map((tag, i) => i
+    ? `<span class="extra-tag">  #${escapeHtml(tag)}</span>`
+    : '#' + escapeHtml(tag)).join('');
+  const type = TYPE_META[item.type] || TYPE_META.prompt;
+  const date = formatRelativeTime(item.lastUsedAt || item.createdAt);
+  const usage = currentTab === 1 ? date : (item.useCount ? item.useCount + ' 次' : '未使用');
+  const context = currentTab === 0 ? projectName : currentTab === 1 ? '' : type.name;
+  return `<span class="meta-fixed">${escapeHtml(usage)}</span>` +
+    (context ? `<span class="meta-context">${escapeHtml(context)}</span>` : '') +
+    (tags ? `<span class="tags">${tags}</span>` : '');
+}
+
+function nearMatch(text, query, lead) {
+  const hit = query ? text.toLowerCase().indexOf(query) : -1;
+  return hit > lead ? '…' + text.slice(hit - 5) : text;
+}
+
+// Skip an auto-title in the preview only. Copy and edit still use the full text.
+function entrySnippet(content, title, query) {
+  const raw = String(content || '').trim();
+  const firstLine = raw.split('\n', 1)[0];
+  const tail = firstLine.trim() === title.trim() ? raw.slice(firstLine.length) : raw;
+  const text = tail.replace(/\s+/g, ' ').trim();
+  if (!query && title.length === 28 && firstLine.startsWith(title) && text.startsWith(title)) {
+    return '…' + text.slice(title.length, title.length + 240);
+  }
+  return nearMatch(text, query, 8).slice(0, 240);
+}
+
+function buildEntryRowHtml(item, projectNameMap) {
+  const id = escapeHtml(item.id);
+  const done = !!item.isCompleted;
+  const copied = lastCopiedEntryId === item.id;
+  const type = TYPE_META[item.type] || TYPE_META.prompt;
+  const title = item.title || String(item.content).split('\n')[0];
+  const preview = entrySnippet(item.content, title, highlightedText);
+  const group = projectNameMap.get(item.projectId);
+  const tag = (highlightedTag || highlightedText) && item.tags.find(t => String(t).toLowerCase().includes(highlightedTag || highlightedText));
+  const showTag = tag && (highlightedTag || !preview.toLowerCase().includes(highlightedText));
+  const context = !highlightedText && !highlightedTag && currentTab === 0 && item.projectId !== BUILTIN_INBOX_ID ? group : '';
+  const showMatch = !!highlightedTag || (highlightedText && !title.toLowerCase().includes(highlightedText));
+  const summary = (showTag ? `<span class="snippet-tag">#${highlight(tag, highlightedTag || highlightedText)}</span>` :
+    context && preview ? `<span class="snippet-group">${escapeHtml(context)}</span>` : '') +
+    (preview ? `<span class="entry-preview">${highlight(preview)}</span>` : '');
+  const leading = item.type === 'todo' || done
+    ? `<button class="todo-check-btn ${done ? 'done' : ''}" data-action="toggle-todo" data-entry-id="${id}"
+        aria-pressed="${done}" aria-label="${done ? '恢复未完成' : '标记完成'} ${escapeHtml(title)}">
+        <span class="check-square">${done ? icon('tick') : ''}</span></button>`
+    : `<span class="entry-leading" aria-label="${type.name}">${type.svg}</span>`;
+  return `
+    <div class="entry-swipe-wrap" data-entry-id="${id}" ontouchstart="onRowTouchStart(event,this)" ontouchmove="onRowTouchMove(event,this)" ontouchend="onRowTouchEnd(event,this)" ontouchcancel="onRowTouchCancel(this)">
+      <div class="swipe-bg" aria-hidden="true"><span class="swipe-hint-text"></span></div>
+      <div class="entry-row ${lastCreatedEntryId === item.id ? 'just-created-row' : ''}">
+        ${leading}
+        <button class="entry-main" data-action="open-editor" data-entry-id="${id}">
+          <span class="entry-heading">
+            <span class="entry-title ${done ? 'done' : ''}">${highlight(nearMatch(title, highlightedText, 11))}</span>
+            ${item.isPinned ? `<span class="row-pin" aria-label="已置顶">${icon('pin')}</span>` : ''}
+          </span>
+          ${summary ? `<span class="entry-summary${showMatch ? ' match' : ''}${done ? ' done' : ''}">${summary}</span>` : ''}
+          <span class="entry-meta">${entryMeta(item, group)}</span>
+        </button>
+        <button class="row-copy-btn ${copied ? 'copied' : ''}" data-action="copy-entry" data-entry-id="${id}" aria-label="复制 ${escapeHtml(title)}">
+          ${copied ? COPY_ICON_COPIED_SVG : COPY_ICON_DEFAULT_SVG}
+        </button>
+      </div>
+    </div>`;
+}
+
+function destinationGroup() {
+  const selected = currentTab >= 2 && activeProjectsList().find(p => p.id === selectedGroupId && !p.isArchived);
+  return selected ? selected.id : currentScopeProjectId;
+}
+
+function renderGroupPicker(projects, counts) {
+  const strip = byId('groupStrip');
+  strip.hidden = currentTab < 2;
+  if (strip.hidden) return;
+  const kind = currentTab === 2 ? 'category' : 'project';
+  const groups = projects.filter(p => p.groupKindRaw === kind && (showArchived || !p.isArchived));
+  const group = groups.find(p => p.id === selectedGroupId) || groups.find(p => p.id === currentScopeProjectId) || groups[0];
+  selectedGroupId = group ? group.id : null;
+  lastGroup[currentTab] = selectedGroupId;
+  const archivedCount = projects.filter(p => p.groupKindRaw === kind && p.isArchived).length;
+  byId('archiveToggle').hidden = !archivedCount && !showArchived;
+  byId('archiveToggle').textContent = showArchived ? '隐藏已归档' : `显示已归档 (${archivedCount})`;
+  byId('groupPickerTitle').textContent = '选择' + pageNames[currentTab];
+  byId('groupOptions').innerHTML = groups.map(g =>
+    `<button data-action="select-group" class="${g.id === selectedGroupId ? 'active' : ''}" data-group-id="${escapeHtml(g.id)}">
+      ${escapeHtml(g.name)}${g.isArchived ? '（已归档）' : ''}<span>${counts.get(g.id) || 0} 条</span></button>`
+  ).join('') || '<p class="hint">暂无可用分组</p>';
+  const label = group ? group.name + (group.isArchived ? '（已归档）' : '') : '选择分组';
+  byId('editGroupBtn').hidden = !group;
+  strip.innerHTML = `<button onclick="openSheet('groupsModal')"><span>${escapeHtml(label)}</span>${icon('down')}</button>`;
+}
+
+function renderListBar(items) {
+  const showTabs = currentTab === 1 && !entryTagFilter && (!entryKindFilter || ['todo','note'].includes(entryKindFilter));
+  byId('quickTabs').hidden = !showTabs;
+  byId('entryCountLabel').hidden = mainSegment === 'settings' || showTabs;
+  byId('entryCountLabel').textContent = items.length + ' 条';
+  if (showTabs) {
+    byId('quickTabs').classList.toggle('large-counts', filterSource.length >= 100);
+    byId('quickTabs').innerHTML = [null, 'todo', 'note'].map(key => {
+      const n = key ? filterSource.filter(e => e.type === key).length : filterSource.length;
+      const active = key === entryKindFilter;
+      return `<button class="${active ? 'active' : ''}" data-action="quick-kind" data-value="${key || ''}" aria-pressed="${active}">
+        ${key ? TYPE_META[key].name : '全部'}<small>${n}</small></button>`;
+    }).join('');
+  }
+  const summary = [entryKindFilter && TYPE_META[entryKindFilter].name, entryTagFilter && '#' + entryTagFilter].filter(Boolean).join(' · ');
+  byId('activeFilters').hidden = !summary || showTabs;
+  byId('activeFilters').innerHTML = `<span>${escapeHtml(summary)}</span>${icon('cross')}`;
+  byId('filterBtn').classList.toggle('active', !!summary);
+  byId('listBar').classList.toggle('all-entries', currentTab === 0 && !summary);
+  const canWrite = currentTab < 2 || (selectedGroupId && destinationGroup() === selectedGroupId);
+  byId('createBar').hidden = currentTab === 1 || !canWrite;
+  byId('composeBtn').disabled = !canWrite;
+  updateSearchLayout();
+}
+
+function render(revealId = null) {
+  if (window.__incrementalRenderRaf) {
+    cancelAnimationFrame(window.__incrementalRenderRaf);
+    window.__incrementalRenderRaf = 0;
+  }
+  renderScopeHeaderSelect();
+  const projects = activeProjectsList();
+  const projectNameMap = new Map(projects.map(p => [p.id, p.name]));
+  const archived = new Set(projects.filter(p => p.isArchived).map(p => p.id));
+  const counts = new Map();
+  const entries = activeEntriesList();
+  for (const e of entries) counts.set(e.projectId, (counts.get(e.projectId) || 0) + 1);
+  renderGroupPicker(projects, counts);
+  let scopedEntries = entries.filter(e => {
+    if (currentTab >= 2) return e.projectId === selectedGroupId;
+    return !archived.has(e.projectId) && (currentTab === 0 || isTodoLike(e));
+  });
+
+  // Search text & #tag query parsing
+  const queryRaw = (document.getElementById('searchInput').value || '').trim();
+  if (queryRaw && !searchOpen) {
+    searchOpen = true;
+    syncModalOpenBridge();
+  }
+  let searchTag = null;
+  let searchText = queryRaw.toLowerCase();
+  if (queryRaw.startsWith('#') || queryRaw.startsWith('＃')) {
+    const parts = queryRaw.split(/\s+/);
+    searchTag = parts[0].slice(1).toLowerCase();
+    searchText = parts.slice(1).join(' ').toLowerCase();
+  }
+
+  if (searchTag) {
+    scopedEntries = scopedEntries.filter(e => (e.tags || []).some(t => String(t).toLowerCase().includes(searchTag)));
+  }
+  if (searchText) {
+    scopedEntries = scopedEntries.filter(e =>
+      (e.title || '').toLowerCase().includes(searchText) ||
+      (e.content || '').toLowerCase().includes(searchText) ||
+      (e.tags || []).some(t => String(t).toLowerCase().includes(searchText))
+    );
+  }
+
+  highlightedText = searchText;
+  highlightedTag = searchTag || '';
+  filterSource = scopedEntries;
+  const items = scopedEntries.filter(e => matchesFilters(e, entryKindFilter, entryTagFilter));
+
+  // Sort using macOS 4 Sort Modes (uses / by_level / recent / alpha) with unfinished-first priority
+  items.sort((a, b) => {
+    const doneA = a.isCompleted || a.is_completed ? 1 : 0;
+    const doneB = b.isCompleted || b.is_completed ? 1 : 0;
+    if (doneA !== doneB) return doneA - doneB;
+
+    const pinA = a.isPinned || a.is_pinned ? 1 : 0;
+    const pinB = b.isPinned || b.is_pinned ? 1 : 0;
+    if (pinA !== pinB) return pinB - pinA;
+
+    if (sortMode === 'uses') {
+      const uA = a.useCount || 0;
+      const uB = b.useCount || 0;
+      if (uA !== uB) return uB - uA;
+      return compareEntriesByRecencyThenTitle(a, b);
+    }
+    if (sortMode === 'by_level') {
+      const lA = usageTier(a.useCount || 0);
+      const lB = usageTier(b.useCount || 0);
+      if (lA !== lB) return lB - lA;
+      return compareEntriesByRecencyThenTitle(a, b);
+    }
+    if (sortMode === 'recent') {
+      return compareEntriesByRecencyThenTitle(a, b);
+    }
+    if (sortMode === 'alpha') {
+      const cmp = String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
+      if (cmp !== 0) return cmp;
+      return compareEntriesByRecencyThenTitle(a, b);
+    }
+    return 0;
+  });
+
+  renderListBar(items);
+  syncModalOpenBridge();
+
+  const listEl = document.getElementById('entryList');
+  const renderContextKey = JSON.stringify([currentTab, selectedGroupId, entryKindFilter, entryTagFilter, queryRaw, sortMode]);
+  const sameList = renderContextKey === lastRenderContextKey;
+  // Remember browsing positions only in memory. Search terms never enter the history.
+  if (!sameList && rememberingList) {
+    listPositions.delete(lastRenderContextKey);
+    listPositions.set(lastRenderContextKey, listEl.scrollTop);
+    if (listPositions.size > 24) listPositions.delete(listPositions.keys().next().value);
+  }
+  const savedScrollTop = sameList ? listEl.scrollTop : (listPositions.get(renderContextKey) || 0);
+  rememberingList = !queryRaw;
+  lastRenderContextKey = renderContextKey;
+
+  if (items.length === 0) {
+    const filtered = !!(queryRaw || entryKindFilter || entryTagFilter);
+    const emptyGroup = currentTab >= 2 && !selectedGroupId;
+    const title = filtered ? '没有匹配的词条' : currentTab === 1 ? '还没有速记' : emptyGroup ? '还没有分组' : '这里还没有词条';
+    const hint = currentTab === 1 ? '在上方写下第一条待办或便签。' : '按下方加号新建，或从剪贴板导入。';
+    const action = filtered ? '<button class="text-btn" onclick="entryKindFilter=entryTagFilter=null;closeLibrarySearch()">清除搜索和筛选</button>' :
+      emptyGroup ? '<button class="text-btn" data-action="new-group">新建分组</button>' :
+      `<span class="empty-state-sub">${byId('createBar').hidden && currentTab >= 2 ? '取消归档后可以添加词条。' : hint}</span>`;
+    listEl.innerHTML = `<div class="empty-state">${icon(filtered ? 'search' : currentTab === 1 ? 'note' : 'stack')}<span>${title}</span>${action}</div>`;
+    return;
+  }
+
+  const completedStart = currentTab === 1 ? items.findIndex(item => item.isCompleted) : -1;
+  // A search should also show matches inside a collapsed completed section.
+  const expanded = queryRaw ? searchCompletedExpanded : completedExpanded;
+  const totalLen = !expanded && completedStart >= 0 ? completedStart + 1 : items.length;
+  const renderItem = i => {
+    if (i !== completedStart) return buildEntryRowHtml(items[i], projectNameMap);
+    return `<button class="completed-toggle" data-action="toggle-completed" aria-expanded="${expanded}">
+      ${icon('down')}已完成 ${items.length - i}</button>` + (expanded ? buildEntryRowHtml(items[i], projectNameMap) : '');
+  };
+
+  const minSyncCount = savedScrollTop > 0
+    ? Math.min(totalLen, Math.max(80, Math.ceil(savedScrollTop / 50) + 35))
+    : Math.min(totalLen, 80);
+
+  let html = '';
+  for (let i = 0; i < minSyncCount; i++) {
+    html += renderItem(i);
+  }
+  listEl.innerHTML = html;
+  listEl.scrollTop = savedScrollTop;
+
+  // The sort order, pinned items and incremental rendering can all put a new row below the fold.
+  const revealIndex = revealId ? items.findIndex(item => item.id === revealId) : -1;
+  const revealInBatch = (from, end) => {
+    if (revealIndex < from || revealIndex >= end) return;
+    const row = listEl.querySelector('.just-created-row');
+    if (row) row.scrollIntoView({ block: 'center' });
+  };
+  revealInBatch(0, minSyncCount);
+
+  if (minSyncCount < totalLen) {
+    let cursor = minSyncCount;
+    const stepBatch = () => {
+      const end = Math.min(totalLen, cursor + 100);
+      let chunkHtml = '';
+      for (let i = cursor; i < end; i++) {
+        chunkHtml += renderItem(i);
+      }
+      listEl.insertAdjacentHTML('beforeend', chunkHtml);
+      revealInBatch(cursor, end);
+      cursor = end;
+      if (cursor < totalLen) {
+        window.__incrementalRenderRaf = requestAnimationFrame(stepBatch);
+      } else {
+        window.__incrementalRenderRaf = 0;
+      }
+    };
+    window.__incrementalRenderRaf = requestAnimationFrame(stepBatch);
+  }
+}
+
+let swipeState = null;
+
+function onRowTouchStart(ev, wrapEl) {
+  if (swipeState) onRowTouchCancel(swipeState.wrap);
+  if (!ev.touches || ev.touches.length !== 1) return;
+  const t = ev.touches[0];
+  const scrollingRecently = (Date.now() - lastListScrollTimeMs) < 110;
+  swipeState = {
+    wrap: wrapEl,
+    row: wrapEl.querySelector('.entry-row'),
+    bg: wrapEl.querySelector('.swipe-bg'),
+    hint: wrapEl.querySelector('.swipe-hint-text'),
+    id: wrapEl.getAttribute('data-entry-id'),
+    startX: t.clientX,
+    startY: t.clientY,
+    dx: 0,
+    crossedThreshold: false,
+    locked: scrollingRecently ? 'y' : null
+  };
+  if (swipeState.row && !scrollingRecently) {
+    swipeState.row.style.transition = 'none';
+  }
+}
+
+function onRowTouchMove(ev, wrapEl) {
+  if (!swipeState || swipeState.wrap !== wrapEl) return;
+  if (!ev.touches || ev.touches.length !== 1) return onRowTouchCancel(wrapEl);
+  if (swipeState.locked === 'y') return;
+  const t = ev.touches[0];
+  const dx = t.clientX - swipeState.startX;
+  const dy = t.clientY - swipeState.startY;
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+
+  if (!swipeState.locked) {
+    // Prioritize vertical scrolling whenever vertical movement is noticeable
+    if (absY >= 9 && absY >= absX * 0.78) {
+      swipeState.locked = 'y';
+      if (swipeState.row) swipeState.row.style.transition = '';
+      return;
+    }
+    // Lock horizontal only when horizontal movement is deliberate and angle is shallow (< ~28 deg)
+    if (absX >= 14 && absX > absY * 1.85) {
+      swipeState.locked = 'x';
+    } else {
+      return;
+    }
+  }
+
+  if (swipeState.locked !== 'x') return;
+  if (absY > 24 && absY >= absX * 0.78) return onRowTouchCancel(wrapEl);
+  if (ev.cancelable) ev.preventDefault();
+
+  // Apply 12px deadzone after lock and smooth resistance past 72px
+  if (dx > 0 && swipeState.canComplete === undefined) {
+    const entry = store.entries.find(e => e.id === swipeState.id);
+    swipeState.canComplete = entry?.type === 'todo';
+    swipeState.completionLabel = entry?.isCompleted ? '恢复' : '完成';
+  }
+  if (dx > 0 && !swipeState.canComplete) {
+    swipeState.dx = 0;
+    if (swipeState.bg) swipeState.bg.className = 'swipe-bg';
+    if (swipeState.row) swipeState.row.style.transform = '';
+    return;
+  }
+  const signedDeadzone = dx > 0 ? Math.max(0, dx - 12) : Math.min(0, dx + 12);
+  let dampedDx = signedDeadzone;
+  if (Math.abs(signedDeadzone) > 72) {
+    const extra = Math.abs(signedDeadzone) - 72;
+    const sign = signedDeadzone > 0 ? 1 : -1;
+    dampedDx = sign * (72 + extra * 0.35);
+  }
+  swipeState.dx = Math.max(-112, Math.min(100, Math.round(dampedDx)));
+
+  const nowPastThreshold = Math.abs(swipeState.dx) >= 68;
+  if (nowPastThreshold && !swipeState.crossedThreshold) {
+    swipeState.crossedThreshold = true;
+    triggerHaptic(8);
+  } else if (!nowPastThreshold && swipeState.crossedThreshold) {
+    swipeState.crossedThreshold = false;
+  }
+
+  if (swipeState.row) {
+    swipeState.row.style.transform = `translateX(${swipeState.dx}px)`;
+  }
+  if (swipeState.bg && swipeState.hint) {
+    if (swipeState.dx < -14) {
+      swipeState.bg.className = 'swipe-bg swiping-left';
+      swipeState.hint.textContent = swipeState.dx <= -68 ? '松手删除' : '删除';
+    } else if (swipeState.dx > 14) {
+      swipeState.bg.className = 'swipe-bg swiping-right';
+      swipeState.hint.textContent = (swipeState.dx >= 68 ? '松手' : '') + swipeState.completionLabel;
+    } else {
+      swipeState.bg.className = 'swipe-bg';
+    }
+  }
+}
+
+function onRowTouchCancel(wrapEl) {
+  if (!swipeState || swipeState.wrap !== wrapEl) return;
+  if (swipeState.row) {
+    swipeState.row.style.transition = '';
+    swipeState.row.style.transform = '';
+  }
+  if (swipeState.bg) swipeState.bg.className = 'swipe-bg';
+  swipeState = null;
+}
+
+function onRowTouchEnd(ev, wrapEl) {
+  if (!swipeState || swipeState.wrap !== wrapEl) return;
+  if (ev.touches?.length || wrapEl.isConnected === false) return onRowTouchCancel(wrapEl);
+  const st = swipeState;
+  swipeState = null;
+  if (st.row) st.row.style.transition = '';
+  if (st.locked === 'x' && Math.abs(st.dx) > 8) {
+    window.__suppressNextRowTap = true;
+    setTimeout(() => { window.__suppressNextRowTap = false; }, 260);
+  }
+  if (st.locked === 'x' && st.dx <= -68) {
+    softDeleteEntryWithUndo(st.id);
+    return;
+  }
+  if (st.locked === 'x' && st.canComplete && st.dx >= 68) {
+    if (st.row) st.row.style.transform = '';
+    if (st.bg) st.bg.className = 'swipe-bg';
+    toggleTodoDone(st.id);
+    return;
+  }
+  if (st.row) st.row.style.transform = '';
+  if (st.bg) st.bg.className = 'swipe-bg';
+}
+
+function softDeleteEntryWithUndo(entryId) {
+  const item = (store.entries || []).find(e => e.id === entryId);
+  if (!item) return;
+  const now = nextUpdatedAt(item);
+  item.deletedAt = now;
+  item.updatedAt = now;
+  pendingAllowMassDelete = true; // explicit user action: the mass-delete breaker must not revert it
+  lastDeletedEntryId = item.id;
+  triggerHaptic(12);
+  persistStore(true);
+  render();
+  showBanner('已删除：' + item.title, true);
+}
+
+function undoLastDeletedEntry() {
+  if (!lastDeletedEntryId) return;
+  const item = (store.entries || []).find(e => e.id === lastDeletedEntryId);
+  lastDeletedEntryId = null;
+  dismissBanner();
+  if (!item) return;
+  item.deletedAt = null;
+  item.updatedAt = nextUpdatedAt(item);
+  persistStore(true);
+  render();
+  showToast('已撤销删除：' + item.title);
+}
+
+function patchEntryRowInPlace(entryId) {
+  const item = (store.entries || []).find(e => e.id === entryId);
+  if (!item) return;
+  const listEl = document.getElementById('entryList');
+  if (!listEl) return;
+  const wraps = listEl.querySelectorAll('.entry-swipe-wrap');
+  let wrap = null;
+  for (let i = 0; i < wraps.length; i++) {
+    if (wraps[i].getAttribute('data-entry-id') === entryId) {
+      wrap = wraps[i];
+      break;
+    }
+  }
+  if (!wrap) return;
+
+  const meta = wrap.querySelector('.entry-meta');
+  if (meta) meta.innerHTML = entryMeta(item, projectNameById(item.projectId));
+
+  const copyBtn = wrap.querySelector('[data-action="copy-entry"]');
+  if (copyBtn) {
+    const isCopied = lastCopiedEntryId === entryId;
+    copyBtn.classList.toggle('copied', isCopied);
+    copyBtn.innerHTML = isCopied ? COPY_ICON_COPIED_SVG : COPY_ICON_DEFAULT_SVG;
+  }
+}
+
+// List membership is broader than the right-swipe gesture and bulk todo cleanup.
+function isTodoLike(entry) {
+  return !!entry && (entry.projectId === BUILTIN_INBOX_ID || entry.type === 'todo' || entry.type === 'note');
+}
+
+function toggleTodoDone(entryId) {
+  const item = (store.entries || []).find(e => e.id === entryId);
+  if (!item || item.deletedAt) return;
+  item.isCompleted = !item.isCompleted;
+  item.updatedAt = nextUpdatedAt(item);
+  triggerHaptic(10);
+  persistStore(true);
+  render();
+  showToast(item.isCompleted ? '已标记完成' : '已恢复未完成');
+}
+
+function writeSystemClipboard(label, text, onSuccess, onFailure = () => showToast('复制失败，请检查剪贴板权限或内容长度')) {
+  let copied = false;
+  try {
+    if (window.AndroidBridge?.copyText) {
+      copied = AndroidBridge.copyText(label || 'PromptPanel', text) !== false;
+    } else if (navigator.clipboard?.writeText) {
+      return navigator.clipboard.writeText(text).then(onSuccess, onFailure);
+    }
+  } catch (_) { return onFailure(); }
+  return copied ? onSuccess() : onFailure();
+}
+
+function readSystemClipboard() {
+  if (window.AndroidBridge && AndroidBridge.readClipboardText) {
+    return AndroidBridge.readClipboardText() || '';
+  }
+  return '';
+}
+
+function copyEntry(entryId, draft) {
+  const item = (store.entries || []).find(e => e.id === entryId);
+  if (!item) return;
+  const text = draft || item;
+  if (!String(text.content || '').trim()) return showToast('正文为空，无法复制');
+  return writeSystemClipboard(text.title, text.content, () => confirmEntryCopy(entryId, text.title));
+}
+
+function confirmEntryCopy(entryId, title) {
+  showToast('已复制：' + title);
+  const item = store.entries.find(e => e.id === entryId && !e.deletedAt);
+  if (!item) return;
+  item.useCount = (item.useCount || 0) + 1;
+  item.lastUsedAt = new Date().toISOString();
+  const previous = lastCopiedEntryId;
+  lastCopiedEntryId = entryId;
+  if (previous && previous !== entryId) patchEntryRowInPlace(previous);
+  triggerHaptic(10);
+  persistStore(true, false, true);
+  const modalCopyBtn = document.getElementById('modalCopyBtn');
+  if (modalCopyBtn && editingEntryId === entryId) {
+    modalCopyBtn.textContent = '已复制';
+  }
+  patchEntryRowInPlace(entryId);
+  clearTimeout(window.__copyFeedbackTimer);
+  window.__copyFeedbackTimer = setTimeout(() => {
+    lastCopiedEntryId = null;
+    document.querySelectorAll('.row-copy-btn.copied').forEach(btn => {
+      btn.classList.remove('copied');
+      btn.innerHTML = COPY_ICON_DEFAULT_SVG;
+    });
+    if (modalCopyBtn) {
+      modalCopyBtn.textContent = '复制';
+    }
+  }, 1200);
+}
+
+function copyEditingEntry() {
+  if (!editingEntryId) return;
+  return copyEntry(editingEntryId, readEditorFields());
+}
+
+function shareEntry(entryId, draft) {
+  const item = draft || (store.entries || []).find(e => e.id === entryId);
+  if (!item) return;
+  const text = String(item.content || '');
+  if (!text.trim()) {
+    showToast('正文内容为空，无法分享');
+    return;
+  }
+  if (window.AndroidBridge && AndroidBridge.shareText) {
+    AndroidBridge.shareText(item.title || 'PromptPanel', text);
+  } else if (navigator.share) {
+    navigator.share({ title: item.title || 'PromptPanel', text }).catch(error => {
+      if (error.name !== 'AbortError') showToast('暂时无法分享，请复制正文');
+    });
+  } else {
+    return writeSystemClipboard(item.title, text, () => showToast('当前环境不支持系统分享，已复制到剪贴板'));
+  }
+}
+
+function shareEditingEntry() {
+  if (!editingEntryId) return;
+  shareEntry(editingEntryId, readEditorFields());
+}
