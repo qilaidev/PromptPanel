@@ -950,6 +950,38 @@ test('multiple words and a trailing full-width tag search across fields in the l
   assert.equal(find(app, 'a').content, body);
 });
 
+test('Chinese and numeric terms search the original body, including offsets after expanding letters', () => {
+  const body = 'İ'.repeat(1500) + '🍎 联调 2048 TestCase';
+  const app = boot({ saved: library([entry('a', { title: '方案', content: body, tags: ['开发组'] })]) });
+  app.run('switchTab(0); const lower = String.prototype.toLowerCase; let longFolds = 0; ' +
+    'String.prototype.toLowerCase = function () { if (this.length > 1000) longFolds++; return lower.call(this) }');
+  app.byId('searchInput').value = app.byId('refSearchInput').value = '方案 2048 联调 ＃开发';
+  app.run('render(); renderReferenceWindow()');
+  for (const id of ['entryList', 'refEntryList']) assert.match(app.byId(id).innerHTML, /<mark>2048<\/mark>/);
+  assert.equal(app.run("matchesEntryQuery(store.entries[0], parseEntryQuery('缺少的字'))"), false);
+  assert.equal(app.run('longFolds'), 0);
+  assert.equal(app.run("matchesEntryQuery(store.entries[0], parseEntryQuery('Testcase 联调'))"), true);
+  assert.equal(app.run("matchesEntryQuery(store.entries[0], parseEntryQuery('i\\u0307 联调'))"), true);
+  assert.equal(app.run("matchesEntryQuery(store.entries[0], parseEntryQuery('Testcase 4096'))"), false);
+  assert.equal(find(app, 'a').content, body);
+});
+
+test('simple English body searches avoid long copies and keep Unicode lowercase semantics', () => {
+  const app = boot();
+  app.run("const longBody = '多行资料 abcd '.repeat(400) + 'APIv2 Sample';" +
+    'const originalLower = String.prototype.toLowerCase; let copies = 0; ' +
+    'String.prototype.toLowerCase = function () { if (this.length > 1000) copies++; return originalLower.call(this) }');
+  assert.equal(app.run("matchesEntryQuery({content: longBody}, parseEntryQuery('apiV2 SAMPLE 资料'))"), true);
+  assert.equal(app.run("matchesEntryQuery({content: longBody}, parseEntryQuery('unknown'))"), false);
+  assert.equal(app.run('copies'), 0);
+  for (const text of ['Kernel', 'TİTLE', 'ſample', 'Île', 'e\u0301', 'A.b', 'ab', '🧪'+ 'x'.repeat(80)]) {
+    for (const word of ['kernel', 'ti', 'title', 'sample', 'île', 'é', 'a.b', '[ab]', 'x'.repeat(70)]) {
+      const actual = app.run('matchesEntryQuery({content:' + JSON.stringify(text) + '}, parseEntryQuery(' + JSON.stringify(word) + '))');
+      assert.equal(actual, text.toLowerCase().includes(word), text + ' / ' + word);
+    }
+  }
+});
+
 test('excerpt bounds avoid splitting surrogate pairs and still show the matching text', () => {
   const app = boot();
   const summary = app.run("entrySnippet('条'.repeat(239) + '🎯后文', '标题', '')");

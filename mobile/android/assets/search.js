@@ -1,3 +1,6 @@
+// These characters are unchanged by lowercasing, including in mixed-script bodies.
+const literalTerm = /^[0-9\u3400-\u9fff]+$/;
+
 // Library and reference results use the same terms and show the original spelling.
 function parseEntryQuery(raw) {
   const terms = new Set();
@@ -6,19 +9,37 @@ function parseEntryQuery(raw) {
     if (!tag && word.length > 1 && /^[#＃]/.test(word)) tag = word.slice(1);
     else if (word) terms.add(word);
   }
-  return { terms: [...terms], tag };
+  // Check cheap literal terms first. Keep the original order for excerpts.
+  const literal = [], folded = [];
+  for (const term of terms) {
+    if (literalTerm.test(term)) literal.push(term);
+    // Compile only short alphanumeric literals. Punctuation is always plain text.
+    else folded.push({ term, ascii: /^[a-z0-9]{1,64}$/.test(term) ? new RegExp(term, 'i') : null });
+  }
+  return { terms: [...terms], tag, literal, folded };
 }
 
 function matchesEntryQuery(item, query) {
   if (!query.tag && !query.terms.length) return true;
   const tags = item.tags || [];
   if (query.tag && !tags.some(t => String(t).toLowerCase().includes(query.tag))) return false;
+  for (const term of query.literal) {
+    if ((item.title || '').includes(term) || tags.some(t => String(t).includes(term))) continue;
+    if (!(item.content || '').includes(term)) return false;
+  }
+  if (!query.folded.length) return true;
   const title = (item.title || '').toLowerCase();
   // Avoid copying a long body when the title and tags already cover every word.
+  const content = item.content || '';
   let body;
-  for (const term of query.terms) {
+  for (const { term, ascii } of query.folded) {
     if (title.includes(term) || tags.some(t => String(t).toLowerCase().includes(term))) continue;
-    if (body === undefined) body = (item.content || '').toLowerCase();
+    if (body === undefined && ascii) {
+      if (ascii.test(content)) continue;
+      // İ and K can lowercase to ASCII letters that /i alone misses.
+      if (!/[İK]/.test(content)) return false;
+    }
+    if (body === undefined) body = content.toLowerCase();
     if (!body.includes(term)) return false;
   }
   return true;
@@ -40,7 +61,7 @@ function autoEntryTitle(content) {
 // before slicing, including when the next character is an emoji.
 function matchRange(text, query) {
   if (!query) return null;
-  const folded = text.toLowerCase();
+  const folded = literalTerm.test(query) ? text : text.toLowerCase();
   const hit = folded.indexOf(query);
   if (hit < 0) return null;
   if (folded.length === text.length) return [hit, hit + query.length];
