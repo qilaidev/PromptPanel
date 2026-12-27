@@ -77,8 +77,7 @@ let completedExpanded = true;
 let searchCompletedExpanded = true;
 let filterDraft = null;
 let filterSource = [];
-let highlightedText = '';
-let highlightedTag = '';
+let currentQuery = parseEntryQuery('');
 const lastGroup = {};
 const listPositions = new Map();
 let rememberingList = false;
@@ -193,6 +192,8 @@ function onChangeCurrentScope(projId) {
 function updateSearchLayout() {
   const searching = mainSegment === 'library' && searchOpen;
   byId('librarySearch').hidden = !searching;
+  const scope = ['全部', '速记', '本分类', '本项目'][currentTab];
+  byId('searchInput').placeholder = '搜索' + scope + '或 #标签';
   byId('openSearch').setAttribute('aria-expanded', String(searching));
   byId('mobileQuickJotWrap').hidden = currentTab !== 1 || searching;
   document.documentElement.classList.toggle('searching', searching);
@@ -211,9 +212,10 @@ function closeLibrarySearch() {
   clearSearch();
   updateSearchLayout();
   if (currentTab === 1) resizeJot();
+  byId('openSearch').focus({ preventScroll: true });
 }
 
-function onSearchInput() {
+function onSearchInput(event) {
   searchCompletedExpanded = true;
   if (byId('searchInput').value) searchOpen = true;
   updateSearchLayout();
@@ -221,6 +223,7 @@ function onSearchInput() {
   const val = byId('searchInput').value;
   byId('clearSearchBtn').style.display = val ? 'inline-flex' : 'none';
   clearTimeout(window.__searchDebounceTimer);
+  if (event && event.isComposing) return;
   if (val) window.__searchDebounceTimer = setTimeout(render, 80);
   else render();
 }
@@ -230,8 +233,9 @@ function clearSearch() {
   onSearchInput();
 }
 
-function onRefSearchInput() {
+function onRefSearchInput(event) {
   clearTimeout(window.__refSearchDebounceTimer);
+  if (event && event.isComposing) return;
   window.__refSearchDebounceTimer = setTimeout(renderReferenceWindow, 80);
 }
 
@@ -386,8 +390,12 @@ function selectGroup(id) {
   render();
 }
 
+function libraryKind(item) {
+  return Object.prototype.hasOwnProperty.call(TYPE_META, item.type) ? item.type : 'prompt';
+}
+
 function matchesFilters(e, kind, tag) {
-  return (!kind || (e.type || 'prompt') === kind) &&
+  return (!kind || libraryKind(e) === kind) &&
     (!tag || e.tags.some(t => String(t).toLowerCase() === tag.toLowerCase()));
 }
 
@@ -395,36 +403,77 @@ function openFilterSheet() {
   clearTimeout(window.__searchDebounceTimer);
   render();
   filterDraft = { kind: entryKindFilter, tag: entryTagFilter };
+  byId('tagQuery').value = '';
   renderFilterChoices();
   openSheet('filterModal');
 }
 
-function renderFilterChoices() {
+// Each group shows the number of results if just that selection changes.
+function filterCounts(items, selection) {
   const kinds = new Map();
   const tags = new Map();
-  let count = 0;
-  for (const item of filterSource) {
-    if (matchesFilters(item, filterDraft.kind, filterDraft.tag)) count++;
-    const key = TYPE_META[item.type] ? item.type : 'prompt';
-    kinds.set(key, (kinds.get(key) || 0) + 1);
-    for (const tag of new Set(item.tags)) tags.set(tag, (tags.get(tag) || 0) + 1);
+  const selectedTag = (selection.tag || '').toLowerCase();
+  let count = 0, allKinds = 0, allTags = 0;
+  for (const item of items) {
+    const kind = libraryKind(item);
+    const matchesKind = !selection.kind || kind === selection.kind;
+    const seen = new Set();
+    if (matchesKind) allTags++;
+    for (const tag of item.tags) {
+      const key = String(tag).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!tags.has(key)) tags.set(key, [key === selectedTag ? selection.tag : tag, 0]);
+      if (matchesKind) tags.get(key)[1]++;
+    }
+    const matchesTag = !selectedTag || seen.has(selectedTag);
+    kinds.set(kind, (kinds.get(kind) || 0) + Number(matchesTag));
+    if (matchesTag) allKinds++;
+    if (matchesTag && matchesKind) count++;
   }
-  if (filterDraft.kind && !kinds.has(filterDraft.kind)) kinds.set(filterDraft.kind, 0);
-  if (filterDraft.tag && !tags.has(filterDraft.tag)) tags.set(filterDraft.tag, 0);
-  function choices(key, options) {
+  if (selection.kind && !kinds.has(selection.kind)) kinds.set(selection.kind, 0);
+  if (selectedTag && !tags.has(selectedTag)) tags.set(selectedTag, [selection.tag, 0]);
+  return { kinds: [...kinds], tags: [...tags.values()].sort((a, b) => b[1] - a[1]), allKinds, allTags, count };
+}
+
+function renderFilterChoices() {
+  const { kinds, tags, allKinds, allTags, count } = filterCounts(filterSource, filterDraft);
+  function choices(key, options, total) {
     const choice = (value, name, n) => {
       const active = value === filterDraft[key];
       return `<button class="${active ? 'active' : ''}" aria-pressed="${active}"
-        data-action="filter-${key}" data-value="${escapeHtml(value)}">${escapeHtml(name)} <small>${n}</small></button>`;
+        data-action="filter-${key}" data-value="${escapeHtml(value)}"><span>${escapeHtml(name)}</span><small>${n}</small></button>`;
     };
-    return `<div class="choices">${choice(null, '全部', filterSource.length)}${options.map(([value, n]) =>
-      choice(value, key === 'kind' ? TYPE_META[value].name : '#' + value, n)).join('')}</div>`;
+    return choice(null, '全部', total) + options.map(([value, n]) =>
+      choice(value, key === 'kind' ? TYPE_META[value].name : '#' + value, n)).join('');
   }
   const top = byId('facetStrip').scrollTop;
-  byId('facetStrip').innerHTML = '<h3>词条类型</h3>' + choices('kind', [...kinds]) +
-    (tags.size ? '<h3>标签</h3>' + choices('tag', [...tags].sort((a, b) => b[1] - a[1])) : '');
+  const focused = document.activeElement;
+  byId('kindChoices').innerHTML = choices('kind', kinds, allKinds);
+  byId('tagFacet').hidden = !tags.length;
+  byId('tagLookup').hidden = tags.length < 12;
+  byId('tagChoices').innerHTML = choices('tag', tags, allTags);
+  filterTagChoices();
   byId('facetStrip').scrollTop = top;
+  if (focused && focused.dataset && /^filter-(kind|tag)$/.test(focused.dataset.action)) {
+    const replacement = [...byId('facetStrip').querySelectorAll('button')].find(el =>
+      el.dataset.action === focused.dataset.action && el.dataset.value === focused.dataset.value);
+    if (replacement) replacement.focus({ preventScroll: true });
+  }
   byId('applyFilters').textContent = `查看 ${count} 条结果`;
+}
+
+function filterTagChoices() {
+  const query = byId('tagQuery').value.trim().replace(/^[#＃]/, '').toLowerCase();
+  let found = false;
+  for (const button of byId('tagChoices').querySelectorAll('button')) {
+    const tag = button.dataset.value;
+    const matches = tag.toLowerCase().includes(query);
+    // Always keep the current filter and its reset button in reach.
+    button.hidden = !!tag && !matches && !button.classList.contains('active');
+    if (matches) found = true;
+  }
+  byId('noMatchingTag').hidden = !query || found;
 }
 
 function applyFilters() {
@@ -467,19 +516,11 @@ function renderScopeHeaderSelect() {
 const COPY_ICON_DEFAULT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const COPY_ICON_COPIED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
-function highlight(value, query = highlightedText) {
-  const text = String(value || '');
-  const index = query ? text.toLowerCase().indexOf(query) : -1;
-  if (index < 0) return escapeHtml(text);
-  const end = index + query.length;
-  return escapeHtml(text.slice(0, index)) + '<mark>' + escapeHtml(text.slice(index, end)) + '</mark>' + escapeHtml(text.slice(end));
-}
-
 function entryMeta(item, projectName) {
   const tags = item.tags.slice(0, 2).map((tag, i) => i
     ? `<span class="extra-tag">  #${escapeHtml(tag)}</span>`
     : '#' + escapeHtml(tag)).join('');
-  const type = TYPE_META[item.type] || TYPE_META.prompt;
+  const type = TYPE_META[libraryKind(item)];
   const date = formatRelativeTime(item.lastUsedAt || item.createdAt);
   const usage = currentTab === 1 ? date : (item.useCount ? item.useCount + ' 次' : '未使用');
   const context = currentTab === 0 ? projectName : currentTab === 1 ? '' : type.name;
@@ -488,38 +529,18 @@ function entryMeta(item, projectName) {
     (tags ? `<span class="tags">${tags}</span>` : '');
 }
 
-function nearMatch(text, query, lead) {
-  const hit = query ? text.toLowerCase().indexOf(query) : -1;
-  return hit > lead ? '…' + text.slice(hit - 5) : text;
-}
-
-// Skip an auto-title in the preview only. Copy and edit still use the full text.
-function entrySnippet(content, title, query) {
-  const raw = String(content || '').trim();
-  const firstLine = raw.split('\n', 1)[0];
-  const tail = firstLine.trim() === title.trim() ? raw.slice(firstLine.length) : raw;
-  const text = tail.replace(/\s+/g, ' ').trim();
-  if (!query && title.length === 28 && firstLine.startsWith(title) && text.startsWith(title)) {
-    return '…' + text.slice(title.length, title.length + 240);
-  }
-  return nearMatch(text, query, 8).slice(0, 240);
-}
-
 function buildEntryRowHtml(item, projectNameMap) {
   const id = escapeHtml(item.id);
   const done = !!item.isCompleted;
   const copied = lastCopiedEntryId === item.id;
-  const type = TYPE_META[item.type] || TYPE_META.prompt;
-  const title = item.title || String(item.content).split('\n')[0];
-  const preview = entrySnippet(item.content, title, highlightedText);
+  const type = TYPE_META[libraryKind(item)];
+  const display = entryPresentation(item, currentQuery);
+  const title = excerpt(display.title, 0, 120);
   const group = projectNameMap.get(item.projectId);
-  const tag = (highlightedTag || highlightedText) && item.tags.find(t => String(t).toLowerCase().includes(highlightedTag || highlightedText));
-  const showTag = tag && (highlightedTag || !preview.toLowerCase().includes(highlightedText));
-  const context = !highlightedText && !highlightedTag && currentTab === 0 && item.projectId !== BUILTIN_INBOX_ID ? group : '';
-  const showMatch = !!highlightedTag || (highlightedText && !title.toLowerCase().includes(highlightedText));
-  const summary = (showTag ? `<span class="snippet-tag">#${highlight(tag, highlightedTag || highlightedText)}</span>` :
-    context && preview ? `<span class="snippet-group">${escapeHtml(context)}</span>` : '') +
-    (preview ? `<span class="entry-preview">${highlight(preview)}</span>` : '');
+  const context = !currentQuery.terms.length && !currentQuery.tag && currentTab === 0 && item.projectId !== BUILTIN_INBOX_ID ? group : '';
+  const summary = (display.tag ? `<span class="snippet-tag">${display.tag}</span>` :
+    context && display.preview ? `<span class="snippet-group">${escapeHtml(context)}</span>` : '') +
+    (display.preview ? `<span class="entry-preview">${display.preview}</span>` : '');
   const leading = item.type === 'todo' || done
     ? `<button class="todo-check-btn ${done ? 'done' : ''}" data-action="toggle-todo" data-entry-id="${id}"
         aria-pressed="${done}" aria-label="${done ? '恢复未完成' : '标记完成'} ${escapeHtml(title)}">
@@ -532,10 +553,10 @@ function buildEntryRowHtml(item, projectNameMap) {
         ${leading}
         <button class="entry-main" data-action="open-editor" data-entry-id="${id}">
           <span class="entry-heading">
-            <span class="entry-title ${done ? 'done' : ''}">${highlight(nearMatch(title, highlightedText, 11))}</span>
+            <span class="entry-title ${done ? 'done' : ''}">${display.heading}</span>
             ${item.isPinned ? `<span class="row-pin" aria-label="已置顶">${icon('pin')}</span>` : ''}
           </span>
-          ${summary ? `<span class="entry-summary${showMatch ? ' match' : ''}${done ? ' done' : ''}">${summary}</span>` : ''}
+          ${summary ? `<span class="entry-summary${display.match ? ' match' : ''}${done ? ' done' : ''}">${summary}</span>` : ''}
           <span class="entry-meta">${entryMeta(item, group)}</span>
         </button>
         <button class="row-copy-btn ${copied ? 'copied' : ''}" data-action="copy-entry" data-entry-id="${id}" aria-label="复制 ${escapeHtml(title)}">
@@ -575,7 +596,11 @@ function renderGroupPicker(projects, counts) {
 function renderListBar(items) {
   const showTabs = currentTab === 1 && !entryTagFilter && (!entryKindFilter || ['todo','note'].includes(entryKindFilter));
   byId('quickTabs').hidden = !showTabs;
-  byId('entryCountLabel').hidden = mainSegment === 'settings' || showTabs;
+  // Small screens hide per-tab counts. Keep the total visible there.
+  byId('entryCountLabel').hidden = mainSegment === 'settings';
+  byId('entryCountLabel').classList.toggle('tab-counts', showTabs);
+  byId('entryCountLabel').classList.toggle('large-counts', showTabs && filterSource.length >= 100);
+  byId('searchResultCount').textContent = items.length + ' 条';
   byId('entryCountLabel').textContent = items.length + ' 条';
   if (showTabs) {
     byId('quickTabs').classList.toggle('large-counts', filterSource.length >= 100);
@@ -588,6 +613,7 @@ function renderListBar(items) {
   }
   const summary = [entryKindFilter && TYPE_META[entryKindFilter].name, entryTagFilter && '#' + entryTagFilter].filter(Boolean).join(' · ');
   byId('activeFilters').hidden = !summary || showTabs;
+  byId('activeFilters').setAttribute('aria-label', '清除筛选 ' + summary);
   byId('activeFilters').innerHTML = `<span>${escapeHtml(summary)}</span>${icon('cross')}`;
   byId('filterBtn').classList.toggle('active', !!summary);
   byId('listBar').classList.toggle('all-entries', currentTab === 0 && !summary);
@@ -621,27 +647,8 @@ function render(revealId = null) {
     searchOpen = true;
     syncModalOpenBridge();
   }
-  let searchTag = null;
-  let searchText = queryRaw.toLowerCase();
-  if (queryRaw.startsWith('#') || queryRaw.startsWith('＃')) {
-    const parts = queryRaw.split(/\s+/);
-    searchTag = parts[0].slice(1).toLowerCase();
-    searchText = parts.slice(1).join(' ').toLowerCase();
-  }
-
-  if (searchTag) {
-    scopedEntries = scopedEntries.filter(e => (e.tags || []).some(t => String(t).toLowerCase().includes(searchTag)));
-  }
-  if (searchText) {
-    scopedEntries = scopedEntries.filter(e =>
-      (e.title || '').toLowerCase().includes(searchText) ||
-      (e.content || '').toLowerCase().includes(searchText) ||
-      (e.tags || []).some(t => String(t).toLowerCase().includes(searchText))
-    );
-  }
-
-  highlightedText = searchText;
-  highlightedTag = searchTag || '';
+  currentQuery = parseEntryQuery(queryRaw);
+  if (queryRaw) scopedEntries = scopedEntries.filter(e => matchesEntryQuery(e, currentQuery));
   filterSource = scopedEntries;
   const items = scopedEntries.filter(e => matchesFilters(e, entryKindFilter, entryTagFilter));
 
@@ -699,7 +706,12 @@ function render(revealId = null) {
     const emptyGroup = currentTab >= 2 && !selectedGroupId;
     const title = filtered ? '没有匹配的词条' : currentTab === 1 ? '还没有速记' : emptyGroup ? '还没有分组' : '这里还没有词条';
     const hint = currentTab === 1 ? '在上方写下第一条待办或便签。' : '按下方加号新建，或从剪贴板导入。';
-    const action = filtered ? '<button class="text-btn" onclick="entryKindFilter=entryTagFilter=null;closeLibrarySearch()">清除搜索和筛选</button>' :
+    const hasFilters = entryTagFilter || entryKindFilter;
+    const actions = [];
+    if (queryRaw && currentTab !== 0) actions.push('<button class="btn-primary" onclick="switchTab(0)">在全部内容中搜索</button>');
+    if (hasFilters) actions.push('<button class="text-btn" onclick="resetFilters()">清除筛选</button>');
+    else if (queryRaw) actions.push('<button class="text-btn" onclick="clearSearch();byId(\'searchInput\').focus()">清除搜索</button>');
+    const action = filtered ? `<div class="empty-state-actions">${actions.join('')}</div>` :
       emptyGroup ? '<button class="text-btn" data-action="new-group">新建分组</button>' :
       `<span class="empty-state-sub">${byId('createBar').hidden && currentTab >= 2 ? '取消归档后可以添加词条。' : hint}</span>`;
     listEl.innerHTML = `<div class="empty-state">${icon(filtered ? 'search' : currentTab === 1 ? 'note' : 'stack')}<span>${title}</span>${action}</div>`;

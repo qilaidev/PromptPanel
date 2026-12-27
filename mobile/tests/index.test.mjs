@@ -929,3 +929,187 @@ test('a missing editor destination cannot silently redirect a draft into the inb
   assert.equal(restarted.run('store.entries[0].projectId'), project.id);
   assert.equal(restarted.run('store.entries[0].content'), '草稿还在');
 });
+test('multiple words and a trailing full-width tag search across fields in the library and references', () => {
+  const body = '开头'.repeat(140) + '还原 <script> 结尾';
+  const app = boot({ saved: library([
+    entry('a', {title: '修复 One', content: body, tags: ['API']}),
+    entry('b', {title: '修复 One', content: body, tags: ['other']}),
+    entry('c', {title: '另一个', content: body, tags: ['API']})
+  ]) });
+  app.run("switchTab(0); setListDensity('compact')");
+  app.byId('searchInput').value = app.byId('refSearchInput').value = ' ONE  还原  ＃api ';
+  app.run('render(); renderReferenceWindow()');
+  for (const id of ['entryList', 'refEntryList']) {
+    const html = app.byId(id).innerHTML;
+    assert.match(html, /<mark>One<\/mark>/);
+    assert.match(html, /<mark>还原<\/mark> &lt;script&gt;/);
+    assert.match(html, /#<mark>API<\/mark>/);
+    assert.doesNotMatch(html, /<script>|data-entry-id="[bc]"/);
+  }
+  assert.equal(app.byId('searchResultCount').textContent, '1 条');
+  assert.equal(find(app, 'a').content, body);
+});
+
+test('excerpt bounds avoid splitting surrogate pairs and still show the matching text', () => {
+  const app = boot();
+  const summary = app.run("entrySnippet('条'.repeat(239) + '🎯后文', '标题', '')");
+  assert.equal(summary, '条'.repeat(239));
+  const result = app.run("entrySnippet('长'.repeat(440) + '🌱1234答复', '标题', '答复')");
+  assert.equal(result, '…🌱1234答复');
+  assert.equal(app.run("nearMatch('长'.repeat(600), '', 8).length"), 240);
+  assert.equal(app.run("matchesEntryQuery({title: 'C# 示例'}, parseEntryQuery('c#'))"), true);
+});
+
+test('facet totals reflect the other choice and case variants count once per entry', () => {
+  const app = boot({ saved: library([
+    entry('a', {type: 'todo', tags: ['API', 'Api', '交付']}),
+    entry('b', {type: 'todo', tags: ['交付']}),
+    entry('c', {type: 'note', tags: ['api']}),
+    entry('d', {type: 'code', tags: ['Web']})
+  ]) });
+  app.run("switchTab(0); openFilterSheet(); filterDraft = { kind:'todo',tag:'api' };renderFilterChoices()");
+  const counts = JSON.parse(app.run("JSON.stringify(filterCounts(filterSource, filterDraft))"));
+  assert.deepEqual(counts, {
+    kinds: [['todo', 1], ['note', 1], ['code', 0]], tags: [['交付', 2], ['api', 1], ['Web', 0]],
+    allKinds: 2, allTags: 2, count: 1
+  });
+  assert.equal(app.byId('applyFilters').textContent, '查看 1 条结果');
+  app.run("filterDraft.kind = 'code'; renderFilterChoices(); applyFilters()");
+  assert.equal(app.byId('entryCountLabel').textContent, '0 条');
+  assert.match(app.byId('entryList').innerHTML, /清除筛选/);
+  app.run("openFilterSheet(); filterDraft.tag = 'not in list'; renderFilterChoices()");
+  assert.match(app.byId('tagChoices').innerHTML, /#not in list<\/span><small>0<\/small>/);
+});
+
+test('unknown imported types appear in the same fallback category counted by the filter', () => {
+  const app = boot({ saved: library([entry('a', { type: 'future' }), entry('b', { type: 'constructor' })]) });
+  app.run("switchTab(0); openFilterSheet(); filterDraft.kind = 'prompt'; renderFilterChoices()");
+  assert.equal(app.byId('applyFilters').textContent, '查看 2 条结果');
+  app.run('applyFilters()');
+  assert.equal(app.byId('entryCountLabel').textContent, '2 条');
+  assert.equal(find(app, 'a').type, 'future');
+});
+
+test('tag lookup only appears for larger sets, keeps reset reachable and escapes untrusted labels', () => {
+  const tags = [...Array.from({ length: 12 }, (_, i) => '记录' + i), '"><b>'];
+  const app = boot({ saved: library([entry('a', {type: 'note', tags})]) });
+  app.run('openFilterSheet()');
+  assert.equal(app.byId('tagLookup').hidden, false);
+  assert.doesNotMatch(app.byId('tagChoices').innerHTML, /<b>/);
+  assert.match(app.byId('tagChoices').innerHTML, /&lt;b&gt;/);
+  const buttons = ['', 'API', 'UI', 'active'].map(value => {
+    const button = new FakeElement();
+    button.dataset.value = value;
+    if (value === 'active') button.classList.add('active');
+    return button;
+  });
+  app.byId('tagChoices').querySelectorAll = () => buttons;
+  app.byId('tagQuery').value = '＃ap';
+  app.run('filterTagChoices()');
+  assert.deepEqual(buttons.map(b => b.hidden), [false, false, true, false]);
+  app.byId('tagQuery').value = 'xyz';
+  app.run('filterTagChoices()');
+  assert.equal(app.byId('noMatchingTag').hidden, false);
+  app.run('requestCloseTopModal();openFilterSheet()');
+  assert.equal(app.byId('tagQuery').value, '');
+});
+
+test('a scoped empty search can expand to all entries without losing the query or the quick draft', () => {
+  const app = boot({ saved: library([entry('a', {type:'code', title:'API 检查'})]) });
+  app.byId('mobileQuickJotInput').value = '草稿';
+  app.run("setJotKind('note'); openLibrarySearch()");
+  app.byId('searchInput').value = 'API';
+  app.run('render()');
+  assert.match(app.byId('entryList').innerHTML, /在全部内容中搜索/);
+  app.run('switchTab(0)');
+  assert.equal(app.byId('searchInput').value, 'API');
+  assert.equal(app.byId('searchResultCount').textContent, '1 条');
+  app.run('closeLibrarySearch(); switchTab(1)');
+  assert.equal(app.byId('mobileQuickJotInput').value, '草稿');
+  assert.equal(app.run('jotKind'), 'note');
+});
+
+test('nested sheets restore the original trigger even if the parent is refreshed', () => {
+  const app = boot();
+  const focused = [];
+  for (const id of ['row','editorModal','moreEditorBtn','entryActionsModal']) {
+    const el = app.byId(id);
+    el.isConnected = true;
+    el.focus = () => {
+      focused.push(id);
+      app.run(`document.activeElement = byId('${id}')`);
+    };
+  }
+  app.byId('editorModal').contains = node => node === app.byId('moreEditorBtn');
+  app.byId('row').focus();
+  app.run("openEditorSheet('seed-note-1');openEditorSheet('seed-note-1')");
+  app.byId('moreEditorBtn').focus();
+  app.run("openSheet('entryActionsModal')");
+  assert.equal(app.byId('editorModal').inert, true);
+  assert.equal(app.byId('appShell').inert, true);
+  app.run('requestCloseTopModal()');
+  assert.equal(app.byId('editorModal').inert, false);
+  app.run('requestCloseTopModal()');
+  assert.equal(app.byId('appShell').inert, false);
+  assert.equal(app.run('requestCloseTopModal()'), false);
+  assert.deepEqual(focused, ['row','editorModal','moreEditorBtn','entryActionsModal','moreEditorBtn','row']);
+});
+
+test('search avoids scheduling interim results during input method composition', () => {
+  const app = boot();
+  app.run("window.timers = 0; window.setTimeout = () => ++window.timers; openLibrarySearch()");
+  app.byId('searchInput').value = 'shu';
+  app.run('onSearchInput({isComposing:true}); onRefSearchInput({isComposing:true})');
+  assert.equal(app.run('window.timers'), 0);
+  app.byId('searchInput').value = '输入';
+  app.run('onSearchInput(); onRefSearchInput()');
+  assert.equal(app.run('window.timers'), 2);
+});
+
+test('reference rows defer full text until expanded and release it on collapse', () => {
+  const body = '很长的一段文字'.repeat(4000) + '<script>末尾</script>';
+  const app = boot({ saved: library([entry('a', { content: body })]) });
+  app.run('renderReferenceWindow()');
+  const html = app.byId('refEntryList').innerHTML;
+  assert.doesNotMatch(html, /末尾/);
+  assert.match(html, /ontoggle="toggleReferenceText\(this\)"/);
+  assert.ok(html.length < 2200);
+  const details = app.byId('testReference');
+  details.querySelector = () => app.byId('testBody');
+  details.dataset.entryId = 'a';
+  details.open = true;
+  app.run("toggleReferenceText(byId('testReference'))");
+  assert.equal(app.byId('testBody').textContent, body);
+  details.open = false;
+  app.run("toggleReferenceText(byId('testReference'))");
+  assert.equal(app.byId('testBody').textContent, '');
+});
+
+test('match offsets keep original spelling across case expansion and sentence breaks', () => {
+  const app = boot();
+  assert.equal(app.run("highlight('İ🌱API <b>', 'api')"), 'İ🌱<mark>API</mark> &lt;b&gt;');
+  assert.equal(app.run("highlight('İ🌱', 'i')"), '<mark>İ</mark>🌱');
+  assert.equal(app.run("nearMatch('这部分是之前的文字。优先检查', '检查', 8)"), '…优先检查');
+});
+
+test('an ordinary tag word does not mask a later body hit in compact mode', () => {
+  const body = '前文'.repeat(300) + '收尾检查';
+  const app = boot({ saved: library([entry('a', { title: '发布', content: body, tags: ['Review'] })]) });
+  app.byId('searchInput').value = 'review 检查';
+  app.run("switchTab(0); setListDensity('compact'); render()");
+  const html = app.byId('entryList').innerHTML;
+  assert.match(html, /#<mark>Review<\/mark>/);
+  assert.match(html, /收尾<mark>检查<\/mark>/);
+  assert.ok(html.length < 2400);
+  assert.equal(find(app, 'a').content, body);
+});
+
+test('untitled imports keep their long original line out of button labels', () => {
+  const content = 'a'.repeat(30000) + '末尾';
+  const app = boot({ saved: library([entry('a', { title: '', type: 'todo', content })]) });
+  app.byId('searchInput').value = '末尾';
+  app.run('render()');
+  assert.ok(app.byId('entryList').innerHTML.length < 2500);
+  assert.match(app.byId('entryList').innerHTML, /<mark>末尾<\/mark>/);
+  assert.equal(find(app, 'a').content, content);
+});

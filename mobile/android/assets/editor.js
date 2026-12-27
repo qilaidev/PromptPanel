@@ -493,22 +493,25 @@ function openReferenceModal() {
   openSheet('referenceModal');
 }
 
+// Avoid putting up to 100 complete bodies in the DOM for a collapsed list.
+function toggleReferenceText(details) {
+  const body = details.querySelector('.ref-full');
+  const entry = details.open && store.entries.find(item =>
+    item.id === details.dataset.entryId && !item.deletedAt && !item.deleted_at);
+  body.textContent = entry ? entry.content : '';
+}
+
 function renderReferenceWindow() {
   const srcId = document.getElementById('refSourceSelect').value || ALL_PROJECTS_ID;
   const tgtId = document.getElementById('refTargetSelect').value || 'default-general';
-  const q = (document.getElementById('refSearchInput').value || '').trim().toLowerCase();
+  const query = parseEntryQuery(byId('refSearchInput').value);
 
   const visible = new Set(activeProjectsList().filter(p => !p.isArchived).map(p => p.id));
   let items = activeEntriesList().filter(e => visible.has(e.projectId));
   if (srcId !== ALL_PROJECTS_ID) {
     items = items.filter(e => (e.projectId || e.project_id) === srcId);
   }
-  if (q) {
-    items = items.filter(e =>
-      (e.title || '').toLowerCase().includes(q) ||
-      (e.content || '').toLowerCase().includes(q)
-    );
-  }
+  items = items.filter(e => matchesEntryQuery(e, query));
 
   const listEl = document.getElementById('refEntryList');
   if (items.length === 0) {
@@ -521,17 +524,16 @@ function renderReferenceWindow() {
   listEl.innerHTML = items.slice(0, REF_LIMIT).map(item => {
     const sName = projectNameById(item.projectId || item.project_id);
     const inTarget = (item.projectId || item.project_id) === tgtId;
-    const title = item.title || String(item.content || '').split('\n')[0];
-    const preview = entrySnippet(item.content, title, q);
-    const match = q && preview.toLowerCase().includes(q);
+    const display = entryPresentation(item, query);
+    const summary = (display.tag ? display.tag + ' ' : '') + display.preview;
     return `
       <div class="ref-row">
-        <details class="reference-text">
+        <details class="reference-text" data-entry-id="${escapeHtml(item.id)}" ontoggle="toggleReferenceText(this)">
           <summary>
-            <span class="entry-title">${highlight(nearMatch(title, q, 11), q)}</span>${icon('down')}
-            ${preview ? `<span class="ref-content${match ? ' match' : ''}">${highlight(preview, q)}</span>` : ''}
+            <span class="entry-title">${display.heading}</span>${icon('down')}
+            ${summary ? `<span class="ref-content${display.match ? ' match' : ''}">${summary}</span>` : ''}
           </summary>
-          <div class="ref-full">${escapeHtml(item.content)}</div>
+          <div class="ref-full"></div>
         </details>
         <div class="ref-actions">
           <span class="ref-source">${escapeHtml(sName)}</span>

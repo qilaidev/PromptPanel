@@ -35,23 +35,61 @@ function showToast(msg) {
   window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 1800);
 }
 
+// Keep presentation order separate from DOM order. Reopening an editor after
+// saving should not add another back step or replace its original trigger.
+const sheetStack = [];
 function openSheet(id) {
   const el = byId(id);
   if (!el.classList.contains('open')) {
     const body = el.querySelector('.sheet-body');
     if (body) body.scrollTop = 0;
+    sheetStack.push({ el, trigger: document.activeElement });
+    el.style.zIndex = 4 + sheetStack.length;
     el.classList.add('open');
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    updateSheetFocus();
   }
   syncModalOpenBridge();
 }
 
+function updateSheetFocus() {
+  const top = sheetStack[sheetStack.length - 1];
+  function setInactive(el, inactive) {
+    el.inert = inactive;
+    el.setAttribute('aria-hidden', String(inactive));
+  }
+  setInactive(byId('appShell'), !!top);
+  for (const sheet of sheetStack) setInactive(sheet.el, sheet !== top);
+}
+
+function dismissSheets(all = false) {
+  const closing = sheetStack.splice(all ? 0 : -1);
+  if (!closing.length) return;
+  for (const { el } of closing) {
+    el.classList.remove('open');
+    el.inert = false;
+    el.setAttribute('aria-hidden', 'false');
+  }
+  updateSheetFocus();
+  syncModalOpenBridge();
+  const parent = sheetStack[sheetStack.length - 1];
+  let trigger = closing[0].trigger;
+  // An update can replace the library rows while an editor is open.
+  if (trigger && !trigger.isConnected && trigger.dataset && trigger.dataset.entryId) {
+    const id = trigger.dataset.entryId;
+    trigger = [...byId('entryList').querySelectorAll('[data-action="open-editor"]')].find(row => row.dataset.entryId === id);
+  }
+  if (trigger && trigger.isConnected && (!parent || parent.el.contains(trigger))) {
+    trigger.focus({ preventScroll: true });
+  } else if (parent) {
+    parent.el.focus({ preventScroll: true });
+  }
+}
+
 let backIntercepted = null;
 function syncModalOpenBridge() {
-  const open = document.querySelectorAll('.modal-backdrop.open');
-  const shell = document.querySelector('.app-shell');
-  if (shell) shell.inert = open.length > 0;
-  open.forEach((el, i) => { el.inert = i !== open.length - 1; });
-  const intercept = open.length > 0 || mainSegment === 'settings' || searchOpen || !!(entryKindFilter || entryTagFilter);
+  const intercept = sheetStack.length > 0 || mainSegment === 'settings' || searchOpen || !!(entryKindFilter || entryTagFilter);
   if (backIntercepted !== intercept && window.AndroidBridge && AndroidBridge.setModalOpen) {
     AndroidBridge.setModalOpen(intercept);
     backIntercepted = intercept;
@@ -59,26 +97,35 @@ function syncModalOpenBridge() {
 }
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && window.__handleBackPress()) event.preventDefault();
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape' && window.__handleBackPress()) event.preventDefault();
+  if (event.key !== 'Tab' || !sheetStack.length) return;
+  // Older Android WebViews do not implement inert.
+  const dialog = sheetStack[sheetStack.length - 1].el;
+  const items = [...dialog.querySelectorAll('button, input, select, textarea, summary, [tabindex]')]
+    .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+  const index = items.indexOf(document.activeElement);
+  if (index === -1 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
+    event.preventDefault();
+    const next = event.shiftKey ? items[items.length - 1] : items[0];
+    (next || dialog).focus();
+  }
 });
 
 function closeModals() {
-  document.querySelectorAll('.modal-backdrop.open').forEach(el => el.classList.remove('open'));
-  syncModalOpenBridge();
+  dismissSheets(true);
 }
 
 // User-initiated close: only the top sheet closes, and unsaved edits are never dropped silently.
 function requestCloseTopModal() {
-  const openList = document.querySelectorAll('.modal-backdrop.open');
-  if (openList.length === 0) return false;
-  const top = openList[openList.length - 1];
+  if (!sheetStack.length) return false;
+  const top = sheetStack[sheetStack.length - 1].el;
   if (top.id === 'groupModal' && !confirmDiscardGroupChanges()) return true;
   if (top.id === 'editorModal') {
     if (isEditorDirty() && !window.confirm('有未保存的修改，确定放弃吗？')) return true;
     clearEditorDraft();
   }
-  top.classList.remove('open');
-  syncModalOpenBridge();
+  dismissSheets();
   return true;
 }
 
@@ -232,6 +279,8 @@ function updateInputLayout() {
   root.classList.toggle('writing-jot', active === byId('mobileQuickJotInput') ||
     (!!withinTools && root.classList.contains('writing-jot')));
 }
+byId('searchInput').addEventListener('compositionend', () => onSearchInput());
+byId('refSearchInput').addEventListener('compositionend', () => onRefSearchInput());
 document.addEventListener('focusin', updateInputLayout);
 document.addEventListener('focusout', () => requestAnimationFrame(updateInputLayout));
 

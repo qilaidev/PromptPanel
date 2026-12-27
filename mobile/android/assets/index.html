@@ -77,10 +77,11 @@
   </header>
 
   <section id="librarySegment">
-    <div id="librarySearch" class="search-box" hidden>
+    <div id="librarySearch" class="search-box" role="search" hidden>
       <button class="icon-btn" onclick="closeLibrarySearch()" aria-label="退出搜索"><svg><use href="#back"/></svg></button>
-      <input id="searchInput" type="search" enterkeyhint="search" placeholder="搜索标题、正文或 #标签" aria-label="搜索词条" oninput="onSearchInput()" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229)this.blur()">
-      <button id="clearSearchBtn" class="icon-btn" onclick="clearSearch()" aria-label="清除搜索"><svg><use href="#cross"/></svg></button>
+      <input id="searchInput" type="search" enterkeyhint="search" placeholder="搜索标题、正文或 #标签" aria-label="搜索词条" oninput="onSearchInput(event)" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229)this.blur()">
+      <span id="searchResultCount" role="status" aria-atomic="true"></span>
+      <button id="clearSearchBtn" class="icon-btn" onclick="clearSearch();byId('searchInput').focus()" aria-label="清除搜索"><svg><use href="#cross"/></svg></button>
     </div>
     <div id="mobileQuickJotWrap" class="composer">
       <textarea id="mobileQuickJotInput" rows="1" placeholder="写待办…" aria-label="速记内容" enterkeyhint="send" oninput="onJotInput()" onkeydown="handleJotKey(event)"></textarea>
@@ -110,7 +111,7 @@
             <option value="alpha">标题顺序</option>
           </select>
         </label>
-        <button id="filterBtn" class="icon-btn" aria-label="筛选类型和标签" onclick="openFilterSheet()"><svg><use href="#filter"/></svg></button>
+        <button id="filterBtn" class="icon-btn" aria-label="筛选类型和标签" aria-haspopup="dialog" aria-controls="filterModal" onclick="openFilterSheet()"><svg><use href="#filter"/></svg></button>
       </div>
     </div>
     <main tabindex="-1" id="entryList" aria-label="词条列表"></main>
@@ -304,10 +305,22 @@
 <div id="filterModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="筛选">
   <section class="sheet">
     <header class="sheet-header"><h2>筛选</h2><button class="text-btn" onclick="requestCloseTopModal()">取消</button></header>
-    <div id="facetStrip" class="sheet-body"></div>
+    <div id="facetStrip" class="sheet-body">
+      <h3 id="kindLabel">词条类型</h3>
+      <div class="choices" id="kindChoices" role="group" aria-labelledby="kindLabel"></div>
+      <div id="tagFacet">
+        <h3 id="tagLabel">标签</h3>
+        <div class="search-box" id="tagLookup" hidden>
+          <svg><use href="#search"/></svg>
+          <input id="tagQuery" type="search" placeholder="查找标签" aria-label="查找标签" oninput="filterTagChoices()">
+        </div>
+        <div class="choices" id="tagChoices" role="group" aria-labelledby="tagLabel"></div>
+        <p class="hint" id="noMatchingTag" role="status" hidden>没有找到这个标签</p>
+      </div>
+    </div>
     <div class="sheet-footer">
       <button class="text-btn" onclick="resetFilters()">重置</button>
-      <button class="btn-primary" id="applyFilters" onclick="applyFilters()">查看结果</button>
+      <button class="btn-primary" id="applyFilters" aria-live="polite" onclick="applyFilters()">查看结果</button>
     </div>
   </section>
 </div>
@@ -351,7 +364,7 @@
         </details>
         <div class="search-box">
           <svg><use href="#search"/></svg>
-          <input id="refSearchInput" type="search" placeholder="搜索参考词条" aria-label="搜索参考词条" oninput="onRefSearchInput()">
+          <input id="refSearchInput" type="search" placeholder="搜索标题、正文或 #标签" aria-label="搜索参考词条" oninput="onRefSearchInput(event)">
         </div>
       </div>
       <div id="refEntryList"></div>
@@ -414,6 +427,7 @@
 <div id="toastEl" role="status"></div>
 
 <script src="store.js"></script>
+<script src="search.js"></script>
 <script src="library.js"></script>
 <script src="editor.js"></script>
 <script src="settings.js"></script>
