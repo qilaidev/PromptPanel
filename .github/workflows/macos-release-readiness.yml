@@ -22,6 +22,7 @@ jobs:
       - name: Validate shell scripts
         run: |
           zsh -n scripts/build-app.sh
+          zsh -n scripts/capture-ui-qa.sh
           zsh -n scripts/check-docs.sh
           zsh -n scripts/generate-appcast.sh
           zsh -n scripts/restore-backup.sh
@@ -65,8 +66,8 @@ jobs:
           "$RUNNER_TEMP/sync-venv/bin/python" -m py_compile server/promptpanel_sync_server.py
           "$RUNNER_TEMP/sync-venv/bin/python" -m unittest discover -s server -p 'test_*.py' -v
 
-      - name: Validate mobile web client
-        run: node --test mobile/tests/index.test.mjs
+      - name: Validate desktop preview and mobile web client
+        run: node --test frontend-draft/tests/preview.test.mjs mobile/tests/index.test.mjs
 
       - name: Run formal release-readiness gate on macOS runner
         run: zsh scripts/release-readiness.sh --output-dir "$RUNNER_TEMP/promptpanel-release"
