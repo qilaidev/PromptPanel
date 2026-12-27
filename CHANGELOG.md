@@ -6,6 +6,28 @@ The format is based on Keep a Changelog, and this project uses Conventional Comm
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-27
+
+macOS 和 Android 同步更新至 1.9.1（构建 22）。升级前建议先备份内容库，保留原应用数据。
+
+### Fixed
+
+- **Android 保存与恢复。** 速记和编辑器分别加密暂存草稿。词库写入成功后才清理对应草稿并提示成功。保存或批量清理失败时可重试。应用意外退出后，可以逐条找回已暂存的内容。
+- **跨设备编辑。** 手机编辑期间收到同步更新，标题和正文分别合并。双方修改同一字段时会提示确认，另一版标题和正文保留在历史中。
+- **标签和搜索。** 手机保留完整长标签，支持全角井号。新词条被搜索条件隐藏时，点「查看」可直接打开，返回后保留原来的搜索结果。
+- **横屏和输入法。** 修复键盘收起时首次点击未打开词条的问题。小屏横向编辑时，保存和放弃移到顶部。速记按钮标明「存为待办」或「存为便签」。
+- **内存占用。** 修复内存较小的 Android 设备保存或同步大词库时可能发生的崩溃。
+
+### Changed
+
+- **大词库。** Android 按可见区域加载列表，历史版本每次加载 10 条。连续速记可共用一次词库写入，大快照分段传输以减少输入停顿。
+- **Mac 与网页预览。** Mac 内容库标准密度下为标题留出整行。网页预览修正数字键复制和正文预览快捷键提示，Mac 原生快捷键保持不变。
+
+### Upgrade
+
+- **macOS 14 及以上。** 通用 DMG 和 ZIP 支持 Apple Silicon 与 Intel。沿用 ad-hoc 签名，未经 Apple 公证，系统可能拦截首次打开。请退出旧版后手动替换应用，未启用 Sparkle 自动安装。
+- **Android。** 在「设置 → 偏好 → 应用更新」检查更新，或下载 APK 覆盖安装。沿用上一版签名，首次启动会迁移本机草稿。请勿卸载旧版或清除数据。
+
 ## [1.9.0] - 2026-12-27
 
 macOS 与 Android 同步发布 1.9.0（构建 21）。Mac 提供 Apple Silicon 和 Intel 通用 DMG、ZIP。Android 提供沿用原签名的 APK。发布页附有 `SHA256SUMS.txt`。
@@ -102,6 +124,7 @@ PromptPanel 全新基线版本（`1.8.0+18`）：围绕**多设备智能双向�
   - **表面材质、对比度与设计原语**：拉开 Light 模式 `bg` / `surface` / `surfaceRaised` 层级与辅助文字对比度，收敛 `EntryLevel` 彩虹染色；`QuickPanelView` 接入 `.hudWindow` 毛玻璃、`LibraryView` 侧栏接入 `.sidebar` 毛玻璃并支持左右分栏拖拽调宽；主窗口与参考窗口启用透明一体化标题栏消除色差断层；统一 `PPActionButton`、`PPInteractiveButtonStyle`、`.focusableInputSurface` 与分主题 `.themedShadow`。
   - **组件降噪与细节打磨**：清理 `LibraryView` 中 5 处透明 `Menu` 遮罩 Hack 并补齐行拖拽 `.draggable(entry.id)`、修复 hover 操作条文字遮挡及待保存状态文案；`QuickPanelView` 仅在指针悬停时显示行快捷操作（保留键盘选中行元信息）、放宽行高至 `28pt / 32pt`、修复预览标签溢出与底栏提示；`ToastService` 改为顶部居中自适应尺寸毛玻璃 HUD（带淡入淡出动画）；`TrayManager` 补充 SF Symbol 兼容回退。
 
+[1.9.1]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1
 [1.9.0]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0
 [Android 1.8.2]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.2-android
 [1.8.1]: https://github.com/qilaidev/PromptPanel/tree/bf53a13

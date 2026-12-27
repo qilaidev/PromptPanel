@@ -10,7 +10,7 @@
     "PromptPanel Cursor snippet manager"
   ],
   "description": "PromptPanel (项目快贴) is an open-source, local-first native macOS prompt manager, AI prompt launcher, and snippet launcher for ChatGPT, Claude, Cursor, Copilot, VS Code, Terminal, browser, and ordinary text-field workflows. It stores reusable prompts, code snippets, templates, and instructions locally in SQLite, opens a keyboard-first global hotkey panel, writes selected content to the clipboard first, and attempts automatic paste through macOS Accessibility when allowed. The application interface is currently Simplified Chinese only; the documentation is published in eight languages.",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "datePublished": "2026-12-27",
   "codeRepository": "https://github.com/qilaidev/PromptPanel",
   "issueTracker": "https://github.com/qilaidev/PromptPanel/issues",
@@ -24,9 +24,9 @@
   "developmentStatus": "active",
   "inLanguage": "zh-Hans",
   "softwareHelp": "https://github.com/qilaidev/PromptPanel/blob/main/docs/FAQ.md",
-  "releaseNotes": "https://github.com/qilaidev/PromptPanel/blob/v1.9.0/CHANGELOG.md",
+  "releaseNotes": "https://github.com/qilaidev/PromptPanel/blob/v1.9.1/CHANGELOG.md",
   "readme": "https://github.com/qilaidev/PromptPanel/blob/main/README.md",
-  "downloadUrl": "https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0",
+  "downloadUrl": "https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1",
   "keywords": [
     "macos",
     "swift",

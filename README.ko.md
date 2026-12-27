@@ -11,7 +11,7 @@ PromptPanel(项目快贴)은 로컬 우선(local-first) **macOS 프롬프트 관
 
 PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, and **snippet launcher**. It is built for developers and AI power users who reuse multiline prompts, coding templates, project context blocks, terminal commands, and reply snippets across apps.
 
-[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
+[![Release: v1.9.1](https://img.shields.io/badge/Release-v1.9.1-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -183,7 +183,7 @@ open dist/PromptPanel.app
 
 ### 옵션 B · GitHub Releases
 
-[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — macOS용 유니버설 DMG 또는 ZIP과 Android용 서명된 APK를 제공합니다. Mac 앱은 임시 서명(ad hoc)을 사용하며 Apple 공증을 받지 않았습니다.
+[v1.9.1 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1) — macOS용 유니버설 DMG 또는 ZIP과 Android용 서명된 APK를 제공합니다. Mac 앱은 임시 서명(ad hoc)을 사용하며 Apple 공증을 받지 않았습니다.
 
 ### 첫 실행 설정
 

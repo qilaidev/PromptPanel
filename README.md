@@ -14,7 +14,7 @@ PromptPanel（项目快贴）是一款本地优先的 **macOS Prompt 管理器**
 PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, and **snippet launcher**. It is built for developers and AI power users who reuse multiline prompts, coding templates, project context blocks, terminal commands, and reply snippets across apps.
 
 [![Release Readiness](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml/badge.svg)](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml)
-[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
+[![Release: v1.9.1](https://img.shields.io/badge/Release-v1.9.1-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -187,7 +187,7 @@ Requirements for building:
 
 ### Option B · GitHub Releases
 
-[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — GitHub Releases provides a universal macOS DMG and ZIP and a signed Android APK. The Mac app uses an ad-hoc signature and has no Apple notarization. You can also build from source with `./scripts/build-app.sh`.
+[v1.9.1 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1) — GitHub Releases provides a universal macOS DMG and ZIP and a signed Android APK. The Mac app uses an ad-hoc signature and has no Apple notarization. You can also build from source with `./scripts/build-app.sh`.
 
 > **Note on UI language.** The app interface ships in **Simplified Chinese only** (`CFBundleDevelopmentRegion = zh-Hans`; there are no localization resources yet). English UI labels are mapped below and in [docs/FAQ.md](docs/FAQ.md) so non-Chinese readers can follow along. The prompt content you store is unaffected — any language works.
 

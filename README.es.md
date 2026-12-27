@@ -11,7 +11,7 @@ PromptPanel (项目快贴) es un **gestor de prompts para macOS** de tipo local-
 
 PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, and **snippet launcher**. It is built for developers and AI power users who reuse multiline prompts, coding templates, project context blocks, terminal commands, and reply snippets across apps.
 
-[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
+[![Release: v1.9.1](https://img.shields.io/badge/Release-v1.9.1-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -183,7 +183,7 @@ Requisitos para compilar:
 
 ### Opción B · GitHub Releases
 
-[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — Descarga el DMG o ZIP universal para macOS o el APK firmado para Android. La aplicación para Mac lleva una firma ad hoc y no está notarizada por Apple.
+[v1.9.1 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1) — Descarga el DMG o ZIP universal para macOS o el APK firmado para Android. La aplicación para Mac lleva una firma ad hoc y no está notarizada por Apple.
 
 ### Configuración de la primera ejecución
 

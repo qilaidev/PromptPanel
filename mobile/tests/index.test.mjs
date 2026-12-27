@@ -210,20 +210,20 @@ test('only a manually requested, verified update opens the installer automatical
   const checks = [];
   let installs = 0;
   const app = boot({ saved: library([]), bridge: {
-    getAppVersionInfo: () => '1.8.2+20',
+    getAppVersionInfo: () => '1.9.0+21',
     checkAppUpdate: (...args) => checks.push(args),
     installDownloadedUpdate: () => { installs++; return 'LAUNCHED'; }
   } });
   app.run('onTapCheckOrInstallUpdate()');
   assert.deepEqual(checks, [[true, true]]);
   app.run('__onUpdateCheckResult({ state: "up_to_date", manual: true })');
-  assert.match(app.byId('appUpdateStatusText').textContent, /v1\.8\.2 \(20\)/);
+  assert.match(app.byId('appUpdateStatusText').textContent, /v1\.9\.0 \(21\)/);
   app.run('__onUpdateCheckResult({ state: "error", manual: true, message: "SHA-256" })');
-  app.run('__onUpdateCheckResult({ state: "ready", version: "1.9.0", manual: false })');
+  app.run('__onUpdateCheckResult({ state: "ready", version: "1.9.1", manual: false })');
   assert.equal(installs, 0);
   app.run('onTapCheckOrInstallUpdate()');
   assert.equal(installs, 1);
-  app.run('__onUpdateCheckResult({ state: "ready", version: "1.9.0", manual: true })');
+  app.run('__onUpdateCheckResult({ state: "ready", version: "1.9.1", manual: true })');
   assert.equal(installs, 2);
 });
 

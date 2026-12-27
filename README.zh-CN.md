@@ -12,7 +12,7 @@
 PromptPanel 是一款本地优先的 **macOS Prompt 管理器**、**AI Prompt 启动器** 和 **代码片段启动器**：全局快捷键唤出快捷面板，瞬间检索你的 **Prompt 库 / 代码片段 / 模板**，把内容一键送进 **ChatGPT、Claude、Cursor、Copilot、VS Code、终端、浏览器或任意输入框**。
 
 [![Release Readiness](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml/badge.svg)](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml)
-[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
+[![Release: v1.9.1](https://img.shields.io/badge/Release-v1.9.1-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -187,7 +187,7 @@ open dist/PromptPanel.app
 
 ### 方式 B · GitHub Releases
 
-[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — 下载 Mac 通用版 DMG 或 ZIP，或 Android 签名 APK。Mac 版使用 ad-hoc 签名，未经 Apple 公证，系统可能阻止首次打开。也可以按上方步骤从源码构建。
+[v1.9.1 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1) — 下载 Mac 通用版 DMG 或 ZIP，或 Android 签名 APK。Mac 版使用 ad-hoc 签名，未经 Apple 公证，系统可能阻止首次打开。也可以按上方步骤从源码构建。
 
 ### 首次运行
 

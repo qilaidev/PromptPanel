@@ -151,7 +151,7 @@ Prompt content stays local by default. Update checks contact GitHub Releases or 
 
 ## How do I upgrade PromptPanel?
 
-[Version 1.9.0](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) includes a universal macOS DMG and ZIP and a signed Android APK. The Mac app is ad-hoc signed and has no Apple notarization. macOS may block it on first launch.
+[Version 1.9.1](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.1) includes a universal macOS DMG and ZIP and a signed Android APK. The Mac app is ad-hoc signed and has no Apple notarization. macOS may block it on first launch.
 
 1. On Mac, check for updates in `设置 → 通用 → 软件版本` and open the release page.
 2. Download the DMG or ZIP, check it against `SHA256SUMS.txt`, and back up your library.
@@ -215,7 +215,7 @@ The public roadmap and contribution scope are in `docs/路线图与贡献指南.
 
 ## What version is current?
 
-Both clients ship as `1.9.0` (build 21). The Mac app reads `Sources/PromptPanel/Resources/Info.plist` and Android uses `mobile/android/AndroidManifest.xml`. See [the changelog](../CHANGELOG.md).
+Both clients ship as `1.9.1` (build 22). The Mac app reads `Sources/PromptPanel/Resources/Info.plist` and Android uses `mobile/android/AndroidManifest.xml`. See [the changelog](../CHANGELOG.md).
 
 ## What macOS versions does PromptPanel support?
 
