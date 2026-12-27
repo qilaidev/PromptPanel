@@ -325,6 +325,12 @@ if [[ -n "$(find "$FRAMEWORKS_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; th
     fi
 fi
 
+# Drop debug records that contain the builder's absolute source and object paths.
+# Keep SwiftPM's own binaries intact for local debugging and sign the final copy.
+if [[ "$CONFIGURATION" == "release" ]]; then
+    /usr/bin/strip -S -arch all "${MACOS_DIR}/${APP_NAME}"
+fi
+
 strip_extended_attributes "$APP_PATH"
 
 for framework_path in "${FRAMEWORKS_DIR}"/*.framework(N); do

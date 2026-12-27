@@ -326,6 +326,12 @@ for required_arch in arm64 x86_64; do
 done
 log_info "App binary architectures: ${APP_BINARY_ARCHS}"
 
+if LC_ALL=C grep -aFq -- "${PACKAGE_ROOT}/" "${APP_PATH}/Contents/MacOS/PromptPanel"; then
+    fail "The packaged executable still contains the absolute project path. Check the release symbol stripping step."
+elif [[ $? -ne 1 ]]; then
+    fail "Cannot check the packaged executable for local project paths."
+fi
+
 log_info "Verifying code signatures"
 verify_bundle_signature "$APP_PATH" || fail "Code signature verification failed for $APP_PATH"
 
