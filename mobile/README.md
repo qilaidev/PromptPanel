@@ -15,6 +15,8 @@
 
 ## 本地加密与升级
 
+Android 正式版 [1.8.2（构建 20）](https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.2-android) 沿用原包名和签名。旧版在「设置 → 偏好 → 版本与一键更新」检查更新。如果旧版启动时闪退，请从发行页直接下载 `PromptPanel-1.8.2+20-android.apk` 覆盖安装。新版的入口在「设置 → 偏好 → 应用更新」。系统提示签名冲突时请停止安装，保留原应用和数据。
+
 保留应用数据，使用同一签名的新版 APK 覆盖安装。首次启动会在原生层迁移旧版 SQLite 词库、快照、恢复副本和偏好设置中的词库与同步凭据。迁移后不要覆盖安装不识别新版格式的旧 APK。建议升级前先导出词库并妥善保管原同步配置，词库导出文件不含同步令牌。
 
 - 新写入的词库和同步配置使用 AES-256-GCM。Android 6.0 及以上优先使用 [Android Keystore](https://developer.android.com/privacy-and-security/keystore)。Android 5.x 或设备无法使用系统密钥库时，若没有依赖设备密钥的旧数据，则使用每次安装单独生成的随机密钥，文件位于[应用私有且排除自动备份的目录](https://developer.android.com/reference/android/content/Context#getNoBackupFilesDir())。能同时读取私有密钥文件和数据库的人仍可解密数据。系统密钥库恢复后，下次启动会重新加密并验证。
@@ -52,4 +54,4 @@ node --test mobile/tests/
 
 单独使用 `--ephemeral-keystore` 可验证正式包名的构建，默认输出到 `dist/android-verification/`。该模式和体验版均忽略环境中的发行签名，改用一次性密钥。验证包无法覆盖已有的正式版。
 
-发布时使用 `./mobile/build-android.sh` 和发行签名，默认输出到 `dist/release/`。如果本地签名文件与密码文件仅剩其一，脚本会停止，请先恢复配套文件。构建脚本会校验 APK 对齐与 V1、V2、V3 签名。
+发布时递增 `android/AndroidManifest.xml` 的 `versionName` 和 `versionCode`。Android 版本号与 macOS 分开维护，构建脚本用这两个值生成 APK 文件名。使用 `./mobile/build-android.sh` 和原发行签名构建，默认输出到 `dist/release/`。如果本地签名文件与密码文件仅剩其一，脚本会停止，请先恢复配套文件。构建脚本会校验 APK 对齐与 V1、V2、V3 签名。发布前还需用 `apksigner verify --print-certs` 对照上一版正式 APK 的证书 SHA-256 指纹。

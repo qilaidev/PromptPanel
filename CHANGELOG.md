@@ -10,7 +10,7 @@ The format is based on Keep a Changelog, and this project uses Conventional Comm
 
 ### Fixed
 
-- **Android 存储。** 旧版 Base64 回退改为 AES-GCM 加密。启动时迁移词库、快照和同步凭据，核对密文后再清理旧偏好项。密钥缺失或迁移失败时保留原数据并暂停同步。
+- **更新镜像。** 同一发行页包含不同平台版本时，根据客户端返回对应安装包的版本号，避免附件顺序改变更新结果。
 - **同步设置。** Mac 测试连接不会保存配置或触发同步，令牌写入失败时保留原服务地址。Android 使用独立标识区分同步目标，避免把访问令牌写入 WebView 同步进度。
 - **手机交互。** 速记和编辑器分别保留本机草稿。返回时逐层退出弹窗、搜索和筛选，恢复列表位置。右滑只切换待办，变向滚动或多指触屏会取消滑动操作。剪贴板导入使用确认过的预览内容。
 - **Mac 交互。** 未完成的编辑可阻止切换筛选和拖放。把速记存入其他分组时保留当前选中行。空输入时按速记快捷键进入输入模式，按 Esc 收起快捷面板保留写到一半的速记。
@@ -35,6 +35,13 @@ The format is based on Keep a Changelog, and this project uses Conventional Comm
 - 剪贴板存为便签时原样保存，不再从正文里提取 `#标签`。手动输入的便签仍支持 `#标签`。
 - 同步地址和令牌只在保存后生效。
 - 同步服务端升级至 `v2.4.0`：依赖写入 `server/requirements.txt`；缺少 `cryptography` 时拒绝启动，除非设置 `PP_SYNC_ALLOW_PLAINTEXT=1`；新增连接数与并发合并数上限。
+
+## [Android 1.8.2] - 2026-12-27
+
+- 正式 APK 的构建号升至 20，沿用原签名。旧版无法启动时可以直接覆盖安装，切勿先卸载或清除数据。
+- 以 AES-GCM 加密取代 Base64 存储回退。启动时迁移词库、快照和同步凭据，核对密文后再清理旧偏好项。原密钥缺失或迁移失败时保留原数据，暂停写入与同步。
+- 修复部分设备启动时的系统栏初始化崩溃，兼容 Android 10 自带的 WebView 74。旧系统若出现页面无法加载的提示，请更新系统 WebView。
+- 更新检查优先读取 APK 文件名中的版本号。复制下载链接时保留反向代理子路径，移除 URL 中的登录信息、查询参数和片段。
 
 ## [1.8.1] - 2026-11-24
 
@@ -81,5 +88,6 @@ PromptPanel 全新基线版本（`1.8.0+18`）：围绕**多设备智能双向�
   - **表面材质、对比度与设计原语**：拉开 Light 模式 `bg` / `surface` / `surfaceRaised` 层级与辅助文字对比度，收敛 `EntryLevel` 彩虹染色；`QuickPanelView` 接入 `.hudWindow` 毛玻璃、`LibraryView` 侧栏接入 `.sidebar` 毛玻璃并支持左右分栏拖拽调宽；主窗口与参考窗口启用透明一体化标题栏消除色差断层；统一 `PPActionButton`、`PPInteractiveButtonStyle`、`.focusableInputSurface` 与分主题 `.themedShadow`。
   - **组件降噪与细节打磨**：清理 `LibraryView` 中 5 处透明 `Menu` 遮罩 Hack 并补齐行拖拽 `.draggable(entry.id)`、修复 hover 操作条文字遮挡及待保存状态文案；`QuickPanelView` 仅在指针悬停时显示行快捷操作（保留键盘选中行元信息）、放宽行高至 `28pt / 32pt`、修复预览标签溢出与底栏提示；`ToastService` 改为顶部居中自适应尺寸毛玻璃 HUD（带淡入淡出动画）；`TrayManager` 补充 SF Symbol 兼容回退。
 
+[Android 1.8.2]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.2-android
 [1.8.1]: https://github.com/qilaidev/PromptPanel/tree/bf53a13
 [1.8.0]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.0

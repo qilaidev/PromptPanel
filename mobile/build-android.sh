@@ -71,8 +71,25 @@ else
 fi
 PACKAGE_PATH="${APP_ID//.//}"
 
-SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${REPO_ROOT}/Sources/PromptPanel/Resources/Info.plist")"
-BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${REPO_ROOT}/Sources/PromptPanel/Resources/Info.plist")"
+# Android and macOS can ship independently. The updater also reads this pair from the APK name.
+VERSION_PAIR="$(python3 - "$MANIFEST" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+ns = "{http://schemas.android.com/apk/res/android}"
+version = root.get(ns + "versionName", "")
+build = root.get(ns + "versionCode", "")
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    sys.exit("Expected a numeric x.y.z versionName in AndroidManifest.xml")
+if not re.fullmatch(r"[1-9][0-9]{0,9}", build) or int(build) > 2100000000:
+    sys.exit("Expected versionCode in 1..2100000000 in AndroidManifest.xml")
+print(f"{version}+{build}")
+PY
+)"
+SHORT_VERSION="${VERSION_PAIR%+*}"
+BUILD_VERSION="${VERSION_PAIR##*+}"
 
 [[ -f "$PLATFORM_JAR" ]] || { echo "Android platform jar not found: $PLATFORM_JAR" >&2; exit 1; }
 [[ -x "${BUILD_TOOLS}/aapt2" ]] || { echo "aapt2 not found in $BUILD_TOOLS" >&2; exit 1; }
@@ -279,8 +296,6 @@ echo "[android-build] Linking APK resources and assets..."
     --manifest "$MANIFEST" \
     -A "${ANDROID_PROJECT_DIR}/assets" \
     --java "$GEN_DIR" \
-    --version-code "$BUILD_VERSION" \
-    --version-name "$SHORT_VERSION" \
     -o "${WORK_DIR}/unaligned.apk" \
     "${WORK_DIR}/compiled_res.zip"
 
