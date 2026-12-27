@@ -14,7 +14,7 @@ PromptPanel（项目快贴）是一款本地优先的 **macOS Prompt 管理器**
 PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, and **snippet launcher**. It is built for developers and AI power users who reuse multiline prompts, coding templates, project context blocks, terminal commands, and reply snippets across apps.
 
 [![Release Readiness](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml/badge.svg)](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml)
-[![Release: v1.8.1](https://img.shields.io/badge/Release-v1.8.1-blue.svg)](CHANGELOG.md)
+[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -133,7 +133,7 @@ If "I copy and paste the same multiline prompt twenty times a day" describes you
 - 📝 **Multiline content** — full template bodies, no length limit on storage
 - 📊 **Execution log** for diagnosing paste failures
 - ☁️ **Optional open-source self-hosted sync (`CloudSyncService` + `server/` + `mobile/`)** — The library stays local by default. Macs can sync through a shared file. To include the Android companion, run the bundled Python server over HTTPS with the dependencies in [server/requirements.txt](server/requirements.txt).
-- 🔄 **Manual update via GitHub Releases** (Sparkle auto-update is wired in but ships off-by-default; the maintainer will enable it once a signed appcast feed is hosted)
+- 🔄 Check for updates in Settings and replace the Mac app manually.
 
 ### Explicitly *not* doing (project boundaries)
 
@@ -185,9 +185,9 @@ Requirements for building:
 - Xcode 15+ with the macOS 14 SDK
 - Swift 5.10 toolchain (`xcrun swift --version`)
 
-### Option B — Signed & notarized release
+### Option B · GitHub Releases
 
-GitHub Releases currently carry source/documentation release notes only; no notarized binary asset is attached yet. Until the Developer ID notarization chain is complete, build locally with `./scripts/build-app.sh`.
+[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — GitHub Releases provides a universal macOS DMG and ZIP and a signed Android APK. The Mac app uses an ad-hoc signature and has no Apple notarization. You can also build from source with `./scripts/build-app.sh`.
 
 > **Note on UI language.** The app interface ships in **Simplified Chinese only** (`CFBundleDevelopmentRegion = zh-Hans`; there are no localization resources yet). English UI labels are mapped below and in [docs/FAQ.md](docs/FAQ.md) so non-Chinese readers can follow along. The prompt content you store is unaffected — any language works.
 
@@ -284,7 +284,7 @@ In `内容库` (Library), choose the default quick-panel group at the bottom of 
 | Accessibility permission | `设置 → 通用 → 辅助功能权限` | Required only for auto-paste |
 | Sync and recovery | `设置 → 云端同步` | Configure sync or open `最近删除` to restore entries deleted in the last 30 days |
 | Backup / import / export | `设置 → 备份与维护` | `立即备份`, `导出/导入 JSON`, `导出/导入 Markdown`, `导出诊断` |
-| Update channel | GitHub Releases (manual) | Sparkle 2 is wired in but disabled until a signed appcast is hosted; subscribe to release notifications and replace the `.app` |
+| Software updates | GitHub Releases | The Mac app can check for updates. Download the DMG or ZIP and replace the app manually. |
 | Database location | `~/Library/Application Support/PromptPanel/promptpanel.db` | Single-file SQLite, easy to back up. `Backups/` keeps 7 automatic backups; `Recovery/` keeps 5 artifacts |
 | Logs | `~/Library/Logs/PromptPanel/` | See `设置 → 运行与记录 → 最近执行记录`. Execution logs are retained for 30 days |
 
@@ -292,7 +292,7 @@ In `内容库` (Library), choose the default quick-panel group at the bottom of 
 
 - **Local-first by definition.** Your prompts live in a single SQLite file on your Mac. The app does not POST your content anywhere.
 - **No telemetry.** No analytics SDKs, no metrics endpoints, no crash reporting service.
-- **Network access** is zero in the current release. Sparkle is bundled but the update feed is not configured, so no outbound calls happen at all unless a future build ships with an appcast.
+- Prompt content stays local by default. Update checks contact GitHub Releases or your configured mirror without uploading prompts. Optional sync sends library data to the destination you configure.
 - **No accounts.** There is nothing to sign in to.
 - **Open source.** Audit `Sources/PromptPanel/Core/` to verify any of the above.
 
@@ -337,7 +337,7 @@ Concrete ways people use PromptPanel day-to-day — these double as the long-tai
 - **Auto-paste:** `CGEvent` synthesizing ⌘V after focus restoration
 - **Login item:** `SMAppService`
 - **Updater:** [Sparkle 2](https://sparkle-project.org/)
-- **Distribution:** Developer ID + Apple notarization (no Mac App Store)
+- **Distribution** — ad-hoc signature, no Apple notarization
 - **Build:** Swift Package Manager — no Xcode project required
 
 See [docs/技术选型.md](docs/技术选型.md) for the full decision log.

@@ -22,8 +22,8 @@
       "softwareHelp": "https://github.com/qilaidev/PromptPanel/blob/main/docs/FAQ.md",
       "discussionUrl": "https://github.com/qilaidev/PromptPanel/issues",
       "codeRepository": "https://github.com/qilaidev/PromptPanel",
-      "downloadUrl": "https://github.com/qilaidev/PromptPanel/releases",
-      "releaseNotes": "https://github.com/qilaidev/PromptPanel/blob/main/CHANGELOG.md",
+      "downloadUrl": "https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0",
+      "releaseNotes": "https://github.com/qilaidev/PromptPanel/blob/v1.9.0/CHANGELOG.md",
       "license": "https://spdx.org/licenses/MIT.html",
       "applicationCategory": "DeveloperApplication",
       "applicationSubCategory": "Prompt manager and snippet launcher",
@@ -31,8 +31,8 @@
       "operatingSystem": "macOS 14 or later",
       "runtimePlatform": "macOS",
       "programmingLanguage": "Swift",
-      "softwareVersion": "1.8.1",
-      "datePublished": "2026-11-24",
+      "softwareVersion": "1.9.0",
+      "datePublished": "2026-12-27",
       "isAccessibleForFree": true,
       "keywords": [
         "macOS prompt manager",
@@ -130,7 +130,7 @@
           "name": "How do I install PromptPanel?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Current GitHub Releases do not attach a notarized binary asset yet. The supported public install path is to clone the repository, run ./scripts/build-app.sh, and open dist/PromptPanel.app on macOS 14 or later."
+            "text": "GitHub Releases provides a universal macOS DMG and ZIP and a signed Android APK. The Mac app uses an ad-hoc signature and has no Apple notarization. You can also build from source with ./scripts/build-app.sh."
           }
         },
         {
@@ -146,7 +146,7 @@
           "name": "Does PromptPanel send my prompts to the cloud?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Prompt content stays locally in SQLite at ~/Library/Application Support/PromptPanel/promptpanel.db. The current release also makes zero outbound network calls — Sparkle is bundled but its appcast feed is not configured in this build, so no update probe is dispatched. Prompt bodies never leave the Mac."
+            "text": "Prompt content stays local by default. Update checks contact GitHub Releases or your configured mirror without uploading prompts. Optional sync sends library data to the destination you configure."
           }
         },
         {

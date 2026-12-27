@@ -12,7 +12,7 @@ PromptPanel（项目快贴）は、ローカルファースト設計の **macOS 
 
 PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, and **snippet launcher**. It is built for developers and AI power users who reuse multiline prompts, coding templates, project context blocks, terminal commands, and reply snippets across apps.
 
-[![Release: v1.8.1](https://img.shields.io/badge/Release-v1.8.1-blue.svg)](CHANGELOG.md)
+[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -130,7 +130,7 @@ PromptPanel はそのすべてを、あなたが完全に所有するローカ�
 - 🔐 **権限に応じた段階的動作** — Accessibility がなくても、ワンキーコピーと明確な UI ヒントを利用可能
 - 📝 **複数行コンテンツ** — テンプレート本文全体に対応、保存時の文字数制限なし
 - 📊 **実行ログ** — 貼り付け失敗の診断用
-- 🔄 **GitHub Releases 経由の手動アップデート**（Sparkle 自動アップデートは組み込み済みだが既定でオフ。署名済み appcast フィードがホストされ次第、メンテナが有効化する）
+- 🔄 設定で更新を確認し、Mac アプリを手動で置き換えます。
 
 ### あえて *やらない* こと（プロジェクトの境界）
 
@@ -182,9 +182,9 @@ open dist/PromptPanel.app
 - macOS 14 SDK を含む Xcode 15+
 - Swift 5.10 ツールチェイン（`xcrun swift --version`）
 
-### 選択肢 B — 署名済み・公証済みリリース
+### 選択肢 B · GitHub Releases
 
-GitHub Releases には現在、ソース/ドキュメントのリリースノートのみが含まれており、公証済みバイナリアセットはまだ添付されていません。Developer ID の公証チェーンが完成するまでは、`./scripts/build-app.sh` でローカルにビルドしてください。
+[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — macOS 用のユニバーサル DMG または ZIP、Android 用の署名済み APK をダウンロードできます。Mac 版はアドホック署名で、Apple の公証は受けていません。
 
 ### 初回起動時のセットアップ
 
@@ -227,7 +227,7 @@ GitHub Releases には現在、ソース/ドキュメントのリリースノー
 | テーマ | `设置 → 通用 → 主题` | ライト / ダーク / システムに追従 |
 | 配色 | `设置 → 通用 → 界面配色` | モノクロ（初期設定）、海の青、松葉色、琥珀色。端末ごとに保存され、ライトとダークを切り替えても維持されます。 |
 | ログイン時に起動 | `设置 → 通用 → 登录时启动` | `SMAppService` を使用 |
-| アップデートチャネル | GitHub Releases（手動） | Sparkle 2 は組み込み済みだが、署名済み appcast がホストされるまで無効。リリース通知を購読し、`.app` を差し替える |
+| 更新チャネル | GitHub Releases | DMG または ZIP をダウンロードしてアプリを手動で置き換えます。 |
 | データベースの場所 | `~/Library/Application Support/PromptPanel/promptpanel.db` | 単一ファイルの SQLite、バックアップが容易 |
 | ログ | `~/Library/Logs/PromptPanel/` | メインウィンドウの「Runtime Health」から確認 |
 
@@ -235,7 +235,7 @@ GitHub Releases には現在、ソース/ドキュメントのリリースノー
 
 - **定義上ローカルファースト。** あなたのプロンプトは Mac 上の単一の SQLite ファイルに保存されます。アプリはあなたのコンテンツをどこにも POST しません。
 - **テレメトリなし。** 分析 SDK も、メトリクスのエンドポイントも、クラッシュレポートサービスもありません。
-- **ネットワークアクセス** は現在のリリースでゼロです。Sparkle はバンドルされていますが、アップデートフィードは設定されていないため、将来のビルドが appcast を同梱しない限り、外向きの通信は一切発生しません。
+- ライブラリは既定で端末内に保存されます。更新の確認では GitHub Releases またはミラーに接続しますが、項目は送信しません。同期を有効にした場合のみ指定先にライブラリを送信します。
 - **アカウントなし。** サインインするものは何もありません。
 - **オープンソース。** 上記のいずれも `Sources/PromptPanel/Core/` を監査して検証できます。
 
@@ -280,7 +280,7 @@ PromptPanel を日常でどう使うかの具体例です。これらは PromptP
 - **自動貼り付け:** フォーカス復元後に ⌘V を合成する `CGEvent`
 - **ログイン項目:** `SMAppService`
 - **アップデーター:** [Sparkle 2](https://sparkle-project.org/)
-- **配布:** Developer ID + Apple 公証（Mac App Store なし）
+- **配布** — アドホック署名、Apple 公証なし
 - **ビルド:** Swift Package Manager — Xcode プロジェクト不要
 
 完全な意思決定ログは [docs/技术选型.md](docs/技术选型.md) を参照してください。
@@ -376,7 +376,7 @@ PromptPanel は **意図的に小さい** ロードマップに従います。PR
 
 ### 私のプロンプトをどこかに送信しますか？
 
-いいえ。現在のリリースはネットワーク通信を一切行いません。Sparkle はバンドルされていますが、このビルドではアップデートフィードが設定されていないため、外向きのトラフィックはまったく発生しません。あなたのプロンプトの内容が Mac の外に出ることはありません。
+ライブラリは既定で端末内に保存されます。更新の確認では GitHub Releases またはミラーに接続しますが、項目は送信しません。同期を有効にした場合のみ指定先にライブラリを送信します。
 
 ### なぜ Accessibility 権限を求めるのですか？
 

@@ -147,18 +147,20 @@ Open `设置 → 备份与维护` (Settings → Backup & Maintenance). Use `导�
 
 ## Does PromptPanel upload prompt content?
 
-No by default. Core prompt storage, search, version history, execution, and logging are 100% local (`~/Library/Application Support/PromptPanel/promptpanel.db`) with zero outbound network calls. Only if you explicitly enable `设置 → 云端同步` (Settings → Cloud Sync) and configure your own local cloud-drive file path or self-hosted `server/` endpoint will PromptPanel sync with that target.
+Prompt content stays local by default. Update checks contact GitHub Releases or your configured mirror without uploading prompts. Optional sync sends library data to the destination you configure.
 
 ## How do I upgrade PromptPanel?
 
-The current release ships with the auto-update path intentionally disabled (no signed appcast is hosted yet). To upgrade:
+[Version 1.9.0](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) includes a universal macOS DMG and ZIP and a signed Android APK. The Mac app is ad-hoc signed and has no Apple notarization. macOS may block it on first launch.
 
-1. Quit PromptPanel from the menu bar.
-2. Build the latest source with `./scripts/build-app.sh`; current GitHub Releases do not attach notarized binary assets yet.
-3. Replace `/Applications/PromptPanel.app` with the newly built bundle, or run `dist/PromptPanel.app` directly for local QA.
-4. Reopen PromptPanel and confirm the version in `设置 → 运行与记录 → 运行概况` (Settings → Activity → Runtime overview).
+1. On Mac, check for updates in `设置 → 通用 → 软件版本` and open the release page.
+2. Download the DMG or ZIP, check it against `SHA256SUMS.txt`, and back up your library.
+3. Quit PromptPanel and replace `/Applications/PromptPanel.app` with the new app.
+4. Reopen the app and check the version and library.
 
-Your data lives in `~/Library/Application Support/PromptPanel` and is preserved across upgrades. The launch maintenance routine writes a backup automatically; you can also click `立即备份` (Back up now) in `设置 → 备份与维护` before swapping the app.
+On Android, use `设置 → 偏好 → 应用更新` and confirm installation in the system installer. You can also install the APK over your existing copy. Keep the old app and its data if the installer reports a signature mismatch.
+
+On Mac, your data lives in `~/Library/Application Support/PromptPanel` and is preserved across upgrades. The launch maintenance routine writes a backup automatically; you can also click `立即备份` (Back up now) in `设置 → 备份与维护` before swapping the app.
 
 ## Is PromptPanel a ChatGPT prompt manager or Claude prompt library?
 
@@ -213,7 +215,7 @@ The public roadmap and contribution scope are in `docs/路线图与贡献指南.
 
 ## What version is current?
 
-The current shipping version is `1.8.1`. `Sources/PromptPanel/Resources/Info.plist`, `codemeta.json`, and `docs/search-metadata.schema.jsonld` are the authoritative version surfaces. Release notes live in `CHANGELOG.md`.
+Both clients ship as `1.9.0` (build 21). The Mac app reads `Sources/PromptPanel/Resources/Info.plist` and Android uses `mobile/android/AndroidManifest.xml`. See [the changelog](../CHANGELOG.md).
 
 ## What macOS versions does PromptPanel support?
 

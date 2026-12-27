@@ -73,7 +73,7 @@ PromptPanel stores prompt content locally in:
 ~/Library/Application Support/PromptPanel/promptpanel.db
 ```
 
-It does not include accounts, telemetry, analytics SDKs, or cloud sync. The current release makes zero outbound network calls: Sparkle is bundled but the appcast feed and signing key are not configured in this build, so no update probe is dispatched. Prompt bodies never leave the Mac.
+Prompt content stays local by default. Update checks contact GitHub Releases or your configured mirror without uploading prompts. Optional sync sends library data to the destination you configure.
 
 ## Product Boundaries
 
@@ -93,9 +93,9 @@ These are permanent product boundaries, not missing v1 features.
 - The application interface is Simplified Chinese only. The bundle declares `CFBundleDevelopmentRegion = zh-Hans`, UI strings are hard-coded in Swift, and there are no localization resources or in-app language switch. Documentation is bilingual and published in eight languages, and `README.md` includes a Chinese-to-English UI label map. Stored prompt content is language-agnostic. An English or multi-language UI is not currently on the roadmap.
 - No variable or placeholder templating; entry content is pasted verbatim. Variable templates are roadmap-conditional, allowed only if they do not slow the main link.
 - Mac search uses SQLite FTS5 trigrams for longer terms and case-insensitive substring matching for short terms. Each word must match in the title, body or tags. The quick panel and library have no fixed result cap.
-- Current GitHub Releases do not attach a notarized binary asset yet. The supported public install path is building from source with `./scripts/build-app.sh`.
+- GitHub Releases provides a universal macOS DMG and ZIP and a signed Android APK. The Mac app uses an ad-hoc signature and has no Apple notarization. You can also build from source with `./scripts/build-app.sh`.
 - Automatic paste needs macOS Accessibility permission. Without it, PromptPanel still writes the selected entry to the clipboard and asks the user to paste manually.
-- Sparkle is bundled, but update checks are disabled unless a feed URL and public key are configured.
+- The Mac app checks GitHub Releases or a configured mirror. The signed Sparkle feed is disabled for this release.
 - PromptPanel is not a browser extension, SaaS prompt database, team workspace, or workflow automation platform.
 
 ## Technical Architecture
@@ -110,7 +110,7 @@ These are permanent product boundaries, not missing v1 features.
 - Ranking: pinned entries first, then a frecency score `use_count * 2^(-days_idle / 90)` shared by the SQL `ORDER BY` and the panel's in-memory comparator, then recency, then raw use count.
 - Paste automation: `CGEvent` Command-V after restoring the target app.
 - Login item: `SMAppService`.
-- Updates: Sparkle 2.
+- Update checks use GitHub Releases or the configured mirror.
 - Build: Swift Package Manager.
 - Distribution path: Developer ID signing and Apple notarization.
 
@@ -204,7 +204,7 @@ Q: Which macOS versions does PromptPanel support?
 A: macOS 14 Sonoma or later, on both Apple Silicon and Intel Macs.
 
 Q: Does PromptPanel send prompt content to the cloud?
-A: No. Prompt content is stored locally in SQLite at `~/Library/Application Support/PromptPanel/promptpanel.db`. The current release also makes zero outbound network calls — Sparkle is bundled but its appcast feed is not configured in this build, so no update probe is dispatched. Prompt bodies never leave the Mac.
+A: Prompt content stays local by default. Update checks contact GitHub Releases or your configured mirror without uploading prompts. Optional sync sends library data to the destination you configure.
 
 Q: Which apps can PromptPanel paste into?
 A: Any text field on macOS. The common targets are ChatGPT, Claude, Gemini, and Perplexity in the browser; Cursor, VS Code, Xcode, JetBrains IDEs, Aider, and other coding tools; Terminal and iTerm2; Slack, Notion, Linear, GitHub; and any native macOS input.

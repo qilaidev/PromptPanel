@@ -219,11 +219,11 @@ test('only a manually requested, verified update opens the installer automatical
   app.run('__onUpdateCheckResult({ state: "up_to_date", manual: true })');
   assert.match(app.byId('appUpdateStatusText').textContent, /v1\.8\.2 \(20\)/);
   app.run('__onUpdateCheckResult({ state: "error", manual: true, message: "SHA-256" })');
-  app.run('__onUpdateCheckResult({ state: "ready", version: "1.8.3", manual: false })');
+  app.run('__onUpdateCheckResult({ state: "ready", version: "1.9.0", manual: false })');
   assert.equal(installs, 0);
   app.run('onTapCheckOrInstallUpdate()');
   assert.equal(installs, 1);
-  app.run('__onUpdateCheckResult({ state: "ready", version: "1.8.3", manual: true })');
+  app.run('__onUpdateCheckResult({ state: "ready", version: "1.9.0", manual: true })');
   assert.equal(installs, 2);
 });
 

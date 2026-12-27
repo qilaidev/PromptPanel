@@ -11,7 +11,7 @@ PromptPanel (项目快贴) es un **gestor de prompts para macOS** de tipo local-
 
 PromptPanel is a local-first **macOS prompt manager**, **AI prompt launcher**, and **snippet launcher**. It is built for developers and AI power users who reuse multiline prompts, coding templates, project context blocks, terminal commands, and reply snippets across apps.
 
-[![Release: v1.8.1](https://img.shields.io/badge/Release-v1.8.1-blue.svg)](CHANGELOG.md)
+[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -129,7 +129,7 @@ Si "copio y pego el mismo prompt multilínea veinte veces al día" te describe, 
 - 🔐 **Degradación consciente de permisos** — sin Accessibility, sigues teniendo copia con una tecla y una pista clara en la interfaz
 - 📝 **Contenido multilínea** — cuerpos de plantilla completos, sin límite de longitud en el almacenamiento
 - 📊 **Registro de ejecución** para diagnosticar fallos de pegado
-- 🔄 **Actualización manual vía GitHub Releases** (la actualización automática de Sparkle está integrada pero se distribuye desactivada por defecto; el mantenedor la activará una vez que se aloje un feed appcast firmado)
+- 🔄 Busca actualizaciones en Ajustes y sustituye la aplicación de Mac manualmente.
 
 ### Lo que explícitamente *no* hace (límites del proyecto)
 
@@ -181,9 +181,9 @@ Requisitos para compilar:
 - Xcode 15+ con el SDK de macOS 14
 - Toolchain de Swift 5.10 (`xcrun swift --version`)
 
-### Opción B — Release firmada y notarizada
+### Opción B · GitHub Releases
 
-Las GitHub Releases actualmente solo incluyen notas de versión de código/documentación; todavía no se adjunta ningún binario notarizado. Hasta que se complete la cadena de notarización de Developer ID, compila localmente con `./scripts/build-app.sh`.
+[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — Descarga el DMG o ZIP universal para macOS o el APK firmado para Android. La aplicación para Mac lleva una firma ad hoc y no está notarizada por Apple.
 
 ### Configuración de la primera ejecución
 
@@ -226,7 +226,7 @@ Puedes cambiar el proyecto activo desde dentro del panel sin abrir la ventana pr
 | Tema | `设置 → 通用 → 主题` | Claro / oscuro / seguir al sistema |
 | Paleta de colores | `设置 → 通用 → 界面配色` | Blanco y negro (predeterminada), azul marino, verde pino o ámbar. Se guarda en este dispositivo y se conserva al cambiar de tema. |
 | Inicio al abrir sesión | `设置 → 通用 → 登录时启动` | Usa `SMAppService` |
-| Canal de actualización | GitHub Releases (manual) | Sparkle 2 está integrado pero desactivado hasta que se aloje un appcast firmado; suscríbete a las notificaciones de versiones y reemplaza el `.app` |
+| Canal de actualización | GitHub Releases | Descarga el DMG o ZIP y sustituye la aplicación manualmente. |
 | Ubicación de la base de datos | `~/Library/Application Support/PromptPanel/promptpanel.db` | SQLite de un único archivo, fácil de respaldar |
 | Registros | `~/Library/Logs/PromptPanel/` | Se inspeccionan mediante el "Runtime Health" de la ventana principal |
 
@@ -234,7 +234,7 @@ Puedes cambiar el proyecto activo desde dentro del panel sin abrir la ventana pr
 
 - **Local-first por definición.** Tus prompts viven en un único archivo SQLite en tu Mac. La app no envía tu contenido a ningún sitio.
 - **Sin telemetría.** Sin SDK de analítica, sin endpoints de métricas, sin servicio de reporte de fallos.
-- **El acceso a la red** es nulo en la versión actual. Sparkle viene incluido, pero el feed de actualización no está configurado, así que no ocurre ninguna llamada saliente en absoluto salvo que una compilación futura incluya un appcast.
+- La biblioteca se guarda localmente por defecto. La búsqueda de actualizaciones consulta GitHub Releases o tu servidor espejo sin enviar entradas. La sincronización opcional envía la biblioteca al destino configurado.
 - **Sin cuentas.** No hay nada donde iniciar sesión.
 - **Código abierto.** Audita `Sources/PromptPanel/Core/` para verificar cualquiera de los puntos anteriores.
 
@@ -279,7 +279,7 @@ Formas concretas en que la gente usa PromptPanel en su día a día — estas tam
 - **Pegado automático:** `CGEvent` sintetizando ⌘V tras restaurar el foco
 - **Elemento de inicio de sesión:** `SMAppService`
 - **Actualizador:** [Sparkle 2](https://sparkle-project.org/)
-- **Distribución:** Developer ID + notarización de Apple (sin Mac App Store)
+- **Distribución** — Firma ad hoc sin notarización de Apple
 - **Compilación:** Swift Package Manager — no requiere proyecto de Xcode
 
 Consulta [docs/技术选型.md](docs/技术选型.md) para el registro completo de decisiones.
@@ -375,7 +375,7 @@ Sí — la versión se compila como binario universal (arm64 + x86_64), por lo q
 
 ### ¿Envía mis prompts a algún sitio?
 
-No. La versión actual no hace ninguna llamada de red. Sparkle viene incluido, pero el feed de actualización no está configurado en esta compilación, así que no ocurre ningún tráfico saliente en absoluto. El contenido de tus prompts nunca sale de tu Mac.
+La biblioteca se guarda localmente por defecto. La búsqueda de actualizaciones consulta GitHub Releases o tu servidor espejo sin enviar entradas. La sincronización opcional envía la biblioteca al destino configurado.
 
 ### ¿Por qué pide el permiso de Accessibility?
 

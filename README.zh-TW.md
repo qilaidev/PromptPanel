@@ -9,7 +9,7 @@
 
 PromptPanel 是一款本地優先的 **macOS Prompt 管理器**、**AI Prompt 啟動器** 和 **程式碼片段啟動器**：全域快捷鍵喚出快捷面板，瞬間檢索你的 **Prompt 庫 / 程式碼片段 / 範本**，把內容一鍵送進 **ChatGPT、Claude、Cursor、Copilot、VS Code、Terminal、瀏覽器或任意輸入框**。
 
-[![Release: v1.8.1](https://img.shields.io/badge/Release-v1.8.1-blue.svg)](CHANGELOG.md)
+[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -129,7 +129,7 @@ PromptPanel 把上面這些全部塌進一條 sub-second 的鏈路——而你�
 - 🔐 **權限缺失也能用**：沒有 Accessibility 權限時只走「複製」，UI 明確告知
 - 📝 **多行內容**：範本內文不限長度
 - 📊 **執行日誌**：貼上失敗時可查
-- 🔄 **手動更新（GitHub Releases）**：Sparkle 已接入但預設關閉；正式 appcast 託管位就緒後再開啟自動檢查
+- 🔄 在設定中檢查更新，手動替換 Mac 應用程式。
 
 ### 永遠不會做（產品邊界）
 
@@ -181,9 +181,9 @@ open dist/PromptPanel.app
 - Xcode 15+（含 macOS 14 SDK）
 - Swift 5.10 工具鏈（`xcrun swift --version` 檢查）
 
-### 方式 B · 已簽名 / 已公證的發布版
+### 方式 B · GitHub Releases
 
-目前 GitHub Releases 只承載原始碼 / 文件發布說明，尚未附帶公證二進位產物。Developer ID 公證鏈路補齊前，先用 `./scripts/build-app.sh` 本地建置。
+[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — 下載 Mac 通用版 DMG 或 ZIP，或 Android 簽署的 APK。Mac 版採用 ad-hoc 簽署，未經 Apple 公證。
 
 ### 首次執行
 
@@ -232,7 +232,7 @@ open dist/PromptPanel.app
 | 面板行為 | `设置 → 通用 → 快捷面板` | 固定面板、鍵位提示列、精確面板寬高 |
 | 輔助使用權限、開機啟動 | `设置 → 通用` | 權限只影響自動貼上；開機啟動基於 `SMAppService` |
 | 備份 / 匯入匯出 / 診斷 | `设置 → 备份与维护` | `立即备份`、`导出/导入 JSON`、`导出/导入 MD`、`导出诊断` |
-| 更新通道 | GitHub Releases（手動） | Sparkle 2 已接入但目前發布未設定 appcast，訂閱 Releases 後手動替換 `.app` 即可 |
+| 更新通道 | GitHub Releases | 檢查更新後下載 DMG 或 ZIP，手動替換應用程式。 |
 | 資料庫位置 | `~/Library/Application Support/PromptPanel/promptpanel.db` | 單檔案，方便備份；同目錄下 `Backups/` 保留 7 份自動備份，`Recovery/` 保留 5 份復原產物 |
 | 日誌 | `~/Library/Logs/PromptPanel/` | 主視窗「运行概况」也能查看；執行日誌保留 30 天 |
 
@@ -240,7 +240,7 @@ open dist/PromptPanel.app
 
 - **本地優先是定義本身**：所有 Prompt 在你 Mac 的一個 SQLite 檔案裡，內文絕不上傳任何地方
 - **零遙測**：沒有埋點、沒有分析 SDK、沒有第三方當機回報
-- **網路存取**目前版本為零：Sparkle 已打包但 appcast 未設定，沒有任何對外請求；將來啟用更新檢查時也只拉簽名 feed
+- 詞庫預設儲存在本機。檢查更新會連線至 GitHub Releases 或自架鏡像，不會上傳詞條。啟用同步後才會將詞庫傳送至指定位置。
 - **沒有帳號體系**：根本沒有可登入的東西
 - **程式碼開源**：去 `Sources/PromptPanel/Core/` 翻程式碼就能驗證以上說法
 
@@ -285,7 +285,7 @@ open dist/PromptPanel.app
 - **自動貼上**：焦點恢復後用 `CGEvent` 合成 ⌘V
 - **開機啟動**：`SMAppService`
 - **更新**：[Sparkle 2](https://sparkle-project.org/)
-- **分發**：Developer ID + Apple 公證（不走 Mac App Store）
+- **發行** — ad-hoc 簽署，未經 Apple 公證
 - **建置**：Swift Package Manager，無 Xcode 工程
 
 完整選型決策見 [docs/技术选型.md](docs/技术选型.md)。
@@ -414,7 +414,7 @@ rm -rf ~/Library/Logs/PromptPanel                   # 執行日誌
 
 ### 我的 Prompt 會不會被發到雲上？
 
-不會。目前版本完全沒有網路呼叫。Sparkle 已打包，但 appcast feed 未設定，因此根本不會發出任何對外請求。Prompt 內文從不離開你的 Mac。
+詞庫預設儲存在本機。檢查更新會連線至 GitHub Releases 或自架鏡像，不會上傳詞條。啟用同步後才會將詞庫傳送至指定位置。
 
 ### 為什麼要 Accessibility 權限？
 

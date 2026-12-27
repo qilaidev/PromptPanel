@@ -18,7 +18,7 @@
 
 ## 本地加密与升级
 
-Android 正式版 [1.8.2（构建 20）](https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.2-android) 沿用原包名和签名。旧版在「设置 → 偏好 → 版本与一键更新」检查更新。如果旧版启动时闪退，请从发行页直接下载 `PromptPanel-1.8.2+20-android.apk` 覆盖安装。新版的入口在「设置 → 偏好 → 应用更新」。系统提示签名冲突时请停止安装，保留原应用和数据。
+Android 正式版 [1.9.0（构建 21）](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) 沿用原包名和签名。旧版在「设置 → 偏好 → 版本与一键更新」检查更新。如果旧版启动时闪退，请从发行页直接下载 `PromptPanel-1.9.0+21-android.apk` 覆盖安装。新版的入口在「设置 → 偏好 → 应用更新」。系统提示签名冲突时请停止安装，保留原应用和数据。
 
 保留应用数据，使用同一签名的新版 APK 覆盖安装。首次启动会在原生层迁移旧版 SQLite 词库、快照、恢复副本和偏好设置中的词库与同步凭据。迁移后不要覆盖安装不识别新版格式的旧 APK。建议升级前先导出词库并妥善保管原同步配置，词库导出文件不含同步令牌。
 
@@ -31,7 +31,7 @@ Android 正式版 [1.8.2（构建 20）](https://github.com/qilaidev/PromptPanel
 
 ## 开发与验证
 
-Android 宿主加载 `android/assets/index.html`。样式在 `panel.css`，页面按顺序加载本地脚本，无需前端打包服务。数据模型和持久化在 `store.js`，列表与速记在 `library.js`，编辑和参考词库在 `editor.js`，设置与云端同步分别在 `settings.js` 和 `sync.js`，事件与生命周期在 `app.js`。与 macOS 端共用 v2 同步协议。
+Android 宿主加载 `android/assets/index.html`。样式在 `panel.css`，页面按顺序加载本地脚本，无需前端打包服务。数据模型和持久化在 `store.js`，检索与匹配片段在 `search.js`，列表与速记在 `library.js`，编辑和参考词库在 `editor.js`，设置与云端同步分别在 `settings.js` 和 `sync.js`，事件与生命周期在 `app.js`。与 macOS 端共用 v2 同步协议。
 
 在仓库根目录运行交互与数据测试。
 

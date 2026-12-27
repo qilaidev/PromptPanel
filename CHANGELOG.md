@@ -6,7 +6,20 @@ The format is based on Keep a Changelog, and this project uses Conventional Comm
 
 ## [Unreleased]
 
-手机端与 Mac 界面重构，同步可靠性与数据安全改进。
+## [1.9.0] - 2026-12-27
+
+macOS 与 Android 同步发布 1.9.0（构建 21）。Mac 提供 Apple Silicon 和 Intel 通用 DMG、ZIP。Android 提供沿用原签名的 APK。发布页附有 `SHA256SUMS.txt`。
+
+### Added
+
+- **搜索命中片段。** 长正文中的匹配词会出现在结果行内，紧凑模式也能看到。标题、正文和标签可跨字段匹配多个关键词，支持全角 `＃`。复制、执行和编辑仍使用完整内容。
+- **组合筛选。** 类型和标签的计数会考虑另一项条件。修改搜索词时保留筛选，零结果时可仅清除筛选。Android 增加标签查找，弹窗返回时恢复焦点。
+- **独立配色。** Mac 新增与 Android 一致的黑白、海蓝、松绿和琥珀四套配色。切换明暗模式后保留本机选择。
+
+### Upgrade
+
+- **macOS 14 及以上。** 从应用内检查更新并打开 GitHub 发布页。备份后退出应用，手动替换 `PromptPanel.app`。Mac 版使用 ad-hoc 签名，未经 Apple 公证，系统可能拦截首次启动。未启用 Sparkle 自动安装。
+- **Android。** 在「设置 → 偏好 → 应用更新」检查并确认安装，或下载 APK 覆盖安装。保留旧应用和本机数据，遇到签名不一致时请停止。
 
 ### Fixed
 
@@ -89,6 +102,7 @@ PromptPanel 全新基线版本（`1.8.0+18`）：围绕**多设备智能双向�
   - **表面材质、对比度与设计原语**：拉开 Light 模式 `bg` / `surface` / `surfaceRaised` 层级与辅助文字对比度，收敛 `EntryLevel` 彩虹染色；`QuickPanelView` 接入 `.hudWindow` 毛玻璃、`LibraryView` 侧栏接入 `.sidebar` 毛玻璃并支持左右分栏拖拽调宽；主窗口与参考窗口启用透明一体化标题栏消除色差断层；统一 `PPActionButton`、`PPInteractiveButtonStyle`、`.focusableInputSurface` 与分主题 `.themedShadow`。
   - **组件降噪与细节打磨**：清理 `LibraryView` 中 5 处透明 `Menu` 遮罩 Hack 并补齐行拖拽 `.draggable(entry.id)`、修复 hover 操作条文字遮挡及待保存状态文案；`QuickPanelView` 仅在指针悬停时显示行快捷操作（保留键盘选中行元信息）、放宽行高至 `28pt / 32pt`、修复预览标签溢出与底栏提示；`ToastService` 改为顶部居中自适应尺寸毛玻璃 HUD（带淡入淡出动画）；`TrayManager` 补充 SF Symbol 兼容回退。
 
+[1.9.0]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0
 [Android 1.8.2]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.2-android
 [1.8.1]: https://github.com/qilaidev/PromptPanel/tree/bf53a13
 [1.8.0]: https://github.com/qilaidev/PromptPanel/releases/tag/v1.8.0

@@ -12,7 +12,7 @@
 PromptPanel 是一款本地优先的 **macOS Prompt 管理器**、**AI Prompt 启动器** 和 **代码片段启动器**：全局快捷键唤出快捷面板，瞬间检索你的 **Prompt 库 / 代码片段 / 模板**，把内容一键送进 **ChatGPT、Claude、Cursor、Copilot、VS Code、终端、浏览器或任意输入框**。
 
 [![Release Readiness](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml/badge.svg)](https://github.com/qilaidev/PromptPanel/actions/workflows/macos-release-readiness.yml)
-[![Release: v1.8.1](https://img.shields.io/badge/Release-v1.8.1-blue.svg)](CHANGELOG.md)
+[![Release: v1.9.0](https://img.shields.io/badge/Release-v1.9.0-blue.svg)](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](https://www.apple.com/macos)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10-orange.svg)](https://swift.org)
@@ -133,7 +133,7 @@ PromptPanel 把上面这些全部塌进一条 sub-second 的链路——而你�
 - 📝 **多行内容**：模板正文不限长度
 - 📊 **执行日志**：粘贴失败时可查
 - ☁️ **可选的开源自托管多端同步（`CloudSyncService` + `server/` + `mobile/`）**：词库默认保存在本机。多台 Mac 可以在「设置 → 云端同步」中选择网盘或 iCloud 共享文件。要和 Android 手机同步，按 [server/requirements.txt](server/requirements.txt) 安装依赖，部署自托管 Python 服务并配置 HTTPS。
-- 🔄 **手动更新（GitHub Releases）**：Sparkle 已接入但默认关闭；正式 appcast 托管位就绪后再开启自动检查
+- 🔄 在设置中检查更新，手动替换 Mac 应用。
 
 ### 永远不会做（产品边界）
 
@@ -185,9 +185,9 @@ open dist/PromptPanel.app
 - Xcode 15+（含 macOS 14 SDK）
 - Swift 5.10 工具链（`xcrun swift --version` 检查）
 
-### 方式 B · 已签名 / 已公证的发布版
+### 方式 B · GitHub Releases
 
-当前 GitHub Releases 只承载源码 / 文档发布说明，尚未附带公证二进制产物。Developer ID 公证链路补齐前，先用 `./scripts/build-app.sh` 本地构建。
+[v1.9.0 · macOS / Android](https://github.com/qilaidev/PromptPanel/releases/tag/v1.9.0) — 下载 Mac 通用版 DMG 或 ZIP，或 Android 签名 APK。Mac 版使用 ad-hoc 签名，未经 Apple 公证，系统可能阻止首次打开。也可以按上方步骤从源码构建。
 
 ### 首次运行
 
@@ -264,7 +264,7 @@ open dist/PromptPanel.app
 | 登录时启动 | `设置 → 通用 → 登录时启动` | 使用 `SMAppService` |
 | 同步与恢复 | `设置 → 云端同步` | 配置同步，或打开 `最近删除` 恢复 30 天内删除的词条 |
 | 备份 / 导入导出 / 诊断 | `设置 → 备份与维护` | `立即备份`、`导出/导入 JSON`、`导出/导入 Markdown`、`导出诊断` |
-| 更新通道 | GitHub Releases（手动） | Sparkle 2 已接入但当前发布未配置 appcast，订阅 Releases 后手动替换 `.app` 即可 |
+| 更新通道 | GitHub Releases | 在「设置 → 通用 → 软件版本」检查更新，退出后用新版本替换原应用。 |
 | 数据库位置 | `~/Library/Application Support/PromptPanel/promptpanel.db` | 单文件，方便备份；同目录下 `Backups/` 保留 7 份自动备份，`Recovery/` 保留 5 份恢复产物 |
 | 日志 | `~/Library/Logs/PromptPanel/` | 在 `设置 → 运行与记录 → 最近执行记录` 查看执行记录，保留 30 天 |
 
@@ -272,7 +272,7 @@ open dist/PromptPanel.app
 
 - **本地优先是定义本身**：所有 Prompt 在你 Mac 的一个 SQLite 文件里，正文绝不上传任何地方
 - **零遥测**：没有埋点、没有分析 SDK、没有第三方崩溃上报
-- **网络访问**当前版本为零：Sparkle 已打包但 appcast 未配置，没有任何对外请求；将来启用更新检查时也只拉签名 feed
+- 词库默认保存在本机。检查更新时会访问 GitHub Releases 或自托管镜像，不上传词条。开启同步后才会将词库同步到指定位置。
 - **没有账号体系**：根本没有可登录的东西
 - **代码开源**：去 `Sources/PromptPanel/Core/` 翻代码就能验证以上说法
 
@@ -317,7 +317,7 @@ open dist/PromptPanel.app
 - **自动粘贴**：焦点恢复后用 `CGEvent` 合成 ⌘V
 - **开机启动**：`SMAppService`
 - **更新**：[Sparkle 2](https://sparkle-project.org/)
-- **分发**：Developer ID + Apple 公证（不走 Mac App Store）
+- **分发** — ad-hoc 签名，未经 Apple 公证
 - **构建**：Swift Package Manager，无 Xcode 工程
 
 完整选型决策见 [docs/技术选型.md](docs/技术选型.md)。
