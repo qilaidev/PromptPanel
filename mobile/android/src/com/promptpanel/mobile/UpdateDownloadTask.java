@@ -14,9 +14,13 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class UpdateDownloadTask implements Runnable {
     private static final String GITHUB_LATEST_URL = "https://api.github.com/repos/qilaidev/PromptPanel/releases/latest";
+    private static final Pattern APK_NAME = Pattern.compile(
+            "PromptPanel-([0-9]+\\.[0-9]+\\.[0-9]+)\\+([1-9][0-9]{0,9})-android\\.apk");
 
     private final MainActivity activity;
     private final String syncEndpoint;
@@ -156,6 +160,17 @@ public class UpdateDownloadTask implements Runnable {
         }
     }
 
+    // A shared release (or an older mirror) may report the macOS version at the top level.
+    private static JSONObject apkVersion(String name, String version, int build) throws Exception {
+        Matcher match = APK_NAME.matcher(name);
+        if (match.matches()) {
+            version = match.group(1);
+            build = Integer.parseInt(match.group(2));
+        }
+        if (version.isEmpty()) throw new IllegalStateException("未找到 Android 版本信息");
+        return new JSONObject().put("version", version).put("build", build);
+    }
+
     private JSONObject resolveCandidate() throws Exception {
         String mirrorUpdateUrl = buildMirrorUpdateUrl(syncEndpoint, manualTrigger);
         Exception mirrorErr = null;
@@ -166,16 +181,14 @@ public class UpdateDownloadTask implements Runnable {
                 JSONObject apkObj = json.optJSONObject("androidApk");
                 String ver = json.optString("version", "").trim();
                 int build = json.optInt("build", 0);
-                if (!ver.isEmpty() && apkObj != null) {
+                if (apkObj != null) {
                     String sha = apkObj.optString("sha256", "").trim().toLowerCase(Locale.US);
                     String ghUrl = apkObj.optString("githubUrl", "").trim();
                     String mirrorPath = apkObj.optString("mirrorPath", "").trim();
                     String mirrorApkUrl = resolveMirrorDownloadUrl(mirrorUpdateUrl, mirrorPath);
                     String primary = !mirrorApkUrl.isEmpty() ? mirrorApkUrl : ghUrl;
                     if (!primary.isEmpty()) {
-                        JSONObject out = new JSONObject();
-                        out.put("version", ver);
-                        out.put("build", build);
+                        JSONObject out = apkVersion(apkObj.optString("name", ""), ver, build);
                         out.put("sha256", sha);
                         out.put("primaryUrl", primary);
                         out.put("fallbackUrl", ghUrl);
@@ -205,7 +218,6 @@ public class UpdateDownloadTask implements Runnable {
         JSONObject rel = new JSONObject(raw);
         String tag = rel.optString("tag_name", "").trim();
         String ver = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
-        int build = 0;
         JSONArray assets = rel.optJSONArray("assets");
         String apkName = "";
         String apkUrl = "";
@@ -224,23 +236,12 @@ public class UpdateDownloadTask implements Runnable {
                     apkName = name;
                     apkUrl = dl;
                     String digest = a.optString("digest", "");
-                    if (digest.startsWith("sha256:")) {
-                        apkSha = digest.substring("sha256:".length()).toLowerCase(Locale.US);
-                    }
-                    int plusIdx = name.indexOf('+');
-                    int dashIdx = name.lastIndexOf("-android.apk");
-                    if (name.startsWith("PromptPanel-") && plusIdx > 12 && dashIdx > plusIdx) {
-                        ver = name.substring("PromptPanel-".length(), plusIdx);
-                        try {
-                            build = Integer.parseInt(name.substring(plusIdx + 1, dashIdx));
-                        } catch (Exception ignored) {
-                        }
-                    }
+                    apkSha = digest.startsWith("sha256:") ? digest.substring("sha256:".length()).toLowerCase(Locale.US) : "";
                 }
             }
         }
 
-        if (apkUrl.isEmpty() || ver.isEmpty()) {
+        if (apkUrl.isEmpty()) {
             throw new IllegalStateException("未在最新发行版中找到 Android 安装包");
         }
 
@@ -268,9 +269,7 @@ public class UpdateDownloadTask implements Runnable {
             }
         }
 
-        JSONObject out = new JSONObject();
-        out.put("version", ver);
-        out.put("build", build);
+        JSONObject out = apkVersion(apkName, ver, 0);
         out.put("sha256", apkSha);
         out.put("primaryUrl", apkUrl);
         out.put("fallbackUrl", "");

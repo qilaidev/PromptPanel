@@ -195,6 +195,38 @@ test('a token is not carried over to a different host', () => {
   assert.equal(app.prefs.auto, false);
 });
 
+test('APK links preserve the proxy path and omit credentials, queries and fragments', () => {
+  const app = boot({ saved: library([]) });
+  assert.equal(app.run('resolveDirectAndroidApkUrl()'), 'https://github.com/qilaidev/PromptPanel/releases/latest');
+  for (const suffix of ['', '/v1/sync/', '/health', '/v1/promptpanel', '/v1/update']) {
+    app.prefs.endpoint = 'https://user@mine.example:9443/panel' + suffix + '?q=ignored#ignored';
+    assert.equal(app.run('resolveDirectAndroidApkUrl()'), 'https://mine.example:9443/panel/v1/update/download/android.apk');
+  }
+  app.prefs.endpoint = 'https://mine.example/v1/sync';
+  assert.equal(app.run('resolveDirectAndroidApkUrl()'), 'https://mine.example/v1/update/download/android.apk');
+});
+
+test('only a manually requested, verified update opens the installer automatically', () => {
+  const checks = [];
+  let installs = 0;
+  const app = boot({ saved: library([]), bridge: {
+    getAppVersionInfo: () => '1.8.2+20',
+    checkAppUpdate: (...args) => checks.push(args),
+    installDownloadedUpdate: () => { installs++; return 'LAUNCHED'; }
+  } });
+  app.run('onTapCheckOrInstallUpdate()');
+  assert.deepEqual(checks, [[true, true]]);
+  app.run('__onUpdateCheckResult({ state: "up_to_date", manual: true })');
+  assert.match(app.byId('appUpdateStatusText').textContent, /v1\.8\.2 \(20\)/);
+  app.run('__onUpdateCheckResult({ state: "error", manual: true, message: "SHA-256" })');
+  app.run('__onUpdateCheckResult({ state: "ready", version: "1.8.3", manual: false })');
+  assert.equal(installs, 0);
+  app.run('onTapCheckOrInstallUpdate()');
+  assert.equal(installs, 1);
+  app.run('__onUpdateCheckResult({ state: "ready", version: "1.8.3", manual: true })');
+  assert.equal(installs, 2);
+});
+
 test('sync cursor survives a restart without storing credentials in WebView metadata', () => {
   const endpoint = 'https://mine.example/v1/sync';
   const token = 'fixture-' + crypto.randomUUID();

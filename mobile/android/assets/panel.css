@@ -212,7 +212,7 @@ select { cursor: pointer; min-height: 44px; max-width: 100%; }
 .all-entries .list-tools { flex: 1; }
 .all-entries .sort-wrap { order: -1; width: auto; margin-right: auto; padding-left: 0; }
 .all-entries #sortModeLabel { display: inline; font-weight: 600; }
-.picker select, .sort-wrap select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.picker select, .sort-wrap select { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; }
 .sort-wrap:focus-within, .picker:focus-within { outline: 2px solid var(--accent); border-radius: 8px; }
 .tabs { align-self: stretch; gap: clamp(16px, 5vw, 28px); }
 .tabs button {
@@ -251,7 +251,7 @@ select { cursor: pointer; min-height: 44px; max-width: 100%; }
 }
 #entryList { padding-bottom: 20px; }
 .entry-swipe-wrap { position: relative; overflow: hidden; touch-action: pan-y; }
-.swipe-bg { position: absolute; inset: 0; display: flex; align-items: center; color: #fff; padding: 0 8px; font-size: 13px; visibility: hidden; }
+.swipe-bg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; color: #fff; padding: 0 8px; font-size: 13px; visibility: hidden; }
 .swiping-left { visibility: visible; justify-content: flex-end; background: #b93139; }
 .swiping-right { visibility: visible; background: #343434; }
 .entry-row {
@@ -382,7 +382,7 @@ mark { background: var(--accent); color: var(--on-accent); }
 .kind-picker button[aria-pressed="true"]::before, .composer button:active::before {
   content: "";
   position: absolute;
-  inset: 5px 0;
+  top: 5px; right: 0; bottom: 5px; left: 0;
   background: currentColor;
   opacity: .15;
   border-radius: 8px;
@@ -411,7 +411,9 @@ mark { background: var(--accent); color: var(--on-accent); }
 }
 :root:not(.writing-jot) .composer:not(.has-text) textarea { min-height: 44px; height: 44px; line-height: 44px; }
 :root:not(.writing-jot) .composer:not(.has-text) .composer-tools { flex: none; margin: 0; }
-:root:not(.writing-jot) .composer:not(.has-text) :is(.jot-tag, .send-btn, .kind-picker svg) { display: none; }
+:root:not(.writing-jot) .composer:not(.has-text) .jot-tag,
+:root:not(.writing-jot) .composer:not(.has-text) .send-btn,
+:root:not(.writing-jot) .composer:not(.has-text) .kind-picker svg { display: none; }
 .send-btn svg { stroke-width: 2.1; }
 .bottom-nav {
   border-top: 1px solid var(--rule);
@@ -620,6 +622,19 @@ summary { padding: 14px 0; font-size: 15px; color: var(--text-sub); }
 }
 @media (hover: hover) {
   button:enabled:hover:not(.btn-primary, .composer *, .active, #composeBtn), summary:hover { background: var(--field); color: var(--accent); }
+}
+
+/* The stock Android 10 WebView lacks clamp(), flex gap and logical margins. */
+@supports not (inset: 0) {
+  :root { --edge: 16px; }
+  .tabs button + button { margin-left: 10px; }
+  .tabs small { margin-left: 4px; }
+  .settings-tabs { margin: 0 var(--edge); }
+  .settings-tabs button + button { margin-left: 20px; }
+  .btn-row > button + button { margin-left: 8px; }
+  .entry-meta > * + * { margin-left: 8px; }
+  .empty-state { padding: 32px var(--edge); }
+  #toastEl, #bannerStrip { margin: 0 auto; }
 }
 
 @media (max-width: 410px) {

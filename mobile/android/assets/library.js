@@ -280,8 +280,8 @@ function selectQuickKind(kind) {
 
 function insertJotTag() {
   const input = byId('mobileQuickJotInput');
-  const start = input.selectionStart ?? input.value.length;
-  const end = input.selectionEnd ?? start;
+  const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+  const end = input.selectionEnd == null ? start : input.selectionEnd;
   const prefix = start && !/\s/.test(input.value[start - 1]) ? ' #' : '#';
   input.value = input.value.slice(0, start) + prefix + input.value.slice(start);
   input.focus();
@@ -796,8 +796,8 @@ function onRowTouchMove(ev, wrapEl) {
   // Apply 12px deadzone after lock and smooth resistance past 72px
   if (dx > 0 && swipeState.canComplete === undefined) {
     const entry = store.entries.find(e => e.id === swipeState.id);
-    swipeState.canComplete = entry?.type === 'todo';
-    swipeState.completionLabel = entry?.isCompleted ? '恢复' : '完成';
+    swipeState.canComplete = !!entry && entry.type === 'todo';
+    swipeState.completionLabel = entry && entry.isCompleted ? '恢复' : '完成';
   }
   if (dx > 0 && !swipeState.canComplete) {
     swipeState.dx = 0;
@@ -850,7 +850,7 @@ function onRowTouchCancel(wrapEl) {
 
 function onRowTouchEnd(ev, wrapEl) {
   if (!swipeState || swipeState.wrap !== wrapEl) return;
-  if (ev.touches?.length || wrapEl.isConnected === false) return onRowTouchCancel(wrapEl);
+  if ((ev.touches && ev.touches.length) || wrapEl.isConnected === false) return onRowTouchCancel(wrapEl);
   const st = swipeState;
   swipeState = null;
   if (st.row) st.row.style.transition = '';
@@ -944,9 +944,9 @@ function toggleTodoDone(entryId) {
 function writeSystemClipboard(label, text, onSuccess, onFailure = () => showToast('复制失败，请检查剪贴板权限或内容长度')) {
   let copied = false;
   try {
-    if (window.AndroidBridge?.copyText) {
+    if (window.AndroidBridge && AndroidBridge.copyText) {
       copied = AndroidBridge.copyText(label || 'PromptPanel', text) !== false;
-    } else if (navigator.clipboard?.writeText) {
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
       return navigator.clipboard.writeText(text).then(onSuccess, onFailure);
     }
   } catch (_) { return onFailure(); }

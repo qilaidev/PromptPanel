@@ -429,7 +429,7 @@ function canSaveToGroup(id) {
 
 let clipboardTargetId = null;
 function refreshClipboardPreview() {
-  const native = !!window.AndroidBridge?.readClipboardText;
+  const native = !!(window.AndroidBridge && AndroidBridge.readClipboardText);
   clipboardPreviewText = native ? readSystemClipboard() : '';
   for (const id of ['refClipboardPreview', 'quickClipPreview']) {
     const box = byId(id);

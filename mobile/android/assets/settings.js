@@ -150,8 +150,8 @@ function refreshAppUpdateCardUI() {
     btnEl.textContent = pct >= 0 ? `正在下载 v${appUpdatePhase.version} (${pct}%)` : `正在下载校验 v${appUpdatePhase.version}…`;
     btnEl.disabled = true;
     statusEl.textContent = pct >= 0
-      ? `正在下载新版本 v${appUpdatePhase.version}（${pct}%）并校验 SHA-256 签名…`
-      : `正在下载新版本 v${appUpdatePhase.version} 并校验 SHA-256 签名…`;
+      ? `正在下载新版本 v${appUpdatePhase.version}（${pct}%）并核对 SHA-256 校验值…`
+      : `正在下载新版本 v${appUpdatePhase.version} 并核对 SHA-256 校验值…`;
   } else if (st === 'ready') {
     if (badgeEl) badgeEl.textContent = `新版 v${appUpdatePhase.version}`;
     btnEl.textContent = `立即安装 v${appUpdatePhase.version}`;
@@ -217,8 +217,12 @@ function resolveDirectAndroidApkUrl() {
     try {
       const u = new URL(ep);
       if (u.protocol === 'http:' || u.protocol === 'https:') {
-        u.pathname = '/download/android';
+        const prefix = u.pathname.replace(/\/+$/, '').replace(/\/(?:v1\/(?:sync|promptpanel|update|health)|sync|health)$/, '');
+        u.pathname = prefix + '/v1/update/download/android.apk';
+        u.username = '';
+        u.password = '';
         u.search = '';
+        u.hash = '';
         return u.toString();
       }
     } catch (e) {}
@@ -562,7 +566,7 @@ function readSyncForm() {
 
 function saveSyncSettings(silent = false) {
   if (storageLocked) return false;
-  if (!window.AndroidBridge?.saveSettings) {
+  if (!window.AndroidBridge || !AndroidBridge.saveSettings) {
     showToast('网页预览不保存同步配置，请在 Android 客户端配对');
     return false;
   }

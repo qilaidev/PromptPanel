@@ -260,7 +260,7 @@ if (storageLocked) {
   byId('appShell').hidden = true;
   byId('storageLocked').hidden = false;
 } else {
-  byId('privateKeyHint').hidden = !window.AndroidBridge?.usesPrivateFileKey?.();
+  byId('privateKeyHint').hidden = !(window.AndroidBridge && AndroidBridge.usesPrivateFileKey && AndroidBridge.usesPrivateFileKey());
   loadListDensity();
   restoreJotDraft();
   updateBottomNavActiveState();

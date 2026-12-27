@@ -141,7 +141,7 @@ async function testCloudConnection() {
     if (code >= 200 && code < 300) {
       let info;
       try { info = JSON.parse(body); } catch (e) {}
-      if (typeof info?.authenticated !== 'boolean') {
+      if (!info || typeof info.authenticated !== 'boolean') {
         throw new Error('服务未返回有效的健康检查结果，请检查同步服务地址');
       }
       if (!info.authenticated) {

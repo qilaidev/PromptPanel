@@ -411,9 +411,9 @@ function saveSyncRuntimeState() {
 function resetSyncedCursorForCreds({ ep, tk }) {
   // Only the native opaque identifier may survive a restart. Older hosts
   // compare credentials in memory and start with a full pull on next launch.
-  const targetId = window.AndroidBridge?.getSyncTargetId?.() || null;
+  const targetId = window.AndroidBridge && AndroidBridge.getSyncTargetId && AndroidBridge.getSyncTargetId() || null;
   if (targetId ? targetId === lastSyncedTargetId :
-    sessionCredentials?.ep === ep && sessionCredentials.tk === tk) return;
+    sessionCredentials && sessionCredentials.ep === ep && sessionCredentials.tk === tk) return;
   sessionCredentials = targetId ? null : { ep, tk };
   lastSyncedTargetId = targetId;
   lastSyncedRevision = null;
@@ -474,7 +474,7 @@ function loadPreferencesAndStore() {
       raw = bridge.loadStore();
       if (bridge.getStoreLoadStatus) status = bridge.getStoreLoadStatus();
       if (status === 'locked' || status === 'unreadable') throw new Error('Protected storage unavailable');
-      if (!raw?.trim() && status !== 'empty') throw new Error('Missing library');
+      if ((!raw || !raw.trim()) && status !== 'empty') throw new Error('Missing library');
     } else {
       raw = localStorage.getItem('promptpanel_mobile_store_v2') || '';
     }
