@@ -854,6 +854,27 @@ class SyncServerHTTPTests(unittest.TestCase):
         self.assertIn("ConnectionResetError", logged["message"])
 
 
+    def test_updates_use_platform_asset_versions_without_poisoning_shared_cache(self) -> None:
+        assets = [
+            {"name": "PromptPanel-1.8.2+20-android.apk", "browser_download_url": "https://example.org/app"},
+            {"name": "PromptPanel-1.8.0+18-macos.zip", "browser_download_url": "https://example.org/zip"},
+        ]
+        for ordered in (assets, list(reversed(assets))):
+            body = json.dumps({"tag_name": "v1.8.2-android", "assets": ordered}).encode()
+            with mock.patch.multiple(srv, _CACHED_RELEASE_MANIFEST=None, _LAST_RELEASE_ATTEMPT_MONO=None):
+                with mock.patch.object(srv, "_fetch_url_bytes", return_value=body) as fetch:
+                    for agent, version, build in [
+                        ("PromptPanel-macOS-Updater", "1.8.0", 18),
+                        ("PromptPanel-Android-Updater/1.8.0", "1.8.2", 20),
+                        ("PromptPanel-macOS-Updater", "1.8.0", 18),
+                    ]:
+                        code, headers, manifest = self._request("GET", "/v1/update", headers={"User-Agent": agent})
+                        self.assertEqual(code, 200)
+                        self.assertIn("User-Agent", headers["Vary"])
+                        self.assertEqual((manifest["version"], manifest["build"]), (version, build))
+                        self.assertEqual(manifest["androidApk"]["name"], assets[0]["name"])
+                    self.assertEqual(fetch.call_count, 1)
+
     def test_health_is_not_an_unlimited_token_oracle(self) -> None:
         srv.ALLOWED_TOKENS = ["the-only-valid-token"]
         srv.AUTH_FAIL_MAX = 3

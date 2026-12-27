@@ -673,6 +673,17 @@ def _cached_release_manifest(force_refresh: bool) -> dict[str, Any] | None:
         return dict(_CACHED_RELEASE_MANIFEST) if recently_tried or (fresh and not force_refresh) else None
 
 
+def _manifest_for_client(manifest: dict[str, Any], user_agent: str) -> dict[str, Any]:
+    # Older updaters read only the top-level version. Never modify the shared cache.
+    key = "macosZip" if user_agent.startswith("PromptPanel-macOS-Updater") else "androidApk"
+    asset = manifest.get(key)
+    if isinstance(asset, dict):
+        match = _ASSET_VERSION_RE.match(str(asset.get("name") or ""))
+        if match:
+            return {**manifest, "version": match.group(1), "build": int(match.group(2))}
+    return manifest
+
+
 def resolve_latest_release_manifest(force_refresh: bool = False) -> dict[str, Any]:
     global _CACHED_RELEASE_MANIFEST, _CACHED_RELEASE_FETCHED_MONO, _LAST_RELEASE_ATTEMPT_MONO
     cached = _cached_release_manifest(force_refresh)
@@ -692,18 +703,12 @@ def resolve_latest_release_manifest(force_refresh: bool = False) -> dict[str, An
             raw_bytes = _fetch_url_bytes(api_url, timeout=10.0, accept="application/vnd.github+json")
             rel = json.loads(raw_bytes.decode("utf-8"))
             tag_name = str(rel.get("tag_name") or "").strip()
-            short_ver = tag_name.lstrip("vV")
-            build_num = 0
             sha_map: dict[str, str] = {}
             assets = rel.get("assets") or []
 
             for asset in assets:
                 name = str(asset.get("name") or "")
                 dl_url = str(asset.get("browser_download_url") or "")
-                m = _ASSET_VERSION_RE.search(name)
-                if m:
-                    short_ver = m.group(1)
-                    build_num = int(m.group(2))
                 if name == "SHA256SUMS.txt" and dl_url:
                     try:
                         sums_text = _fetch_url_bytes(dl_url, timeout=10.0).decode("utf-8", errors="replace")
@@ -752,11 +757,13 @@ def resolve_latest_release_manifest(force_refresh: bool = False) -> dict[str, An
                         "mirrorPath": "/v1/update/download/android.apk",
                     }
 
+            default_asset = android_apk_info or macos_zip_info or macos_dmg_info or {}
+            version = _ASSET_VERSION_RE.match(default_asset.get("name", ""))
             manifest = {
                 "repository": GITHUB_RELEASE_REPO,
                 "tag": tag_name,
-                "version": short_ver,
-                "build": build_num,
+                "version": version.group(1) if version else tag_name.lstrip("vV"),
+                "build": int(version.group(2)) if version else 0,
                 "publishedAt": str(rel.get("published_at") or ""),
                 "releaseUrl": str(rel.get("html_url") or f"https://github.com/{GITHUB_RELEASE_REPO}/releases/latest"),
                 "notes": str(rel.get("body") or "")[:4000],
@@ -1692,7 +1699,8 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
             self._handle_health()
         elif path in ("/update", "/v1/update"):
             force = query.get("force", ["0"])[0] in ("1", "true", "yes")
-            self._send_json(HTTPStatus.OK, self._release_manifest(force))
+            manifest = _manifest_for_client(self._release_manifest(force), self.headers.get("User-Agent", ""))
+            self._send_json(HTTPStatus.OK, manifest, extra_headers={"Vary": "User-Agent, Accept-Encoding"})
         elif path in RELEASE_DOWNLOADS:
             self._handle_release_download(*RELEASE_DOWNLOADS[path])
         elif path in SYNC_PATHS:
