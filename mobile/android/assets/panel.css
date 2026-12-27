@@ -17,10 +17,18 @@
   --text-muted: #676767;
   --rule: #e8e8e8;
   --outline: #d0d0d0;
-  --accent: #101010;
+  --mono: #101010;
+  --blue: #164e90;
+  --pine: #085643;
+  --amber: #844409;
+  --mono-soft: #eaeaea;
+  --blue-soft: #e3eefa;
+  --pine-soft: #dff1ea;
+  --amber-soft: #faecd9;
+  --accent: var(--mono);
   --on-accent: #fff;
-  --selected: #eaeaea;
-  --success: #111;
+  --selected: var(--mono-soft);
+  --success: var(--accent);
   --danger: #a92226;
   --shadow: 0 4px 18px rgb(0 0 0 / .12);
   --code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -36,13 +44,23 @@ html[data-theme="dark"], html[data-theme="system"][data-system-theme="dark"] {
   --text-muted: #a3a3a3;
   --rule: #2d2d2d;
   --outline: #484848;
-  --accent: #f4f4f4;
+  --mono: #f4f4f4;
+  --blue: #a4cfff;
+  --pine: #89e0bc;
+  --amber: #ffca86;
+  --mono-soft: #303030;
+  --blue-soft: #192f49;
+  --pine-soft: #14362c;
+  --amber-soft: #402e18;
   --on-accent: #101010;
-  --selected: #303030;
-  --success: #f4f4f4;
   --danger: #ff9696;
   --shadow: none;
 }
+/* The page and each radio sample share the same light/dark ink and selection colors. */
+[data-palette="mono"] { --accent: var(--mono); --selected: var(--mono-soft); }
+[data-palette="blue"] { --accent: var(--blue); --selected: var(--blue-soft); }
+[data-palette="pine"] { --accent: var(--pine); --selected: var(--pine-soft); }
+[data-palette="amber"] { --accent: var(--amber); --selected: var(--amber-soft); }
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
 [hidden], .symbols { display: none !important; }
 #storageLocked {
@@ -226,7 +244,7 @@ select { cursor: pointer; min-height: 44px; max-width: 100%; }
   justify-content: flex-start;
   border-radius: 0;
 }
-.tabs button.active { font-weight: 600; color: var(--text); }
+.tabs button.active { font-weight: 600; color: var(--accent); }
 .tabs button.active::after {
   content: "";
   position: absolute;
@@ -234,7 +252,7 @@ select { cursor: pointer; min-height: 44px; max-width: 100%; }
   left: 0;
   right: 0;
   height: 3px;
-  background: var(--text);
+  background: currentColor;
 }
 .tabs small { font-size: 13px; font-weight: 500; }
 #activeFilters { font-size: 14px; max-width: 56%; color: var(--text); font-weight: 600; }
@@ -277,7 +295,7 @@ select { cursor: pointer; min-height: 44px; max-width: 100%; }
 .entry-leading { color: var(--text); }
 .entry-leading svg { width: 20px; height: 20px; }
 .check-square { border: 1.7px solid currentColor; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 5px; color: var(--text); }
-.done .check-square { background: var(--text); }
+.done .check-square { color: var(--accent); background: var(--accent); }
 .check-square svg { color: var(--surface); width: 14px; height: 14px; stroke-width: 2.4; }
 .todo-check-btn.done, .row-copy-btn.copied { color: var(--success); }
 .row-copy-btn svg { width: 18px; height: 18px; }
@@ -432,7 +450,7 @@ mark { background: var(--accent); color: var(--on-accent); }
   gap: 4px;
 }
 .bottom-nav svg { width: 22px; height: 22px; }
-.bottom-nav .active { color: var(--text); font-weight: 600; }
+.bottom-nav .active { color: var(--accent); font-weight: 600; }
 .bottom-nav .active svg { stroke-width: 2.3; }
 #composeBtn {
   flex: none;
@@ -463,6 +481,36 @@ mark { background: var(--accent); color: var(--on-accent); }
 .settings-row + .settings-row { border-top: 1px solid var(--rule); }
 .settings-row select { text-align: right; color: var(--text-sub); max-width: 60%; font-size: 15px; }
 .settings-row button { flex: none; }
+.palette-row { flex-wrap: wrap; }
+.palette-options { display: flex; flex-wrap: wrap; margin-left: auto; }
+.palette-options label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 56px;
+  color: var(--text-sub);
+  font-size: 13px;
+  cursor: pointer;
+}
+.palette-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.palette-options span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  margin-bottom: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.palette-options svg { width: 16px; height: 16px; stroke-width: 3; visibility: hidden; }
+.palette-options input:checked + span svg { visibility: visible; }
+.palette-options input:focus + span {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
 #syncStatusText { white-space: pre-wrap; }
 .settings-body .btn-danger { margin-top: 16px; }
 .form-group { display: block; margin: 16px 0; font-size: 14px; color: var(--text-sub); }

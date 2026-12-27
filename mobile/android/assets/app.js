@@ -261,6 +261,7 @@ if (storageLocked) {
   byId('storageLocked').hidden = false;
 } else {
   byId('privateKeyHint').hidden = !(window.AndroidBridge && AndroidBridge.usesPrivateFileKey && AndroidBridge.usesPrivateFileKey());
+  loadColorPalette();
   loadListDensity();
   restoreJotDraft();
   updateBottomNavActiveState();

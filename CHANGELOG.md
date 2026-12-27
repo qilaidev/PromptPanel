@@ -38,6 +38,7 @@ The format is based on Keep a Changelog, and this project uses Conventional Comm
 
 ## [Android 1.8.2] - 2026-12-27
 
+- 在「设置 → 偏好 → 界面配色」选择黑白、海蓝、松绿或琥珀。配色与深浅主题独立，重启后保留。
 - 正式 APK 的构建号升至 20，沿用原签名。旧版无法启动时可以直接覆盖安装，切勿先卸载或清除数据。
 - 以 AES-GCM 加密取代 Base64 存储回退。启动时迁移词库、快照和同步凭据，核对密文后再清理旧偏好项。原密钥缺失或迁移失败时保留原数据，暂停写入与同步。
 - 修复部分设备启动时的系统栏初始化崩溃，兼容 Android 10 自带的 WebView 74。旧系统若出现页面无法加载的提示，请更新系统 WebView。

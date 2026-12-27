@@ -83,6 +83,23 @@ const lastGroup = {};
 const listPositions = new Map();
 let rememberingList = false;
 
+const PALETTE_KEY = 'promptpanel_color_palette';
+function setColorPalette(value, persist = false) {
+  const palette = ['mono', 'blue', 'pine', 'amber'].includes(value) ? value : 'mono';
+  document.documentElement.dataset.palette = palette;
+  byId('palette-' + palette).checked = true;
+  if (persist) {
+    try { localStorage.setItem(PALETTE_KEY, palette); }
+    catch (_) { showToast('本次已切换，未能保存配色偏好'); }
+  }
+}
+
+function loadColorPalette() {
+  let saved = null;
+  try { saved = localStorage.getItem(PALETTE_KEY); } catch (_) {}
+  setColorPalette(saved);
+}
+
 const DENSITY_KEY = 'promptpanel_list_density';
 function setListDensity(value, persist = false) {
   const mode = ['compact', 'standard', 'detailed'].includes(value) ? value : 'standard';

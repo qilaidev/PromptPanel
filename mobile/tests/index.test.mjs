@@ -455,6 +455,35 @@ test('library search combines the tag and text, escapes highlighted titles and r
   assert.equal(app.byId('entryCountLabel').textContent, '3 条');
 });
 
+test('palette survives restart separately from appearance, density, library and sync settings', () => {
+  const app = boot({ storage: { promptpanel_color_palette: 'obsolete', promptpanel_list_density: 'compact' } });
+  assert.equal(app.run('document.documentElement.dataset.palette'), 'mono');
+  const before = app.run('JSON.stringify(store)');
+  for (const palette of ['blue', 'pine', 'amber', 'mono']) {
+    app.run(`setColorPalette('${palette}', true)`);
+    for (const theme of ['light', 'dark', 'system']) {
+      app.run(`onChangeThemeMode('${theme}'); setSystemAppearance(true); setSystemAppearance(false)`);
+      assert.equal(app.run('document.documentElement.dataset.palette'), palette);
+      assert.equal(app.run('document.documentElement.dataset.density'), 'compact');
+    }
+    const reopened = boot({ storage: Object.fromEntries(app.local) });
+    assert.equal(reopened.run('document.documentElement.dataset.palette'), palette);
+    assert.equal(reopened.byId('palette-' + palette).checked, true);
+  }
+  assert.equal(app.run('JSON.stringify(store)'), before);
+  assert.equal(app.calls.settings.length, 0);
+});
+
+test('palette stays usable with blocked local storage', () => {
+  const app = boot({ saved: library([entry('kept')]) });
+  app.run('localStorage.getItem = localStorage.setItem = () => { throw Error() }; loadColorPalette()');
+  assert.equal(app.run('document.documentElement.dataset.palette'), 'mono');
+  app.run("setColorPalette('pine', true)");
+  assert.equal(app.run('document.documentElement.dataset.palette'), 'pine');
+  assert.match(app.byId('toastEl').textContent, /未能保存配色/);
+  assert.ok(find(app, 'kept'));
+});
+
 test('list density is a device preference, with one-line summaries as the fallback', () => {
   const app = boot({ storage: { promptpanel_list_density: 'unknown' } });
   assert.equal(app.run('document.documentElement.dataset.density'), 'standard');
