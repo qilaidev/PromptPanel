@@ -106,8 +106,8 @@ These are permanent product boundaries, not missing v1 features.
 - Menu bar: `NSStatusItem`.
 - Hotkey: KeyboardShortcuts.
 - Storage: SQLite via GRDB.
-- Search supports project scopes, keyword combinations and an exact, case-insensitive tag filter on Mac.
-- Ranking: pinned entries first, then a frecency score `use_count * 2^(-days_idle / 90)` shared by the SQL `ORDER BY` and the panel's in-memory comparator, then recency, then raw use count.
+- Mac library, reference window and quick panel searches combine keywords across titles, bodies and tags. The first #tag or ＃tag filters by exact tag name, ignoring case.
+- The quick panel uses the database order for numbered shortcuts. Unfinished entries come first, then pinned status, frecency (`use_count * 2^(-days_idle / 90)`), recency and use count.
 - Paste automation: `CGEvent` Command-V after restoring the target app.
 - Login item: `SMAppService`.
 - Update checks use GitHub Releases or the configured mirror.

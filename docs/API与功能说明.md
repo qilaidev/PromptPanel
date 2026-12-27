@@ -75,6 +75,7 @@ AppDelegate / AppState
 | `entries` | Prompt / snippet / todo / note 词条。 | `project_id`, `title`, `content`, `type`, `is_pinned`, `is_completed`, `sort_order`, `use_count`, `last_used_at`, `source_entry_id`, `tags`, `deleted_at` |
 | `entry_versions` | 词条历史版本快照。 | `id`, `entry_id`, `version_number`, `title`, `content`, `change_note`, `created_at` |
 | `entries_fts` | FTS5 (`trigram`) 全文索引。 | `title`, `content`, `tags` |
+| `entry_tags` | 标签精确筛选与短词匹配。 | `entry_id`, `tag_lower` |
 | `app_settings` | 本地设置键值。 | `key`, `value` |
 | `sync_metadata` | 可选多端同步元数据。 | `key`, `value`, `updated_at` |
 | `execution_logs` | 执行诊断。 | `entry_id`, `project_id`, `front_app_bundle_id`, `observed_app_bundle_id`, `failure_reason`, `total_duration_ms` |
@@ -92,6 +93,7 @@ AppDelegate / AppState
 | v6 | `v6_retire_entry_sort_order` | 清零历史 `entries.sort_order`，排序全面改用 frecency（列保留仅兼容归档导入导出）。 |
 | v7 | `v7_workspace_versions_and_sync` | 新增工作区三层角色（`group_kind`）、归档状态、内置 `速记与待办`、待办完成态、`entry_versions` 历史版本表及 `sync_metadata` 同步元数据表。 |
 | v8 | `v8_fts_trigram_and_narrow_update_trigger` | 升级 `entries_fts` 为覆盖 `title, content, tags` 的 `trigram` 索引，并将更新触发器收窄至 `title, content, tags` 列。 |
+| v9 | `v9_entry_tags_index_table` | 建立并回填 `entry_tags`，按标签精确筛选词条。 |
 
 数据约束：
 
@@ -105,14 +107,15 @@ AppDelegate / AppState
 搜索入口：
 
 ```swift
-EntrySearchService.search(query:currentProjectId:defaultProjectId:)
-EntryRepository.search(query:projectIds:currentProjectId:)
-EntryRepository.searchAll(query:)
+EntrySearchService.search(query:currentProjectId:defaultProjectId:tag:limit:)
+EntryRepository.search(query:projectIds:currentProjectId:tag:excludeArchivedProjects:limit:)
+EntryRepository.searchAll(query:tag:excludeArchivedProjects:limit:)
 ```
 
 排序优先级：
 
 ```text
+is_completed ASC
 is_pinned DESC
 frecency DESC            -- use_count * recency weight, see EntryRanking
 last_used_at DESC
@@ -129,15 +132,16 @@ pp_frecency(entries.use_count, entries.last_used_at, ?)   -- 第三个参数是 
 ```
 
 公式为 `use_count × 2^(-闲置天数 / 90)`：每闲置 90 天权重减半，从未使用记 0，
-未来时间戳按 0 天处理。实现见 `EntryRanking`；SQL 与内存排序调用同一份代码。
+未来时间戳按 0 天处理。快捷面板按 `EntryRanking` 定义的数据库顺序显示，类型筛选保留命中项的相对次序。
 
 `sort_order` 自 v1.3.0 起不参与排序，列保留仅为兼容导入导出格式。
 
 Mac 搜索规则
 
-- 快捷面板混排当前分组与通用项目。带关键词或标签的查询在该范围没有命中时，面板会显示跨分组提示及其他未归档分组的匹配结果。内容库按侧栏所选范围检索。
+- 快捷面板混排当前分组与通用项目。带关键词或标签的查询在该范围没有命中时，面板会显示跨分组提示及其他未归档分组的匹配结果。内容库按侧栏所选范围检索。参考词库采用相同的匹配规则，来源排除已归档分组。
 - 空白分隔的词需要全部命中。第一个 `#tag` 或 `＃tag` 从文本查询中移除，通过 `entry_tags` 精确匹配。
-- 长度至少为三个 Unicode 标量的词交给 FTS5 `trigram` 索引，短词使用 `pp_icontains` 子串匹配。
+- 关键词或标签包含空字符（U+0000）时返回空结果，避免数据库只匹配截断后的前缀。
+- 长度至少为三个 Unicode 标量的词通常用 FTS5 `trigram` 索引。短词以及包含双引号或反斜杠的词用 `pp_icontains` 匹配标题、正文和单个标签，避免命中标签的 JSON 格式字符。
 - 主窗口与面板调用仓库时没有设置固定结果上限。若调用方指定 `limit`，标签条件仍先于 `LIMIT` 生效。
 
 ## 4.1 词库导入契约

@@ -125,7 +125,7 @@ If "I copy and paste the same multiline prompt twenty times a day" describes you
 - 🕰️ **Immutable version history & rollback (`EntryVersion`)** — every edit to an entry's title or content automatically snapshots `v1`, `v2`, … so you can inspect or restore any historical version with one click
 - 📋 **Auto-paste with clipboard fallback** — uses `CGEvent` to send ⌘V, falls back gracefully if Accessibility permission is missing
 - 🎯 **Keyboard-first** — arrow keys to navigate, Enter to execute, Esc to dismiss, context menus on both panel and library rows
-- 📌 **Pin & frecency ranking** — pin what must stay on top; everything else is ordered by `use_count × 2^(-days_idle / 90)`, so frequently used entries float up and prompts you stopped using sink on their own
+- 📌 **Pin & frecency ranking** — unfinished entries come first. Within each group, pinned entries lead and frequently used entries rise according to `use_count × 2^(-days_idle / 90)`.
 - 🌗 **Light / dark / system** theme with native macOS translucent materials
 - 🪶 **Menu-bar resident** — out of the way until you summon it
 - 🚀 **Launch at login** via `SMAppService`
@@ -154,7 +154,7 @@ By design PromptPanel will **never** add mandatory SaaS cloud accounts, multi-us
 ```
 
 1. You press the configured hotkey (`KeyboardShortcuts` library captures it system-wide).
-2. PromptPanel snaps an `NSPanel` over the active window, focuses the search field, and shows entries from the current project plus the `Universal` project, sorted by pin → frecency score → recency → usage count.
+2. PromptPanel snaps an `NSPanel` over the active window, focuses the search field, and shows entries from the current project plus the `Universal` project, sorted by unfinished first → pin → frecency score → recency → usage count.
 3. You type to filter (live, no submit), arrow to choose, press `Enter`.
 4. The selected content is **always** written to the system clipboard first (this is the guarantee — clipboard never silently fails).
 5. The panel hides, the previous app regains focus, and PromptPanel synthesizes a `⌘V` via `CGEvent`. If Accessibility permission is missing or the target app blocks synthetic events, a toast tells you "Copied — press ⌘V to paste."
@@ -239,7 +239,7 @@ Assuming the app is built and running (menu-bar icon visible):
 | `code rev` | Every whitespace-separated token is combined with AND — matches mid-word and CJK substrings alike |
 | `#sql` | Finds entries tagged `sql` regardless of case. The body need not contain `#sql`. |
 | `#sql migrate` | Tag filter `sql` **and** text match `migrate` |
-| *(empty)* | Browses the current project plus `Universal`, sorted by pin → frecency → recency → use count |
+| *(empty)* | Browses the current project plus `Universal`, sorted by unfinished first → pin → frecency → recency → use count |
 
 Try `review ＃sql`. Full-width `＃` works like `#`, and the tag can come before or after the words. Even in Compact mode, a match deep in the body shows a short underlined excerpt. Copying or executing still uses the full text.
 
@@ -440,7 +440,7 @@ Yes — `设置 → 快捷键 → 呼出快捷面板` (Settings → Shortcuts �
 
 ### Why do entries move around in the list?
 
-Ordering is **frecency**, not a fixed list. Pinned entries sit on top; everything else is scored as `use_count × 2^(-days_idle / 90)` — an entry counts for half as much after every 90 days without use. Prompts you actually use float up, and a prompt that was hot last year sinks on its own instead of holding the top slot on historical volume. Ties fall through to last-used time, then raw use count. Manual sort order was retired in v1.3.0; use **置顶** (pin) instead. See [`EntryRanking.swift`](Sources/PromptPanel/Core/Utils/EntryRanking.swift) — the SQL `ORDER BY` and the panel's in-memory sort call the same function.
+The quick panel places unfinished entries first. Within each group, pinned entries come first, followed by **frecency**. The score `use_count × 2^(-days_idle / 90)` halves every 90 days without use. Ties favor recent use and then higher use counts. Use **置顶** (pin) to keep a favorite near the top. The panel uses the [database order](Sources/PromptPanel/Core/Utils/EntryRanking.swift) directly for its numbered shortcuts.
 
 ### How do I completely uninstall PromptPanel and remove its data?
 

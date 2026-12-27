@@ -61,13 +61,13 @@ On Mac, type `migrate ＃sql` to find entries tagged `sql` that also match `migr
 
 ## Why do entries change position in the list? / 词条顺序为什么会变？
 
-Ordering is **frecency**, not a fixed list. Pinned entries come first; everything else is ranked by
+The quick panel lists unfinished entries ahead of completed ones. Within each group it prioritizes pinned entries, then ranks by **frecency**.
 
 ```text
 score = use_count × 2 ^ (-days_since_last_use / 90)
 ```
 
-so an entry counts for half as much after every 90 idle days. Frequently used prompts float to the top on their own, and a prompt you used heavily last year sinks instead of holding a slot forever. Ties fall through to last-used time, then raw use count, then update time. The same function runs in the SQL `ORDER BY` and in the panel's in-memory sort (`Sources/PromptPanel/Core/Utils/EntryRanking.swift`), so the panel's `⌘1`–`⌘9` numbers always address the rows you see.
+The score halves every 90 idle days. Ties favor recent use, then raw use count. When mixing projects, the current project wins any remaining tie before update time and ID. The panel uses this database order for `⌘1`–`⌘9` and keeps it when filtering by type.
 
 Manual sort order (`sort_order`) was retired in v1.3.0 — no UI ever wrote it, and imported values pinned entries to the top permanently. Use **置顶** (pin) from an entry's context menu instead. The library window has its own display sort (`设置 → 通用 → 默认排序`: 按使用 / 按等级 / 按最近 / 按字母), which affects only that list.
 
