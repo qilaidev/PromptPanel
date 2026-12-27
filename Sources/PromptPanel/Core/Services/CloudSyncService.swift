@@ -1586,7 +1586,11 @@ final class CloudSyncService: @unchecked Sendable {
     }
 
     private static func fileTargetKey(url: URL, apiKey: String) -> String {
-        let digest = SHA256.hash(data: Data("file:\(url.standardizedFileURL.path)|\(apiKey)".utf8))
+        // 整条路径的标准化结果可能随文件创建而变化（如 /private/tmp 和 /tmp）。
+        // 只解析已存在的父目录，保留原子替换所用的文件名。
+        let directory = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        let path = directory.appendingPathComponent(url.lastPathComponent, isDirectory: false).path
+        let digest = SHA256.hash(data: Data("file:\(path)|\(apiKey)".utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
@@ -1805,17 +1809,17 @@ final class CloudSyncService: @unchecked Sendable {
         let encoder = Self.makeEncoder()
         let decoder = Self.makeDecoder()
         let devId = try deviceId()
+        let parentDir = fileURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: parentDir.path) {
+            try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        }
+
         let targetKey = Self.fileTargetKey(url: fileURL, apiKey: apiKey)
         let preCursor = try readLocalSyncCursorState()
         let hasLocalChangesBeforeSync = (preCursor.localSeq != preCursor.lastSyncedSeq)
             || (preCursor.lastSyncedTargetKey != targetKey)
             || (preCursor.lastSyncedContentFP == nil)
             || (preCursor.currentContentFP != preCursor.lastSyncedContentFP)
-
-        let parentDir = fileURL.deletingLastPathComponent()
-        if !FileManager.default.fileExists(atPath: parentDir.path) {
-            try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-        }
 
         let initialRead = try coordinatedReadFile(at: fileURL)
         var baselineHash = initialRead.sha256

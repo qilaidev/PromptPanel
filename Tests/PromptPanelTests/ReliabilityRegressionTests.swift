@@ -246,6 +246,43 @@ enum ReliabilityRegressionSuite {
         try expect(try device.meta(SyncMetadataKey.pendingAllowMassDelete) == nil, "推送成功后授权应清除")
     }
 
+    static func fileSyncDirectoryAliases() async throws {
+        let device = try Device()
+        let fm = FileManager.default
+        let folder = device.directory.appendingPathComponent("real", isDirectory: true)
+        let alias = device.directory.appendingPathComponent("alias", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let file = folder.appendingPathComponent("nested/shared #1.json")
+        let viaAlias = alias.appendingPathComponent("nested/shared #1.json")
+
+        // First sync must create both the subdirectory and the file.
+        _ = try device.addEntries(1)
+        let first = try await device.sync.syncNow(endpoint: viaAlias.path, apiKey: "")
+        try expect(first.pushedChangesCount > 0, "首次同步应写入新文件")
+        let target = try require(device.meta(SyncMetadataKey.lastSyncedTargetKey))
+        let original = try Data(contentsOf: file)
+        for endpoint in [viaAlias.path, file.path, viaAlias.absoluteString] {
+            let idle = try await device.sync.syncNow(endpoint: endpoint, apiKey: "", isAutoSync: true)
+            try expect(idle.direction == .alignedNoChange && idle.pushedChangesCount == 0, "目录别名不应触发重复写入")
+            try expect(try device.meta(SyncMetadataKey.lastSyncedTargetKey) == target, "目标标识应保持稳定")
+            try expect(try Data(contentsOf: file) == original, "未修改时同步文件必须保持原样")
+        }
+
+        _ = try device.addEntries(1, prefix: "edited")
+        let edited = try await device.sync.syncNow(endpoint: file.path, apiKey: "", isAutoSync: true)
+        try expect(edited.pushedChangesCount > 0, "通过真实路径同步时仍须推送本地修改")
+        let updated = try CloudSyncService.makeDecoder().decode(CloudSyncEnvelope.self, from: Data(contentsOf: viaAlias))
+        try expect(updated.entries.contains { $0.id == "edited-1" }, "通过别名应能读到新内容")
+
+        // Identical bytes and a matching filename do not make a different directory the same target.
+        let other = device.directory.appendingPathComponent(file.lastPathComponent)
+        try fm.copyItem(at: file, to: other)
+        let switched = try await device.sync.syncNow(endpoint: other.path, apiKey: "", isAutoSync: true)
+        try expect(switched.pushedChangesCount > 0, "切换到另一目录的同名文件必须独立同步")
+        try expect(try device.meta(SyncMetadataKey.lastSyncedTargetKey) != target, "不同目录不能共用同步游标")
+    }
+
     static func confirmedDeletionsReachThirdDeviceViaFile() async throws {
         let (a, b, c) = (try Device(), try Device(), try Device())
         let file = a.directory.appendingPathComponent("shared.json").path
@@ -422,6 +459,7 @@ final class ReliabilityRegressionTests: XCTestCase {
     func testEqualTimestampConflict() throws { try ReliabilityRegressionSuite.equalTimestampConflictConvergesToServer() }
     func testRemoteHistoryImport() throws { try ReliabilityRegressionSuite.remoteHistoryIsImportedWithoutDuplicates() }
     func testFileChannelCursor() async throws { try await ReliabilityRegressionSuite.fileChannelCursorAndAuthorization() }
+    func testFileSyncDirectoryAliases() async throws { try await ReliabilityRegressionSuite.fileSyncDirectoryAliases() }
     func testConfirmedDeletionsReachThirdDevice() async throws { try await ReliabilityRegressionSuite.confirmedDeletionsReachThirdDeviceViaFile() }
     func testUnchangedRecords() throws { try ReliabilityRegressionSuite.unchangedRecordsAreNotReportedAsUpdated() }
     @MainActor func testExternalUpdatesReachIdleEditor() throws { try ReliabilityRegressionSuite.externalUpdatesReachIdleEditor() }
@@ -443,6 +481,7 @@ struct ReliabilityRegressionSwiftTestingSuite {
     @Test func equalTimestampConflict() throws { try ReliabilityRegressionSuite.equalTimestampConflictConvergesToServer() }
     @Test func remoteHistoryImport() throws { try ReliabilityRegressionSuite.remoteHistoryIsImportedWithoutDuplicates() }
     @Test func fileChannelCursor() async throws { try await ReliabilityRegressionSuite.fileChannelCursorAndAuthorization() }
+    @Test func fileSyncDirectoryAliases() async throws { try await ReliabilityRegressionSuite.fileSyncDirectoryAliases() }
     @Test func confirmedDeletionsReachThirdDevice() async throws { try await ReliabilityRegressionSuite.confirmedDeletionsReachThirdDeviceViaFile() }
     @Test func unchangedRecords() throws { try ReliabilityRegressionSuite.unchangedRecordsAreNotReportedAsUpdated() }
     @Test @MainActor func externalUpdatesReachIdleEditor() throws { try ReliabilityRegressionSuite.externalUpdatesReachIdleEditor() }
