@@ -247,17 +247,32 @@ final class EntryRepository: @unchecked Sendable {
         }
     }
 
-    /// Restore an entry's title and content to a historical version snapshot, recording a new version entry.
+    /// Autosave can advance the live text between snapshots. Keep it recoverable
+    /// in the same transaction that replaces it, without duplicating a saved version.
+    private static func preserveUnrecordedText(_ entry: Entry, note: String, in db: Database) throws {
+        let matching = EntryVersion.filter(EntryVersion.Columns.entryId == entry.id
+            && EntryVersion.Columns.title == entry.title
+            && EntryVersion.Columns.content == entry.content)
+        guard try matching.isEmpty(db) else { return }
+        let last = try Int.fetchOne(db, sql: "SELECT MAX(version_number) FROM entry_versions WHERE entry_id = ?",
+                                    arguments: [entry.id]) ?? 0
+        try EntryVersion(entryId: entry.id, versionNumber: last + 1, title: entry.title, content: entry.content,
+                         changeNote: note, createdAt: entry.updatedAt).insert(db)
+    }
+
+    /// Restore only a version belonging to the selected entry.
     @discardableResult
-    func restoreVersion(versionId: String) throws -> Entry {
+    func restoreVersion(versionId: String, forEntryId entryId: String) throws -> Entry {
         try dbQueue.write { db in
-            guard let targetVersion = try EntryVersion.fetchOne(db, key: versionId) else {
+            guard let targetVersion = try EntryVersion.fetchOne(db, key: versionId),
+                  targetVersion.entryId == entryId else {
                 throw RepositoryError.notFound("EntryVersion \(versionId)")
             }
             guard var entry = try Entry.fetchOne(db, key: targetVersion.entryId), entry.deletedAt == nil else {
                 throw RepositoryError.notFound("Entry \(targetVersion.entryId)")
             }
 
+            try Self.preserveUnrecordedText(entry, note: "恢复前自动留存", in: db)
             let now = Self.nextUpdatedAt(after: entry.updatedAt)
             entry.title = targetVersion.title
             entry.content = targetVersion.content
@@ -408,26 +423,7 @@ final class EntryRepository: @unchecked Sendable {
             if let expectedUpdatedAt,
                previous.updatedAt.timeIntervalSince(expectedUpdatedAt) > 0.0005,
                previous.title != updated.title || previous.content != updated.content {
-                let alreadyRecorded = try EntryVersion
-                    .filter(EntryVersion.Columns.entryId == id
-                        && EntryVersion.Columns.title == previous.title
-                        && EntryVersion.Columns.content == previous.content)
-                    .fetchCount(db) > 0
-                if !alreadyRecorded {
-                    let maxVersion = try Int.fetchOne(
-                        db,
-                        sql: "SELECT COALESCE(MAX(version_number), 0) FROM entry_versions WHERE entry_id = ?",
-                        arguments: [id]
-                    ) ?? 0
-                    try EntryVersion(
-                        entryId: id,
-                        versionNumber: maxVersion + 1,
-                        title: previous.title,
-                        content: previous.content,
-                        changeNote: "并发修改自动留存",
-                        createdAt: previous.updatedAt
-                    ).insert(db)
-                }
+                try Self.preserveUnrecordedText(previous, note: "并发修改自动留存", in: db)
             }
 
             if recordVersion && (previous.title != updated.title || previous.content != updated.content) {

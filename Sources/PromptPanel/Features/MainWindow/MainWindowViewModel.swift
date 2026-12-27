@@ -197,8 +197,18 @@ final class MainWindowViewModel: ObservableObject {
     private(set) var cachedArchivedProjects: [Project] = []
     private(set) var nonArchivedProjects: [Project] = []
     private(set) var cachedActiveTargetProjects: [Project] = []
-    @Published private(set) var entries: [Entry] = []
-    @Published private(set) var displayedEntries: [Entry] = []
+    @Published private(set) var entries: [Entry] = [] {
+        didSet { entryOrder = nil }
+    }
+    private var entryOrder: [Int]?
+    // Publish rows, navigation indices and counts together, even to synchronous observers.
+    @Published private var displayedList: LibraryEntryList?
+    var displayedEntries: [Entry] { displayedList?.rows ?? [] }
+    var availableEntryKinds: [Constants.EntryType] { displayedList?.kinds ?? [] }
+    var entryKindCounts: [String: Int] { displayedList?.kindCounts ?? [:] }
+    var topTags: [EntryTagFacet] { displayedList?.topTags ?? [] }
+    var allTagsEntryCount: Int { displayedList?.allTagsCount ?? 0 }
+    var completedEntryCount: Int { displayedList?.completedCount ?? 0 }
     @Published private(set) var recentExecutionLogs: [ExecutionLog] = []
     @Published private(set) var storageHealthSnapshot: StorageHealthSnapshot?
     @Published private(set) var executionHealthSummary: LogRepository.HealthSummary?
@@ -233,7 +243,7 @@ final class MainWindowViewModel: ObservableObject {
                 }
                 quickCapturePreferInbox = false
             }
-            scheduleEntriesRefresh(delayMs: 0, pruneStaleFilters: selectedProjectId != oldValue)
+            scheduleEntriesRefresh(delayMs: 0)
         }
     }
     @Published var entrySearchText: String = "" {
@@ -249,11 +259,9 @@ final class MainWindowViewModel: ObservableObject {
     @Published var hideCompletedEntries: Bool = false {
         didSet {
             guard oldValue != hideCompletedEntries, canChangeFilter(orRevert: { hideCompletedEntries = oldValue }) else { return }
-            refreshEntryFacets()
             refreshDisplayedEntries()
         }
     }
-    @Published private(set) var completedEntryCount: Int = 0
     private var isRevertingSelectedEntryId = false
     @Published var selectedEntryId: String? {
         didSet {
@@ -276,6 +284,8 @@ final class MainWindowViewModel: ObservableObject {
                     isRevertingSelectedEntryId = false
                     return
                 }
+                if isShowingVersionPopover { isShowingVersionPopover = false }
+                if !selectedEntryVersions.isEmpty { selectedEntryVersions = [] }
                 refreshSelectedEntryVersions()
                 if let entry = selectedEntry {
                     syncInlineDraft(with: entry, force: true)
@@ -363,36 +373,25 @@ final class MainWindowViewModel: ObservableObject {
     @Published var entryKindFilter: String? {
         didSet {
             guard oldValue != entryKindFilter, canChangeFilter(orRevert: { entryKindFilter = oldValue }) else { return }
-            refreshEntryFacets()
             refreshDisplayedEntries()
         }
     }
     @Published var entryTagFilter: String? {
         didSet {
             guard oldValue != entryTagFilter, canChangeFilter(orRevert: { entryTagFilter = oldValue }) else { return }
-            refreshEntryFacets()
             refreshDisplayedEntries()
         }
     }
     @Published var entrySortMode: EntrySortMode = .uses {
         didSet {
             guard oldValue != entrySortMode else { return }
+            entryOrder = nil
             persistEntrySortMode()
             refreshDisplayedEntries()
         }
     }
     @Published private(set) var projectEntryCounts: [String: Int] = [:]
     @Published private(set) var totalEntryCount: Int = 0
-    /// Filter-bar facets, recomputed once when results or filters change.
-    ///
-    /// These were computed properties called straight from `body`: `availableEntryKinds`
-    /// and `topTags()` each walked every loaded entry, `topTags()` ran three times per
-    /// pass and `kindCount(for:)` once per chip. On a library of any size that is a
-    /// full scan several times over for every keystroke in the search field.
-    @Published private(set) var availableEntryKinds: [Constants.EntryType] = []
-    @Published private(set) var entryKindCounts: [String: Int] = [:]
-    @Published private(set) var topTags: [EntryTagFacet] = []
-    @Published private(set) var allTagsEntryCount: Int = 0
     /// Project id → name, so a row does not linear-scan the project list to render.
     @Published private(set) var projectNamesById: [String: String] = [:]
     @Published var projectDraft: ProjectDraft?
@@ -510,10 +509,13 @@ final class MainWindowViewModel: ObservableObject {
     private let maintenanceQueue = DispatchQueue(label: "PromptPanel.main-window.maintenance", qos: .userInitiated)
     private let statusQueue = DispatchQueue(label: "PromptPanel.main-window.status", qos: .utility)
     private var pendingEntriesRefreshWorkItem: DispatchWorkItem?
+    private var displayedProjectId = MainWindowViewModel.allProjectsSelection
+    private var entriesRefreshBlockedByDraft = false
     private var pendingReferenceSearchWorkItem: DispatchWorkItem?
     private var pendingVersionRefreshWorkItem: DispatchWorkItem?
     private var entriesRefreshGeneration: Int = 0
     private var referenceRefreshGeneration: Int = 0
+    private var versionRefreshGeneration: Int = 0
     private var isBatchingEntryFilterUpdate = false
     private var operationalStatusGeneration: Int = 0
     private var hasCompletedInitialLoad = false
@@ -723,77 +725,12 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     var selectedEntry: Entry? {
-        let visibleEntries = displayedEntries
-        guard let selectedEntryId else {
-            return visibleEntries.first
-        }
-        return visibleEntries.first(where: { $0.id == selectedEntryId }) ?? visibleEntries.first
+        guard let id = selectedEntryId, let index = displayedList?.indexById[id] else { return displayedEntries.first }
+        return displayedEntries[index]
     }
 
-    static let topTagFacetLimit = 8
-
-    /// Count each facet using the *other* active filter. Keep zero-count options
-    /// available so users can switch or clear a filter without losing context.
-    private func refreshEntryFacets() {
-        var kinds: [Constants.EntryType] = []
-        var seenKinds = Set<String>()
-        var kindCounts: [String: Int] = [:]
-        var tagCounts: [String: Int] = [:]
-        var tagNames: [String: String] = [:]
-        if let tag = entryTagFilter { tagNames[tag.lowercased()] = tag }
-        var completedCount = 0
-        var allTagsCount = 0
-
-        for entry in entries {
-            let type = Constants.EntryType.resolve(entry.type)
-            let matchesKind = entryKindFilter == nil || entryKindFilter == type.rawValue
-            let matchesTag = entryTagFilter.map { active in
-                entry.tags.contains { $0.caseInsensitiveCompare(active) == .orderedSame }
-            } ?? true
-            if entry.isCompleted && matchesKind && matchesTag { completedCount += 1 }
-            let visible = !hideCompletedEntries || !entry.isCompleted
-            if seenKinds.insert(type.rawValue).inserted {
-                kinds.append(type)
-            }
-            if visible && matchesTag { kindCounts[type.rawValue, default: 0] += 1 }
-            if visible && matchesKind { allTagsCount += 1 }
-            for tag in entry.tags {
-                let key = tag.lowercased()
-                let label = tagNames[key] ?? tag
-                tagNames[key] = label
-                tagCounts[label, default: 0] += visible && matchesKind ? 1 : 0
-            }
-        }
-
-        if allTagsEntryCount != allTagsCount { allTagsEntryCount = allTagsCount }
-        if completedEntryCount != completedCount {
-            completedEntryCount = completedCount
-        }
-        if let selected = entryKindFilter.flatMap(Constants.EntryType.init(rawValue:)),
-           !seenKinds.contains(selected.rawValue) {
-            kinds.append(selected)
-        }
-        if availableEntryKinds != kinds {
-            availableEntryKinds = kinds
-        }
-        if entryKindCounts != kindCounts {
-            entryKindCounts = kindCounts
-        }
-        var nextTopTags = tagCounts
-            .sorted { lhs, rhs in
-                if lhs.value != rhs.value {
-                    return lhs.value > rhs.value
-                }
-                return lhs.key.localizedCaseInsensitiveCompare(rhs.key) == .orderedAscending
-            }
-            .prefix(Self.topTagFacetLimit)
-            .map { EntryTagFacet(tag: $0.key, count: $0.value) }
-        if let tag = entryTagFilter, !nextTopTags.contains(where: { $0.tag == tag }) {
-            nextTopTags.append(EntryTagFacet(tag: tag, count: tagCounts[tag, default: 0]))
-        }
-        if topTags != nextTopTags {
-            topTags = nextTopTags
-        }
+    private var listOptions: LibraryEntryList.Options {
+        .init(sort: entrySortMode, kind: entryKindFilter, tag: entryTagFilter, hideCompleted: hideCompletedEntries)
     }
 
     func entryCount(forKind kind: Constants.EntryType) -> Int {
@@ -804,71 +741,21 @@ final class MainWindowViewModel: ObservableObject {
         projectNamesById[entry.projectId]
     }
 
-    private func matchesActiveFilters(_ entry: Entry) -> Bool {
-        if let kind = entryKindFilter, Constants.EntryType.resolve(entry.type).rawValue != kind {
-            return false
-        }
-        if let tag = entryTagFilter,
-           !entry.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
-            return false
-        }
-        return true
-    }
-
-    private func sortedVisibleEntries() -> [Entry] {
-        let filtered = entries.filter { entry in
-            !(hideCompletedEntries && entry.isCompleted) && matchesActiveFilters(entry)
-        }
-        return filtered.sorted { lhs, rhs in
-            if lhs.isCompleted != rhs.isCompleted {
-                return !lhs.isCompleted
-            }
-            if lhs.isPinned != rhs.isPinned {
-                return lhs.isPinned
-            }
-            switch entrySortMode {
-            case .uses:
-                if lhs.useCount != rhs.useCount {
-                    return lhs.useCount > rhs.useCount
-                }
-                return compareEntriesByRecencyThenTitle(lhs, rhs)
-            case .byLevel:
-                // Why distinct from `.uses`: same color tier groups together
-                // and within the tier we surface "what did I touch most recently"
-                // rather than "what has the highest raw count". Without this
-                // tiebreak the two modes would be observationally identical
-                // (level is monotone in useCount), making the toggle pointless.
-                let lhsLevel = Constants.EntryLevel.resolve(useCount: lhs.useCount).rawValue
-                let rhsLevel = Constants.EntryLevel.resolve(useCount: rhs.useCount).rawValue
-                if lhsLevel != rhsLevel {
-                    return lhsLevel > rhsLevel
-                }
-                return compareEntriesByRecencyThenTitle(lhs, rhs)
-            case .recent:
-                return compareEntriesByRecencyThenTitle(lhs, rhs)
-            case .alpha:
-                let titleComparison = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
-                if titleComparison != .orderedSame {
-                    return titleComparison == .orderedAscending
-                }
-                return compareEntriesByRecencyThenId(lhs, rhs)
-            }
-        }
-    }
-
-    private func refreshDisplayedEntries() {
-        let previousIndex = displayedEntries.firstIndex { $0.id == selectedEntryId }
-        displayedEntries = sortedVisibleEntries()
-        if let selectedEntryId, displayedEntries.contains(where: { $0.id == selectedEntryId }) == false {
+    private func refreshDisplayedEntries(_ prepared: LibraryEntryList? = nil, preservingDraft: Bool = false) {
+        let list = prepared ?? LibraryEntryList(entries: entries, options: listOptions, reusingOrder: entryOrder)
+        entryOrder = list.order
+        let previousId = selectedEntryId
+        let previousIndex = previousId.flatMap { displayedList?.indexById[$0] }
+        displayedList = list
+        if let selectedEntryId, displayedList?.indexById[selectedEntryId] == nil {
             self.selectedEntryId = neighborEntryId(at: previousIndex)
-        } else if selectedEntryId == nil {
+        } else if selectedEntryId == nil, !preservingDraft {
             selectedEntryId = displayedEntries.first?.id
         }
-        if let entry = selectedEntry, selectedEntryId == entry.id {
-            syncInlineDraft(with: entry)
-        }
-        refreshSelectedEntryVersions()
-        refreshReferenceEntriesIfVisible()
+        guard !preservingDraft, previousId == selectedEntryId else { return }
+        if let entry = selectedEntry, selectedEntryId == entry.id { syncInlineDraft(with: entry) }
+        // Sorting and filtering the same row do not change its history.
+        if prepared != nil { refreshSelectedEntryVersions() }
     }
 
     /// 选中的词条被删除或移走后，停在原来的位置附近，而不是跳回列表顶部。
@@ -1008,13 +895,19 @@ final class MainWindowViewModel: ObservableObject {
         scheduleInlineAutoSaveIfNeeded()
     }
 
+    /// Editing usually compares against the same baseline on every keystroke.
+    private var activeInlineEntry: Entry? {
+        guard !inlineDraftEntryId.isEmpty else { return nil }
+        if let inlineBaseline, inlineBaseline.id == inlineDraftEntryId { return inlineBaseline }
+        guard let index = displayedList?.indexById[inlineDraftEntryId] else { return nil }
+        return displayedEntries[index]
+    }
+
     private func scheduleInlineAutoSaveIfNeeded() {
         pendingInlineAutoSaveWorkItem?.cancel()
         pendingInlineAutoSaveWorkItem = nil
 
-        guard !inlineDraftEntryId.isEmpty,
-              let entry = entries.first(where: { $0.id == inlineDraftEntryId })
-                  ?? (try? entryRepository.fetchById(inlineDraftEntryId)) else {
+        guard let entry = activeInlineEntry else {
             inlineAutoSaveState = .idle
             return
         }
@@ -1023,6 +916,7 @@ final class MainWindowViewModel: ObservableObject {
             if inlineAutoSaveState != .saved {
                 inlineAutoSaveState = .idle
             }
+            if entriesRefreshBlockedByDraft { resumeEntriesRefresh() }
             return
         }
 
@@ -1061,7 +955,7 @@ final class MainWindowViewModel: ObservableObject {
         // 两种情况都不往输入框里回填，免得和用户接下来的输入混在一起。
         let trimmedTitle = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = trimmedTitle.isEmpty
-            ? Self.deriveEntryTitle(from: inlineDraftContent, fallback: entry.title)
+            ? Entry.deriveTitle(from: inlineDraftContent, fallback: entry.title)
             : trimmedTitle
         if trimmedTitle.isEmpty, !hasUnsavedInlineChanges(for: entry, ignoringTitle: true) {
             inlineAutoSaveState = .idle
@@ -1089,14 +983,13 @@ final class MainWindowViewModel: ObservableObject {
             && inlineDraftTitle != entry.title
             && inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 != entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedTags = Self.parseNormalizedInlineTags(from: inlineDraftTagsText)
         return titleChanged
             || inlineDraftContent != entry.content
             || inlineDraftProjectId != entry.projectId
             || inlineDraftType != entry.type
             || inlineDraftIsPinned != entry.isPinned
             || inlineDraftIsCompleted != entry.isCompleted
-            || parsedTags != entry.tags
+            || Self.parseNormalizedInlineTags(from: inlineDraftTagsText) != entry.tags
     }
 
     private func flushAndResolveLatestEntry(_ entry: Entry) -> Entry? {
@@ -1124,7 +1017,7 @@ final class MainWindowViewModel: ObservableObject {
         let entry = inlineDraftEntryId == entry.id ? entryForInlineSave(id: entry.id) ?? entry : entry
         let trimmedTitle = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = trimmedTitle.isEmpty
-            ? Self.deriveEntryTitle(from: inlineDraftContent, fallback: entry.title)
+            ? Entry.deriveTitle(from: inlineDraftContent, fallback: entry.title)
             : trimmedTitle
         return saveInlineEntry(
             entry,
@@ -1168,7 +1061,7 @@ final class MainWindowViewModel: ObservableObject {
         }
         let trimmedTitle = inlineDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = trimmedTitle.isEmpty
-            ? Self.deriveEntryTitle(from: inlineDraftContent, fallback: entry.title)
+            ? Entry.deriveTitle(from: inlineDraftContent, fallback: entry.title)
             : trimmedTitle
         let saved = saveInlineEntry(
             entry,
@@ -1190,46 +1083,41 @@ final class MainWindowViewModel: ObservableObject {
 
     func refreshReferenceEntries(immediate: Bool = false) {
         pendingReferenceSearchWorkItem?.cancel()
-        pendingReferenceSearchWorkItem = nil
-
         referenceRefreshGeneration += 1
         let generation = referenceRefreshGeneration
         let sourceId = referenceSourceProjectId
         let (text, tag) = QuickPanelViewModel.extractTagFilter(from: referenceSearchText)
         let query = EntrySearchPreview.Query(text, tag: tag)
         let entryRepository = self.entryRepository
-        let categoryIds = Set(categoryProjects.map(\.id))
-        let runLoad: @Sendable () -> Void = { [weak self] in
-            self?.entriesLoadQueue.async { [weak self] in
-                let allEntries: [Entry]
-                if sourceId == Self.allProjectsSelection {
-                    allEntries = (try? entryRepository.fetchAll(excludeArchivedProjects: true)) ?? []
-                } else {
-                    allEntries = (try? entryRepository.fetchByProject(sourceId)) ?? []
+        let prioritizeCategories = sourceId == Self.allProjectsSelection && query.isEmpty
+        let categoryIds = prioritizeCategories ? Set(categoryProjects.map(\.id)) : []
+        let previous = referenceEntries
+        let workItem = DispatchWorkItem { [weak self] in
+            let result = Result {
+                var rows = sourceId == Self.allProjectsSelection
+                    ? try entryRepository.searchAll(query: text, tag: tag)
+                    : try entryRepository.search(query: text, projectIds: [sourceId], tag: tag, excludeArchivedProjects: true)
+                if !categoryIds.isEmpty {
+                    rows = rows.filter { categoryIds.contains($0.projectId) }
+                        + rows.filter { !categoryIds.contains($0.projectId) }
                 }
-                var filtered = query.isEmpty ? allEntries : allEntries.filter(query.matchesReference)
-                if sourceId == Self.allProjectsSelection && query.isEmpty && !categoryIds.isEmpty {
-                    let categoryMatches = filtered.filter { categoryIds.contains($0.projectId) }
-                    let otherMatches = filtered.filter { !categoryIds.contains($0.projectId) }
-                    filtered = categoryMatches + otherMatches
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.referenceRefreshGeneration == generation else { return }
-                    if self.referenceResultQuery != query { self.referenceResultQuery = query }
-                    if self.referenceEntries != filtered {
-                        self.referenceEntries = filtered
-                    }
+                return (rows, rows != previous)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.referenceRefreshGeneration == generation else { return }
+                self.pendingReferenceSearchWorkItem = nil
+                if self.referenceResultQuery != query { self.referenceResultQuery = query }
+                switch result {
+                case .success(let (rows, changed)):
+                    if changed { self.referenceEntries = rows }
+                case .failure:
+                    self.referenceEntries = []
+                    self.bannerMessage = "参考词库加载失败，请重试。"
                 }
             }
         }
-
-        if immediate {
-            runLoad()
-        } else {
-            let workItem = DispatchWorkItem(block: runLoad)
-            pendingReferenceSearchWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150), execute: workItem)
-        }
+        pendingReferenceSearchWorkItem = workItem
+        entriesLoadQueue.asyncAfter(deadline: .now() + .milliseconds(immediate ? 0 : 150), execute: workItem)
     }
 
     func refreshClipboardPreview() {
@@ -1240,33 +1128,23 @@ final class MainWindowViewModel: ObservableObject {
     func refreshSelectedEntryVersions(immediate: Bool = false) {
         pendingVersionRefreshWorkItem?.cancel()
         pendingVersionRefreshWorkItem = nil
-
+        versionRefreshGeneration += 1
+        let generation = versionRefreshGeneration
         guard let entryId = selectedEntry?.id else {
-            if !selectedEntryVersions.isEmpty {
-                selectedEntryVersions = []
-            }
+            if !selectedEntryVersions.isEmpty { selectedEntryVersions = [] }
             return
         }
         let entryRepository = self.entryRepository
-        let runLoad: @Sendable () -> Void = { [weak self] in
-            self?.entriesLoadQueue.async { [weak self] in
-                let versions = (try? entryRepository.fetchVersions(forEntryId: entryId)) ?? []
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.selectedEntry?.id == entryId else { return }
-                    if self.selectedEntryVersions != versions {
-                        self.selectedEntryVersions = versions
-                    }
-                }
+        let workItem = DispatchWorkItem { [weak self] in
+            let versions = (try? entryRepository.fetchVersions(forEntryId: entryId)) ?? []
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.versionRefreshGeneration == generation, self.selectedEntry?.id == entryId else { return }
+                self.pendingVersionRefreshWorkItem = nil
+                if self.selectedEntryVersions != versions { self.selectedEntryVersions = versions }
             }
         }
-
-        if immediate {
-            runLoad()
-        } else {
-            let workItem = DispatchWorkItem(block: runLoad)
-            pendingVersionRefreshWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: workItem)
-        }
+        pendingVersionRefreshWorkItem = workItem
+        entriesLoadQueue.asyncAfter(deadline: .now() + .milliseconds(immediate ? 0 : 80), execute: workItem)
     }
 
     // A filter can remove the editor's row before the selection observer gets a chance to veto the switch.
@@ -1285,32 +1163,7 @@ final class MainWindowViewModel: ObservableObject {
         entryKindFilter = kind
         entryTagFilter = tag
         isBatchingEntryFilterUpdate = false
-        refreshEntryFacets()
         refreshDisplayedEntries()
-    }
-
-    private func compareEntriesByRecencyThenTitle(_ lhs: Entry, _ rhs: Entry) -> Bool {
-        let lhsDate = lhs.lastUsedAt ?? lhs.updatedAt
-        let rhsDate = rhs.lastUsedAt ?? rhs.updatedAt
-        if lhsDate != rhsDate {
-            return lhsDate > rhsDate
-        }
-
-        let titleComparison = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
-        if titleComparison != .orderedSame {
-            return titleComparison == .orderedAscending
-        }
-
-        return lhs.id < rhs.id
-    }
-
-    private func compareEntriesByRecencyThenId(_ lhs: Entry, _ rhs: Entry) -> Bool {
-        let lhsDate = lhs.lastUsedAt ?? lhs.updatedAt
-        let rhsDate = rhs.lastUsedAt ?? rhs.updatedAt
-        if lhsDate != rhsDate {
-            return lhsDate > rhsDate
-        }
-        return lhs.id < rhs.id
     }
 
     func entryCount(forProjectId id: String) -> Int {
@@ -1518,7 +1371,7 @@ final class MainWindowViewModel: ObservableObject {
             return false
         }
         guard let currentId = selectedEntry?.id,
-              let currentIndex = displayedEntries.firstIndex(where: { $0.id == currentId }) else {
+              let currentIndex = displayedList?.indexById[currentId] else {
             selectedEntryId = displayedEntries.first?.id
             requestProgrammaticScroll(anchor: nil)
             return true
@@ -1569,7 +1422,6 @@ final class MainWindowViewModel: ObservableObject {
             rebaseInlineDraft(onto: updated)
             if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                 entries[idx] = updated
-                refreshEntryFacets()
                 refreshDisplayedEntries()
             }
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
@@ -2534,9 +2386,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     private var hasActiveDirtyInlineDraft: Bool {
-        guard !inlineDraftEntryId.isEmpty,
-              let entry = entries.first(where: { $0.id == inlineDraftEntryId })
-                  ?? (try? entryRepository.fetchById(inlineDraftEntryId)) else {
+        guard let entry = activeInlineEntry else {
             return false
         }
         // 标题留空时不会自动保存，不能因此一直停掉后台同步。
@@ -2654,8 +2504,12 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func cancelPendingBackgroundTasks() {
+        entriesRefreshGeneration += 1
+        referenceRefreshGeneration += 1
+        versionRefreshGeneration += 1
         pendingEntriesRefreshWorkItem?.cancel()
         pendingEntriesRefreshWorkItem = nil
+        entriesRefreshBlockedByDraft = false
         pendingReferenceSearchWorkItem?.cancel()
         pendingReferenceSearchWorkItem = nil
         pendingVersionRefreshWorkItem?.cancel()
@@ -2942,14 +2796,6 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    static func deriveEntryTitle(from content: String, fallback: String = "未命名词条") -> String {
-        let firstLine = content
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? fallback
-        return String(firstLine.prefix(36))
-    }
-
     static func extractQuickCaptureContentAndTags(from rawText: String) -> (content: String, tags: [String]) {
         let trimmedRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let (cleaned, tags) = HashtagExtractor.extract(from: trimmedRaw)
@@ -3003,9 +2849,8 @@ final class MainWindowViewModel: ObservableObject {
         guard selectedProjectId == Self.allProjectsSelection || selectedProjectId == entry.projectId,
               entrySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         entries.insert(entry, at: 0)
-        refreshEntryFacets()
         refreshDisplayedEntries()
-        guard displayedEntries.contains(where: { $0.id == entry.id }) else { return }
+        guard displayedList?.indexById[entry.id] != nil else { return }
         selectedEntryId = entry.id
         if selectedEntryId == entry.id { requestProgrammaticScroll(anchor: .top) }
     }
@@ -3022,7 +2867,7 @@ final class MainWindowViewModel: ObservableObject {
         }
         let rawTrimmedTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = rawTrimmedTitle.isEmpty
-            ? Self.deriveEntryTitle(from: draft.content)
+            ? Entry.deriveTitle(from: draft.content)
             : rawTrimmedTitle
 
         do {
@@ -3045,7 +2890,6 @@ final class MainWindowViewModel: ObservableObject {
                 lastInlineVersionSnapshotAtByEntryId[updated.id] = Date()
                 if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                     entries[idx] = updated
-                    refreshEntryFacets()
                     refreshDisplayedEntries()
                 }
                 if inlineDraftEntryId == updated.id {
@@ -3103,7 +2947,7 @@ final class MainWindowViewModel: ObservableObject {
         }
 
         let fallbackTitle = type == .todo ? "待办事项" : "随手速记"
-        let title = Self.deriveEntryTitle(from: cleanedContent, fallback: fallbackTitle)
+        let title = Entry.deriveTitle(from: cleanedContent, fallback: fallbackTitle)
         let newEntry = Entry(
             projectId: targetProjectId,
             title: title,
@@ -3142,7 +2986,8 @@ final class MainWindowViewModel: ObservableObject {
 
     /// 当前搜索与筛选条件下的已完成词条。即使“隐藏已完成项”开着也计算在内。
     var clearableCompletedEntryIds: [String] {
-        entries.filter { $0.isCompleted && matchesActiveFilters($0) }.map(\.id)
+        let options = listOptions
+        return entries.filter { $0.isCompleted && options.matches($0) }.map(\.id)
     }
 
     /// 只清理用户眼前这个范围，并先请用户确认数量。
@@ -3167,7 +3012,6 @@ final class MainWindowViewModel: ObservableObject {
             }
             let clearedIds = Set(ids)
             entries.removeAll { $0.isCompleted && clearedIds.contains($0.id) }
-            refreshEntryFacets()
             refreshDisplayedEntries()
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             bannerMessage = "已清理 \(deletedCount) 条已完成记录。"
@@ -3195,7 +3039,6 @@ final class MainWindowViewModel: ObservableObject {
             } else if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                 entries[idx] = updated
             }
-            refreshEntryFacets()
             refreshDisplayedEntries()
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             bannerMessage = "已移至「\(projectName(for: targetProjectId))」。"
@@ -3238,7 +3081,6 @@ final class MainWindowViewModel: ObservableObject {
                     entries[idx].updatedAt = now
                 }
             }
-            refreshEntryFacets()
             refreshDisplayedEntries()
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             bannerMessage = "已将 \(movedCount) 条内容移至「\(projectName(for: targetProjectId))」。"
@@ -3255,7 +3097,6 @@ final class MainWindowViewModel: ObservableObject {
             rebaseInlineDraft(onto: updated)
             if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
                 entries[idx] = updated
-                refreshEntryFacets()
                 refreshDisplayedEntries()
             }
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
@@ -3277,7 +3118,6 @@ final class MainWindowViewModel: ObservableObject {
             }
             if let idx = entries.firstIndex(where: { $0.id == latest.id }) {
                 entries[idx] = try entryRepository.fetchById(latest.id) ?? entries[idx]
-                refreshEntryFacets()
                 refreshDisplayedEntries()
             }
             NotificationCenter.default.post(name: .entriesDidChange, object: nil)
@@ -3377,14 +3217,12 @@ final class MainWindowViewModel: ObservableObject {
             }
 
             if hadEntryInMemory {
-                refreshEntryFacets()
-                let previousIndex = displayedEntries.firstIndex { $0.id == selectedEntryId }
-                let newDisplayed = sortedVisibleEntries()
-                if displayedEntries != newDisplayed {
-                    displayedEntries = newDisplayed
-                }
-                if let selectedEntryId, !displayedEntries.contains(where: { $0.id == selectedEntryId }) {
-                    self.selectedEntryId = neighborEntryId(at: previousIndex)
+                refreshDisplayedEntries(preservingDraft: true)
+                // Our notification skips this window. Invalidate older reads and
+                // recheck membership when an edit can remove a search hit.
+                let searchMayChange = !resultQuery.isEmpty && (didChangeContent || entry.tags != updated.tags)
+                if searchMayChange || pendingEntriesRefreshWorkItem != nil || entriesRefreshBlockedByDraft {
+                    resumeEntriesRefresh()
                 }
                 postEntriesDidChangeSkippingSelfReload(projectChanged: projectChanged)
             } else {
@@ -3442,10 +3280,10 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func restoreEntryVersion(_ version: EntryVersion) {
-        pendingInlineAutoSaveWorkItem?.cancel()
-        pendingInlineAutoSaveWorkItem = nil
+        guard selectedEntryId == version.entryId, selectedEntry?.id == version.entryId,
+              commitPendingInlineChangesIfNeeded(), selectedEntryId == version.entryId else { return }
         do {
-            let restored = try entryRepository.restoreVersion(versionId: version.id)
+            let restored = try entryRepository.restoreVersion(versionId: version.id, forEntryId: version.entryId)
             if let idx = entries.firstIndex(where: { $0.id == restored.id }) {
                 entries[idx] = restored
             }
@@ -3491,7 +3329,7 @@ final class MainWindowViewModel: ObservableObject {
             bannerMessage = "目标分组不可用，请重新选择。"
             return
         }
-        let title = Self.deriveEntryTitle(from: rawText, fallback: "剪贴板快贴")
+        let title = Entry.deriveTitle(from: rawText, fallback: "剪贴板快贴")
         let newEntry = Entry(
             projectId: targetProjectId,
             title: title,
@@ -3583,6 +3421,7 @@ final class MainWindowViewModel: ObservableObject {
             .sink { [weak self] _ in
                 self?.loadProjects()
                 self?.scheduleEntriesRefresh(delayMs: 0)
+                self?.refreshReferenceEntriesIfVisible()
                 self?.scheduleAutoCloudSyncIfNeeded()
             }
             .store(in: &cancellables)
@@ -3651,96 +3490,81 @@ final class MainWindowViewModel: ObservableObject {
         }
     }
 
-    private func scheduleEntriesRefresh(delayMs: Int, pruneStaleFilters: Bool = false) {
+    private func resumeEntriesRefresh() {
+        entriesRefreshBlockedByDraft = false
+        scheduleEntriesRefresh(delayMs: 0)
+    }
+
+    /// A draft may have changed since the query started. Check before replacing
+    /// either the visible list or its backing rows, so a veto leaves both intact.
+    private func canApplyEntries(_ list: LibraryEntryList, generation: Int) -> Bool {
+        guard let id = selectedEntryId, id == inlineDraftEntryId, list.indexById[id] == nil else { return true }
+        guard !entriesRefreshBlockedByDraft else { return false }
+        guard commitPendingInlineChangesIfNeeded(forEntryId: id) else {
+            entriesRefreshBlockedByDraft = true
+            return false
+        }
+        // A successful save may have queued a fresh query against the new text.
+        return entriesRefreshGeneration == generation
+    }
+
+    private func scheduleEntriesRefresh(delayMs: Int) {
         pendingEntriesRefreshWorkItem?.cancel()
-        pendingEntriesRefreshWorkItem = nil
-
-        let selectedProjectId = self.selectedProjectId
-        let (cleanedQuery, inlineTagFilter) = QuickPanelViewModel.extractTagFilter(from: self.entrySearchText)
-        let entrySearchText = cleanedQuery
-        let allProjectsSelection = Self.allProjectsSelection
-        let entryRepository = self.entryRepository
-        let entriesLoadQueue = self.entriesLoadQueue
-
         entriesRefreshGeneration += 1
         let generation = entriesRefreshGeneration
-
-        let runLoad: @Sendable () -> Void = { [weak self] in
-            entriesLoadQueue.async {
-                let result: Result<[Entry], Error>
-                do {
-                    let entries: [Entry]
-                    if selectedProjectId == allProjectsSelection {
-                        if entrySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, inlineTagFilter == nil {
-                            entries = try entryRepository.fetchAll(excludeArchivedProjects: true)
-                        } else {
-                            entries = try entryRepository.searchAll(
-                                query: entrySearchText,
-                                tag: inlineTagFilter,
-                                excludeArchivedProjects: true,
-                                limit: nil
-                            )
-                        }
-                    } else if entrySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, inlineTagFilter == nil {
-                        entries = try entryRepository.fetchByProject(selectedProjectId)
-                    } else {
-                        entries = try entryRepository.search(
-                            query: entrySearchText,
-                            projectIds: [selectedProjectId],
-                            tag: inlineTagFilter,
-                            limit: nil
-                        )
-                    }
-                    result = .success(entries)
-                } catch {
-                    result = .failure(error)
+        let projectId = selectedProjectId
+        let (text, tag) = QuickPanelViewModel.extractTagFilter(from: entrySearchText)
+        let entryRepository = self.entryRepository
+        let options = listOptions
+        // A newer data notification must retain an unfinished project switch.
+        let switchingProject = projectId != displayedProjectId
+        let workItem = DispatchWorkItem { [weak self] in
+            let result = Result {
+                let rows = projectId == Self.allProjectsSelection
+                    ? try entryRepository.searchAll(query: text, tag: tag)
+                    : try entryRepository.search(query: text, projectIds: [projectId], tag: tag)
+                return (rows, LibraryEntryList(entries: rows, options: options, pruningFilters: switchingProject))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.entriesRefreshGeneration == generation else { return }
+                defer {
+                    if self.entriesRefreshGeneration == generation { self.pendingEntriesRefreshWorkItem = nil }
                 }
-
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.entriesRefreshGeneration == generation else {
-                        return
+                switch result {
+                case .success(let (entries, prepared)):
+                    // A filter can change while the query is in progress.
+                    let latest = self.listOptions
+                    let list = latest == options ? prepared : LibraryEntryList(
+                        entries: entries, options: latest, pruningFilters: switchingProject,
+                        reusingOrder: latest.sort == options.sort ? prepared.order : nil
+                    )
+                    guard self.canApplyEntries(list, generation: generation) else { return }
+                    self.entriesRefreshBlockedByDraft = false
+                    self.displayedProjectId = projectId
+                    if latest != list.options {
+                        self.isBatchingEntryFilterUpdate = true
+                        self.entryKindFilter = list.options.kind
+                        self.entryTagFilter = list.options.tag
+                        self.isBatchingEntryFilterUpdate = false
                     }
-
-                    switch result {
-                    case .success(let entries):
-                        let resultQuery = EntrySearchPreview.Query(entrySearchText, tag: inlineTagFilter)
-                        if self.resultQuery != resultQuery { self.resultQuery = resultQuery }
-                        self.entries = entries
-                        if pruneStaleFilters {
-                            self.isBatchingEntryFilterUpdate = true
-                            if let kind = self.entryKindFilter,
-                               !entries.contains(where: { Constants.EntryType.resolve($0.type).rawValue == kind }) {
-                                self.entryKindFilter = nil
-                            }
-                            if let tag = self.entryTagFilter,
-                               !entries.contains(where: { entry in
-                                   entry.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame })
-                               }) {
-                                self.entryTagFilter = nil
-                            }
-                            self.isBatchingEntryFilterUpdate = false
-                        }
-                        self.refreshEntryFacets()
-                        self.refreshDisplayedEntries()
-                    case .failure(let error):
-                        PPLogger.entry.error("Failed to load entries: \(error.localizedDescription)")
+                    let query = EntrySearchPreview.Query(text, tag: tag)
+                    if self.resultQuery != query { self.resultQuery = query }
+                    self.entries = entries
+                    self.refreshDisplayedEntries(list)
+                case .failure(let error):
+                    PPLogger.entry.error("Failed to load entries: \(error.localizedDescription)")
+                    if self.hasActiveDirtyInlineDraft {
+                        self.entriesRefreshBlockedByDraft = true
+                    } else {
                         self.entries = []
-                        self.refreshEntryFacets()
-                        self.displayedEntries = []
-                        self.selectedEntryId = nil
-                        self.bannerMessage = "加载词条失败。"
+                        self.refreshDisplayedEntries()
                     }
+                    self.bannerMessage = "加载词条失败。"
                 }
             }
         }
-
-        if delayMs <= 0 {
-            runLoad()
-        } else {
-            let workItem = DispatchWorkItem(block: runLoad)
-            pendingEntriesRefreshWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: workItem)
-        }
+        pendingEntriesRefreshWorkItem = workItem
+        entriesLoadQueue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: workItem)
     }
 
     @discardableResult

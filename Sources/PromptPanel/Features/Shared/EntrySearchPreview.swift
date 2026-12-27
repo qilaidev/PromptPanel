@@ -53,18 +53,6 @@ struct EntrySearchPreview: Equatable, Sendable {
 
         var isEmpty: Bool { terms.isEmpty && tag == nil }
 
-        // The reference library also supports unprefixed words in tags.
-        func matchesReference(_ entry: Entry) -> Bool {
-            if let tag, !entry.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
-                return false
-            }
-            return terms.allSatisfy { term in
-                entry.title.localizedCaseInsensitiveContains(term)
-                    || entry.tags.contains { $0.localizedCaseInsensitiveContains(term) }
-                    || entry.content.localizedCaseInsensitiveContains(term)
-            }
-        }
-
         nonisolated func loadPreview(for entry: Entry) async -> EntrySearchPreview {
             preview(for: entry)
         }
@@ -108,8 +96,8 @@ struct EntrySearchPreview: Equatable, Sendable {
 /// the search results or a queued Return action. A stale task cannot update a new row.
 struct EntrySearchRow<Content: View>: View {
     private struct Key: Equatable {
-        let id: String
-        let updatedAt: Date
+        // A sync tie can replace text and tags at the same timestamp.
+        let entry: Entry
         let query: EntrySearchPreview.Query
     }
 
@@ -122,7 +110,7 @@ struct EntrySearchRow<Content: View>: View {
         if query.isEmpty {
             content(EntrySearchPreview())
         } else {
-            let key = Key(id: entry.id, updatedAt: entry.updatedAt, query: query)
+            let key = Key(entry: entry, query: query)
             let preview = resolved.wrappedValue.flatMap { $0.key == key ? $0.preview : nil }
             content(preview ?? EntrySearchPreview())
                 .task(id: key) {

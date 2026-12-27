@@ -97,6 +97,7 @@ public enum CoreTestSuite {
     public static func runAll() throws {
         try verifyDatabaseAndMigrations()
         try verifyProjectAndEntryRepositories()
+        try verifyLibraryOrderingAndSelection()
         try verifySearchAndRanking()
         try verifySettingsAndWindowPlacement()
         try verifyExecuteAndVisibilityServices()
@@ -111,6 +112,8 @@ public enum CoreTestSuite {
         try verifyCompletedRankingCleanupAndArchivedExclusion()
         try verifyQuickPanelAllScopeCaptureFilterHoverAndPreview()
         try verifyMainWindowQuickJotAutoTitleCleanupAndDebouncedAutoSave()
+        try runAsyncOnMainRunLoop { try await verifyHistorySelectionAsync() }
+        try verifyMainWindowCombinedFiltersArchivedExclusionAndDraftSafety()
         try verifyPerformanceAndStabilityRegressions()
         try verifyGlobalHotkeysRepeatLastAndClipboardRestore()
     }
@@ -281,16 +284,12 @@ public enum CoreTestSuite {
             try check(EntrySearchPreview.Query("review").preview(for: long).detail?.before == "#")
             try check(EntrySearchPreview.Query().preview(for: long) == EntrySearchPreview())
             let reference = EntrySearchPreview.Query("步骤 代码", tag: "review")
-            try check(reference.matchesReference(long))
             try check(reference.preview(for: long).detail?.match == "步骤")
-            try check(EntrySearchPreview.Query("Review 修复").matchesReference(long))
             try check(EntrySearchPreview.Query("Review 修复").preview(for: long).detail?.match == "修复")
             var similarTags = long
             similarTags.tags = ["reviewer", "Review"]
             let exact = try unwrap(EntrySearchPreview.Query(tag: "review").preview(for: similarTags).detail)
             try check(exact.before == "#" && exact.match == "Review" && exact.after.isEmpty)
-            try check(!EntrySearchPreview.Query("代码", tag: "other").matchesReference(long))
-            try check(!EntrySearchPreview.Query("代码 缺少的词").matchesReference(long))
             let multilingual = try unwrap(EntryExcerpt("🍎 Café 一行\n二行", matching: "cafe"))
             try check(multilingual.before == "🍎 " && multilingual.match == "Café" && multilingual.after == " 一行 二行")
             let heading = EntryExcerpt("Swift 并发与主线程检查", matching: "检查", lead: 10)
@@ -325,6 +324,73 @@ public enum CoreTestSuite {
             try projectRepo.migrateAndDelete(fromId: workProject.id, toId: defaultProject.id)
             try check(try projectRepo.fetchById(workProject.id) == nil)
             try check(try entryRepo.fetchById(entry.id)?.projectId == defaultProject.id)
+
+            var searchable = long
+            searchable.projectId = defaultProject.id
+            try entryRepo.create(searchable)
+            try check(try entryRepo.searchAll(query: "步骤 代码", tag: "review").map(\.id) == [long.id])
+            try check(try entryRepo.searchAll(query: "Review 修复").map(\.id) == [long.id])
+            try check(try entryRepo.searchAll(query: "代码", tag: "other").isEmpty)
+            try check(try entryRepo.searchAll(query: "代码 缺少的词").isEmpty)
+        }
+    }
+
+    static func verifyLibraryOrderingAndSelection() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        func row(_ id: String, _ title: String, _ uses: Int, _ age: Double, pinned: Bool = false,
+                 done: Bool = false, tags: [String] = ["Dev"]) -> Entry {
+            let date = now.addingTimeInterval(-age * 86_400)
+            return Entry(id: id, projectId: "p", title: title, content: "正文", type: "code",
+                         isPinned: pinned, isCompleted: done, useCount: uses, lastUsedAt: date,
+                         createdAt: date, updatedAt: date, tags: tags)
+        }
+        let entries = [
+            row("b", "Echo", 11, 2),
+            row("c", "charlie", 19, 5, tags: ["dev", "work"]),
+            row("a2", "Alpha", 1, 0, tags: []),
+            row("a1", "Alpha", 1, 0, tags: []),
+            row("p", "Zulu", 0, 50, pinned: true),
+            row("z", "A", 150, 0, pinned: true, done: true)
+        ]
+        let expected: [MainWindowViewModel.EntrySortMode: [String]] = [
+            .uses: ["p", "c", "b", "a1", "a2", "z"],
+            .byLevel: ["p", "b", "c", "a1", "a2", "z"],
+            .recent: ["p", "a1", "a2", "b", "c", "z"],
+            .alpha: ["p", "a1", "a2", "c", "b", "z"]
+        ]
+        for mode in MainWindowViewModel.EntrySortMode.allCases {
+            let all = LibraryEntryList(entries: entries, options: .init(sort: mode, kind: nil, tag: nil, hideCompleted: false))
+            try check(all.rows.map(\.id) == expected[mode], "排序错误 \(mode)")
+            try check(all.topTags.first?.tag == "Dev" && all.topTags.first?.count == 4)
+            let options = LibraryEntryList.Options(sort: mode, kind: "code", tag: "DEV", hideCompleted: true)
+            let filtered = LibraryEntryList(entries: entries, options: options, reusingOrder: all.order)
+            try check(filtered.rows == all.rows.filter { $0.tags.count > 0 && !$0.isCompleted })
+            try check(filtered.completedCount == 1 && filtered.allTagsCount == 5)
+            try check(filtered.kindCounts["code"] == 3 && filtered.topTags.first?.tag == "DEV")
+            try check(filtered.indexById.count == filtered.rows.count && filtered.indexById["z"] == nil)
+            for (index, entry) in filtered.rows.enumerated() {
+                try check(filtered.indexById[entry.id] == index)
+            }
+        }
+
+        // Test the actual SQL order used for keyboard shortcuts, including project priority,
+        // equal ranks with different ids, and decay across two half-lives.
+        try withTempDatabase { manager, _ in
+            let projects = ProjectRepository(dbQueue: manager.dbQueue)
+            let repo = EntryRepository(dbQueue: manager.dbQueue)
+            let active = Project(id: "p", name: "Active")
+            try projects.create(active)
+            let shared = try unwrap(projects.fetchDefault())
+            var other = row("0", "Shared", 6, 0)
+            other.projectId = shared.id
+            for entry in [other, row("a", "Older", 20, 180), row("c", "Today", 6, 0), row("b", "Today", 6, 0)] {
+                try repo.create(entry)
+            }
+            for query in ["", "正文", "Dev"] {
+                let mixed = try repo.search(query: query, currentProjectId: active.id, defaultProjectId: shared.id)
+                try check(mixed.map(\.id) == ["b", "c", "0", "a"])
+                try check(try repo.searchAll(query: query).map(\.id) == ["0", "b", "c", "a"])
+            }
         }
     }
 
@@ -1111,13 +1177,25 @@ public enum CoreTestSuite {
             try check(versions.first?.changeNote == "扩充镜头要求")
 
             let v1 = try unwrap(versions.last)
-            let restored = try entryRepo.restoreVersion(versionId: v1.id)
+            do {
+                try entryRepo.restoreVersion(versionId: v1.id, forEntryId: "other-entry")
+                try check(false, "历史恢复必须在事务中校验词条归属")
+            } catch RepositoryError.notFound {}
+            let restored = try entryRepo.restoreVersion(versionId: v1.id, forEntryId: prompt.id)
             try check(restored.title == "分镜生成提示词 v1")
             try check(restored.content == "请生成 5 个镜头的分镜脚本")
 
             versions = try entryRepo.fetchVersions(forEntryId: prompt.id)
             try check(versions.count == 3)
             try check(versions.first?.versionNumber == 3)
+
+            var autosaved = restored
+            autosaved.content = "快照间隔内的最后一次修改"
+            try entryRepo.update(autosaved, recordVersion: false)
+            try entryRepo.restoreVersion(versionId: v1.id, forEntryId: prompt.id)
+            let afterRestore = try entryRepo.fetchVersions(forEntryId: prompt.id)
+            try check(afterRestore.map(\.versionNumber) == [5, 4, 3, 2, 1] && afterRestore[1].content == autosaved.content,
+                      "恢复前应保留尚未生成历史快照的自动保存内容")
 
             // Clone from reusable category into a specific project
             let cloned = try entryRepo.cloneEntry(id: prompt.id, toProjectId: clientProject.id)
@@ -3037,6 +3115,10 @@ final class PromptPanelTests: XCTestCase {
         try CoreTestSuite.verifyProjectAndEntryRepositories()
     }
 
+    func testLibraryOrderingAndSelection() throws {
+        try CoreTestSuite.verifyLibraryOrderingAndSelection()
+    }
+
     func testSearchAndRanking() throws {
         try CoreTestSuite.verifySearchAndRanking()
     }
@@ -3109,6 +3191,10 @@ final class PromptPanelTests: XCTestCase {
         try CoreTestSuite.verifyEntryTagsIndexEditableFieldsAndProjectGuards()
     }
 
+    func testHistorySelection() async throws {
+        try await CoreTestSuite.verifyHistorySelectionAsync()
+    }
+
     func testMainWindowCombinedFiltersArchivedExclusionAndDraftSafety() throws {
         try CoreTestSuite.verifyMainWindowCombinedFiltersArchivedExclusionAndDraftSafety()
     }
@@ -3136,6 +3222,10 @@ struct PromptPanelSwiftTestingSuite {
 
     @Test func projectAndEntryRepositories() throws {
         try CoreTestSuite.verifyProjectAndEntryRepositories()
+    }
+
+    @Test func libraryOrderingAndSelection() throws {
+        try CoreTestSuite.verifyLibraryOrderingAndSelection()
     }
 
     @Test func searchAndRanking() throws {
@@ -3232,6 +3322,10 @@ struct PromptPanelSwiftTestingSuite {
 
     @Test func entryTagsIndexEditableFieldsAndProjectGuards() throws {
         try CoreTestSuite.verifyEntryTagsIndexEditableFieldsAndProjectGuards()
+    }
+
+    @Test func historySelection() async throws {
+        try await CoreTestSuite.verifyHistorySelectionAsync()
     }
 
     @Test func mainWindowCombinedFiltersArchivedExclusionAndDraftSafety() async throws {
@@ -3808,6 +3902,80 @@ extension CoreTestSuite {
         }
     }
 
+    static func verifyHistorySelectionAsync() async throws {
+        try await withTempDatabaseAsync { manager, url in
+            let projects = ProjectRepository(dbQueue: manager.dbQueue)
+            let entryRepo = EntryRepository(dbQueue: manager.dbQueue)
+            let logs = LogRepository(dbQueue: manager.dbQueue)
+            let project = try unwrap(projects.fetchDefault())
+            let first = Entry(projectId: project.id, title: "第一条", content: "先选中")
+            let second = Entry(projectId: project.id, title: "第二条", content: "再选中")
+            try entryRepo.create(first)
+            try entryRepo.create(second)
+            let viewModel = MainWindowViewModel(
+                appState: AppState(), projectRepository: projects, entryRepository: entryRepo,
+                settingsRepository: SettingsRepository(dbQueue: manager.dbQueue),
+                logRepository: logs, permissionService: PermissionService(), loginItemService: LoginItemService(),
+                storageMaintenanceService: StorageMaintenanceService(dbQueue: manager.dbQueue, logRepository: logs, databaseURL: url),
+                updaterService: UpdaterService(), launchRecoveryReport: nil
+            )
+            defer { viewModel.cancelPendingBackgroundTasks() }
+            viewModel.load()
+            await waitUntilAsync { viewModel.displayedEntries.count == 2 }
+            viewModel.selectedEntryId = first.id
+            viewModel.refreshSelectedEntryVersions(immediate: true)
+            await waitUntilAsync { viewModel.selectedEntryVersions.first?.entryId == first.id }
+            let oldVersion = try unwrap(viewModel.selectedEntryVersions.first)
+            viewModel.isShowingVersionPopover = true
+            viewModel.selectedEntryId = second.id
+            let showedStaleHistory = !viewModel.selectedEntryVersions.isEmpty || viewModel.isShowingVersionPopover
+            viewModel.restoreEntryVersion(oldVersion)
+            try check(try entryRepo.fetchVersions(forEntryId: first.id).count == 1,
+                      "切换词条后旧的历史操作不能改写上一条")
+            try check(!showedStaleHistory && viewModel.selectedEntryId == second.id,
+                      "切换后应立即收起并清空旧词条历史")
+            await waitUntilAsync { viewModel.selectedEntryVersions.first?.entryId == second.id }
+            try check(viewModel.selectedEntryVersions.map(\.entryId) == [second.id])
+            let firstVersion = try unwrap(viewModel.selectedEntryVersions.first)
+            viewModel.inlineDraftContent = "编辑区尚未保存的内容"
+            viewModel.restoreEntryVersion(firstVersion)
+            let history = try entryRepo.fetchVersions(forEntryId: second.id)
+            try check(history.contains { $0.content == "编辑区尚未保存的内容" })
+            try check(try entryRepo.fetchById(second.id)?.content == second.content)
+            try check(viewModel.inlineDraftContent == second.content)
+
+            // A user can return to the editor while a debounced query is pending.
+            // The invalid edit vetoes moving to a different result, even then.
+            viewModel.entrySearchText = first.title
+            viewModel.inlineDraftContent = " \n"
+            await waitUntilAsync {
+                viewModel.bannerMessage?.contains("内容不能为空") == true || viewModel.selectedEntry?.id == first.id
+            }
+            try check(viewModel.selectedEntry?.id == second.id && viewModel.inlineDraftEntryId == second.id,
+                      "异步搜索不能让选中的词条和未保存编辑分属两条记录")
+            try check(viewModel.inlineDraftContent == " \n" && viewModel.inlineAutoSaveState == .invalid)
+            viewModel.inlineDraftContent = second.content
+            await waitUntilAsync { viewModel.selectedEntry?.id == first.id }
+            try check(viewModel.selectedEntry?.id == first.id && viewModel.inlineDraftContent == first.content)
+
+            // Saving this edit makes the selected row match a query that used to be empty.
+            viewModel.entrySearchText = "新正文"
+            viewModel.inlineDraftContent = "新正文"
+            await waitUntilAsync { viewModel.resultQuery.terms == ["新正文"] }
+            try check(viewModel.resultQuery.terms == ["新正文"] && viewModel.selectedEntry?.id == first.id)
+            try check(viewModel.displayedEntries.first?.content == "新正文" && viewModel.inlineDraftContent == "新正文")
+            try check(try entryRepo.fetchById(first.id)?.content == "新正文")
+
+            // Saving after the query has settled must also refresh membership.
+            viewModel.inlineDraftContent = "换掉命中词"
+            try check(viewModel.commitPendingInlineChangesIfNeeded())
+            await waitUntilAsync { viewModel.displayedEntries.isEmpty }
+            try check(viewModel.displayedEntries.isEmpty && viewModel.selectedEntryId == nil,
+                      "保存后不再匹配的词条应从搜索结果移除")
+            try check(try entryRepo.fetchById(first.id)?.content == "换掉命中词")
+        }
+    }
+
     static func verifyMainWindowCombinedFiltersArchivedExclusionAndDraftSafety() throws {
         try runAsyncOnMainRunLoop {
             try await verifyMainWindowCombinedFiltersArchivedExclusionAndDraftSafetyAsync()
@@ -3892,6 +4060,37 @@ extension CoreTestSuite {
             try check(viewModel.targetProjects(excluding: activeProj.id).contains(where: { $0.id == inboxProject.id }))
             try check(!viewModel.targetProjects(excluding: activeProj.id).contains(where: { $0.id == archivedProj.id }))
 
+            // An archived source can outlive the picker until its change notification reaches the view.
+            viewModel.referenceSourceProjectId = archivedProj.id
+            viewModel.referenceSearchText = "Legacy"
+            viewModel.refreshReferenceEntries(immediate: true)
+            await waitUntilAsync { viewModel.referenceResultQuery.terms == ["Legacy"] }
+            try check(viewModel.referenceResultQuery.terms == ["Legacy"] && viewModel.referenceEntries.isEmpty,
+                      "参考窗口不能从刚归档的来源读取词条")
+            viewModel.referenceSourceProjectId = activeProj.id
+            viewModel.referenceSearchText = "Legacy"
+            viewModel.refreshReferenceEntries(immediate: true)
+            viewModel.referenceSearchText = "Script sw ＃Alpha"
+            viewModel.refreshReferenceEntries(immediate: true)
+            await waitUntilAsync { viewModel.referenceResultQuery.terms == ["Script", "sw"] }
+            try check(viewModel.referenceEntries.map(\.id) == [codeAlpha.id])
+
+            // Filters and order may change after the request captured its options.
+            viewModel.entrySearchText = "unmatched"
+            viewModel.entrySearchText = "alpha"
+            viewModel.entrySortMode = .alpha
+            viewModel.toggleEntryKindFilter(.prompt)
+            await waitUntilAsync { viewModel.resultQuery.terms == ["alpha"] }
+            try check(viewModel.displayedEntries.map(\.id) == [promptAlpha.id] && viewModel.selectedEntry?.id == promptAlpha.id)
+            viewModel.clearEntryFilters()
+            try check(viewModel.displayedEntries.map(\.id) == [codeAlpha.id, promptAlpha.id])
+            try check(viewModel.moveSelection(delta: -1) && viewModel.selectedEntry?.id == codeAlpha.id)
+            try check(viewModel.moveSelection(delta: 1) && viewModel.selectedEntry?.id == promptAlpha.id)
+            viewModel.entrySearchText = ""
+            viewModel.entrySortMode = .uses
+            await waitUntilAsync { viewModel.resultQuery.isEmpty }
+            try check(viewModel.selectedEntry?.id == promptAlpha.id)
+
             viewModel.setAppPalette(.pine)
             try check(appState.appPalette == .pine && viewModel.appPalette == .pine)
             try check(try settingsRepo.getAppPalette() == .pine)
@@ -3925,8 +4124,10 @@ extension CoreTestSuite {
             viewModel.toggleEntryTagFilter("alpha")
             try check(viewModel.displayedEntries.map(\.id) == [codeAlpha.id])
 
-            // Switching to a project without matching kind/tag auto-clears stale filters.
+            // A data refresh queued after a project switch must preserve the
+            // switch's request to clear filters absent from the target project.
             viewModel.selectedProjectId = emptyProj.id
+            NotificationCenter.default.post(name: .entriesDidChange, object: nil)
             await waitUntilAsync(timeout: 1.5) {
                 viewModel.entryKindFilter == nil && viewModel.entryTagFilter == nil
             }
@@ -3934,9 +4135,10 @@ extension CoreTestSuite {
 
             // Dirty invalid draft prevents silent group/tab switch rollback loss.
             viewModel.selectedProjectId = activeProj.id
-            await waitUntilAsync(timeout: 1.5) {
-                viewModel.selectedEntryId == codeAlpha.id && viewModel.inlineDraftEntryId == codeAlpha.id
-            }
+            await waitUntilAsync(timeout: 1.5) { viewModel.displayedEntries.count == 2 }
+            // Creation can straddle a millisecond, so recency need not select the code row.
+            viewModel.selectedEntryId = codeAlpha.id
+            try check(viewModel.selectedEntry?.id == codeAlpha.id && viewModel.inlineDraftEntryId == codeAlpha.id)
             viewModel.inlineDraftContent = "   "
             viewModel.selectedProjectId = defaultProject.id
             try check(
