@@ -233,9 +233,32 @@ stage.addEventListener('change', event => {
   render();
 });
 document.addEventListener('keydown', event => {
-  if (detail.open || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey) return;
-  const key = event.key.toLowerCase();
+  if (detail.open || event.isComposing || event.keyCode === 229) return;
   const panel = state.screen === 'panel';
+  // Chrome owns Cmd+digits and the Mac app uses Option+2 globally.
+  // Option can produce symbols, so match the physical digit, not event.key.
+  const webShortcut = event.altKey && event.shiftKey && !event.metaKey;
+  const macShortcut = event.metaKey && !event.shiftKey && !event.altKey;
+  if (panel && !event.ctrlKey && (webShortcut || macShortcut) &&
+      (event.target.type === 'search' || event.target.classList.contains('row'))) {
+    const digit = /^Digit([1-9])$/.exec(event.code);
+    if (digit) {
+      const row = results()[Number(digit[1]) - 1];
+      if (!row) return;
+      event.preventDefault();
+      if (!event.repeat) {
+        selectEntry(row.id, false);
+        copySelected();
+      }
+      return;
+    }
+    if (webShortcut && event.code === 'KeyY' && selectedEntry()) {
+      event.preventDefault();
+      return showDetail(selectedEntry().title, `<p>${escape(selectedEntry().content)}</p>`);
+    }
+  }
+  if (event.altKey || event.shiftKey) return;
+  const key = event.key.toLowerCase();
   if (event.metaKey || event.ctrlKey) {
     if (key === 'f' && state.screen !== 'settings') {
       event.preventDefault();

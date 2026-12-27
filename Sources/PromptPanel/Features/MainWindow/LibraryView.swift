@@ -1294,8 +1294,7 @@ private struct EntryListRow: View {
                 .padding(.top, density == .compact ? 4 : 3)
             Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 3) {
-                    if let projectName, !isHovered.wrappedValue,
-                       density == .compact || (density == .standard && !summary.isEmpty) {
+                    if let projectName, !isHovered.wrappedValue, density == .compact {
                         // Show the group only when it won't truncate the title.
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 0) {
@@ -1407,12 +1406,20 @@ private struct EntryListRow: View {
     private func supportingLines(summary: String) -> some View {
         // 速记常常只有标题。标准模式直接用分组和时间代替重复的摘要。
         if !summary.isEmpty || density == .detailed {
-            Text(summary.isEmpty ? "\(type.displayName) · 使用 \(entry.useCount) 次" : summary)
-                .font(.ui(.caption))
-                .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textQuaternary : Constants.VisualStyle.textTertiary)
-                .strikethrough(entry.isCompleted)
-                .lineLimit(1)
-                .frame(height: 16)
+            HStack(spacing: Design.Space.xs) {
+                if density == .standard, let projectName {
+                    Text(verbatim: projectName)
+                        .frame(maxWidth: 88, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text("·")
+                }
+                Text(summary.isEmpty ? "\(type.displayName) · 使用 \(entry.useCount) 次" : summary)
+                    .strikethrough(entry.isCompleted)
+            }
+            .font(.ui(.caption))
+            .foregroundStyle(entry.isCompleted ? Constants.VisualStyle.textQuaternary : Constants.VisualStyle.textTertiary)
+            .lineLimit(1)
+            .frame(height: 16)
         }
         if density == .detailed || summary.isEmpty {
             metadataLine

@@ -185,6 +185,9 @@ aside button[aria-pressed=true] small { color: inherit; }
 .row-title.done { text-decoration: line-through; color: var(--muted); }
 .row-heading svg { width: 13px; height: 13px; }
 .row-heading small { font-size: 11px; margin-left: auto; max-width: 35%; }
+.compact .row-heading { flex-wrap: wrap; overflow: hidden; max-height: 20px; }
+.compact .row-title { line-height: 20px; max-width: 100%; }
+.compact .row-heading:has(svg) .row-title { max-width: calc(100% - 17px); }
 .row small, .row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row small { line-height: 1.4; }
 .row[aria-pressed=true] .row-title { font-weight: 600; }

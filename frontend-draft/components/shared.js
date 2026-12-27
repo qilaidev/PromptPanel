@@ -144,14 +144,16 @@ function resultRow(entry, i, panel, density, { tag, terms }) {
   const sub = [matchTag ? '#' + mark(matchTag, tagHit) : '', mark(snippet, detailHit)].filter(Boolean).join('　');
   const context = state.group === 'all' || group !== state.group ? escape(groups[group]) : '';
   const selected = state.selected === id;
+  const groupInSummary = context && density === 'standard' && !matched;
+  const summary = groupInSummary ? [context, sub].filter(Boolean).join(' · ') : sub;
   return `<button class="row" data-entry="${id}" aria-pressed="${selected}">
     ${icon(done ? 'check' : symbols[kind])}
     <span class="row-body">
       <span class="row-heading"><span class="row-title${done ? ' done' : ''}">${mark(title, titleHit)}</span>
-      ${pinned ? icon('pin') : ''}${!panel && context && density !== 'detailed' ? `<small>${context}</small>` : ''}</span>
-      ${(density !== 'compact' || matched) && sub ? `<small>${panel && context && !matched && density === 'standard' ? context + ' · ' : ''}${sub}</small>` : ''}
+      ${pinned ? icon('pin') : ''}${!panel && context && density === 'compact' ? `<small>${context}</small>` : ''}</span>
+      ${(density !== 'compact' || matched) && summary ? `<small>${summary}</small>` : ''}
       ${density === 'detailed' ? `<small>${escape(groups[group])} · ${entry.uses} 次　${escape(tags.map(t => '#' + t).join('  '))}</small>` : ''}
     </span>
-    ${panel && i < 9 ? `<kbd>⌘${i + 1}</kbd>` : ''}
+    ${panel && i < 9 ? `<kbd title="网页按 Option/Alt + Shift + ${i + 1} 复制，Mac 应用按 ⌘${i + 1} 执行">⌥⇧${i + 1}</kbd>` : ''}
   </button>`;
 }

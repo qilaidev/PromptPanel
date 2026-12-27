@@ -12,7 +12,7 @@ function quickPanel(rows) {
     </div>
     ${resultList(rows, true)}
     ${prefs.showFooter ? `<footer><small data-count role="status">${rows.length} 条</small>
-      <button data-action="preview" ${!rows.length ? 'disabled' : ''}>预览 <kbd>⌘Y</kbd></button>
+      <button data-action="preview" ${!rows.length ? 'disabled' : ''}>预览 <kbd title="网页为 Option/Alt + Shift + Y，Mac 应用为 ⌘Y">⌥⇧Y</kbd></button>
       <button data-action="copy" ${!rows.length ? 'disabled' : ''}>复制 <kbd>⌘C</kbd></button>
       <button class="primary" data-action="execute" ${!rows.length ? 'disabled' : ''}>执行 <kbd>↩</kbd></button>
     </footer>` : ''}

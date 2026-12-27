@@ -22,7 +22,7 @@ function settings() {
       ${toggle('pinPanel', '固定面板')}
       ${toggle('showFooter', '显示底栏键位')}
       ${settingsRow('默认分组', `<select id="defaultGroup" aria-label="快捷面板默认分组">${options(groups, prefs.defaultGroup)}</select>`)}`,
-    keys: `<h3>Mac 快捷面板</h3>${[
+    keys: `<h3>网页预览</h3><p>在快捷面板的搜索框或结果列表中，按 Option / Alt + Shift + 1–9 复制对应结果，按 Option / Alt + Shift + Y 预览正文。</p><h3>Mac 快捷面板</h3>${[
       ['选择上一条或下一条', '↑ ↓'], ['预览选中词条', '⌘Y'], ['仅复制', '⌘C'],
       ['执行词条', '↩'], ['直接执行前九条', '⌘1–9'], ['切换面板固定', '⌘P'], ['关闭面板', 'Esc']
     ].map(([label, key]) => settingsRow(label, `<kbd>${key}</kbd>`)).join('')}`,
