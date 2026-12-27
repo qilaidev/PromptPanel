@@ -456,7 +456,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panelShowFooter: panelShowFooter,
             panelDensity: panelDensity,
             libraryDensity: libraryDensity,
-            appTheme: appTheme
+            appTheme: appTheme,
+            appPalette: try settingsRepository.getAppPalette()
         )
     }
 
@@ -782,8 +783,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             self.panelService.show()
-            if ProcessInfo.processInfo.environment["PROMPTPANEL_QA_SNAPSHOT_PATH"] != nil {
-                self.quickPanelViewModel.query = ""
+            if environment["PROMPTPANEL_QA_SNAPSHOT_PATH"] != nil {
+                self.quickPanelViewModel.query = environment["PROMPTPANEL_QA_SEARCH_QUERY"] ?? ""
             }
             self.scheduleQASnapshotIfNeeded(windowProvider: { [weak self] in
                 self?.panelService.activePanelWindow()
@@ -804,6 +805,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(delayMs, 0))) { [weak self] in
             guard let self else { return }
             self.openMainWindow(targetTab: targetTab)
+            if targetTab == .library, environment["PROMPTPANEL_QA_SNAPSHOT_PATH"] != nil,
+               let query = environment["PROMPTPANEL_QA_SEARCH_QUERY"] {
+                self.mainWindowViewModel.entrySearchText = query
+            }
             if environment["PROMPTPANEL_QA_MAIN_WINDOW_MIN_SIZE"] == "1", let window = self.mainWindow {
                 window.setContentSize(window.contentMinSize)
             }
@@ -821,7 +826,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(750)) { [weak self] in
-            if self?.appState.isPanelVisible == true,
+            if environment["PROMPTPANEL_QA_SEARCH_QUERY"] == nil, self?.appState.isPanelVisible == true,
                !(self?.quickPanelViewModel.query.isEmpty ?? true) {
                 self?.quickPanelViewModel.query = ""
             }

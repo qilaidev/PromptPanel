@@ -25,18 +25,17 @@ enum Constants {
     /// Both appearances use a dark sidebar with its own foreground hierarchy.
     enum VisualStyle {
         static let bg              = dynamicColor(dark: 0x0c0c0c, light: 0xf2f2f2)
-        static let surfaceNSColor  = dynamicNSColor(dark: 0x101010, light: 0xffffff)
+        static let surfaceNSColor  = dynamicNSColor(dark: 0x161719, light: 0xffffff)
         static let surface         = Color(nsColor: surfaceNSColor)
-        static let surfaceRaised   = dynamicColor(dark: 0x1a1a1a, light: 0xffffff)
-        static let surfaceHover    = dynamicColor(dark: 0x262626, light: 0xf0f0f0)
+        static let surfaceRaised   = dynamicColor(dark: 0x1a1b1d, light: 0xffffff)
+        static let surfaceHover    = dynamicColor(dark: 0x2a2c2f, light: 0xeff0f1)
         static let surfaceActive   = dynamicColor(dark: 0x313131, light: 0xe4e4e4)
-        static let inputFill       = dynamicColor(dark: 0x202020, light: 0xf5f5f5)
+        static let inputFill       = dynamicColor(dark: 0x222426, light: 0xf3f4f5)
 
-        static let sidebar           = dynamicColor(dark: 0x080808, light: 0x151515)
+        static let sidebar           = dynamicColor(dark: 0x101113, light: 0x191a1c)
         static let sidebarText       = Color(white: 0.94)
         static let sidebarMuted      = Color(white: 0.73)
         static let sidebarHover      = Color(white: 0.18)
-        static let sidebarSelected   = Color.white
         static let sidebarActiveText = Color(white: 0.06)
 
         static let border          = invertingTint(darkAlpha: 0.14, lightAlpha: 0.13)
@@ -45,19 +44,15 @@ enum Constants {
 
         static let rowDivider      = invertingTint(darkAlpha: 0.085, lightAlpha: 0.075)
         static let text            = dynamicColor(dark: 0xf5f5f5, light: 0x151515)
-        static let textSecondary   = dynamicColor(dark: 0xd2d2d2, light: 0x393939)
-        static let textTertiary    = dynamicColor(dark: 0xb8b8b8, light: 0x515151)
-        static let textQuaternary  = dynamicColor(dark: 0xababab, light: 0x5c5c5c)
+        static let textSecondary   = dynamicColor(dark: 0xd2d4d6, light: 0x414447)
+        static let textTertiary    = dynamicColor(dark: 0xb8babe, light: 0x505458)
+        static let textQuaternary  = dynamicColor(dark: 0xafb1b4, light: 0x595d61)
 
         // Use onAccent for every label and symbol on a solid selection.
-        static let accentNSColor   = dynamicNSColor(dark: 0xffffff, light: 0x101010)
-        static let accent          = Color(nsColor: accentNSColor)
+        static let accent          = AppPalette.mono.accent
         static let onAccent        = surface
-        static let accentSolid     = accent
-        static let segmentActiveFill = accent
         static let accentDim       = accent.opacity(0.10)
         static let accentHover     = accent.opacity(0.15)
-        static let accentBorder    = accent.opacity(0.52)
         static let infoBannerFill  = inputFill
         static let infoBannerBorder = borderStrong
 
@@ -66,8 +61,8 @@ enum Constants {
         static let successDim      = tintMedium
         static let warn            = text
         static let warnDim         = tintStrong
-        static let danger          = accent
-        static let dangerDim       = accentDim
+        static let danger          = dynamicColor(dark: 0xff9696, light: 0xa92226)
+        static let dangerDim       = danger.opacity(0.10)
         static let tintSubtle      = invertingTint(darkAlpha: 0.055, lightAlpha: 0.045)
         static let tintMedium      = invertingTint(darkAlpha: 0.08, lightAlpha: 0.07)
         static let tintStrong      = invertingTint(darkAlpha: 0.12, lightAlpha: 0.10)
@@ -85,7 +80,7 @@ enum Constants {
             }
         }
 
-        private static func dynamicColor(dark: UInt32, light: UInt32) -> Color {
+        static func dynamicColor(dark: UInt32, light: UInt32) -> Color {
             Color(nsColor: dynamicNSColor(dark: dark, light: light))
         }
 
@@ -103,7 +98,7 @@ enum Constants {
             })
         }
 
-        private static func nsColor(hex: UInt32) -> NSColor {
+        static func nsColor(hex: UInt32) -> NSColor {
             let r = CGFloat((hex >> 16) & 0xff) / 255
             let g = CGFloat((hex >> 8) & 0xff) / 255
             let b = CGFloat(hex & 0xff) / 255
@@ -249,6 +244,7 @@ enum Constants {
         static let libraryDensity = "library_list_density"
         static let panelCompactRows = "panel_compact_rows" // Compatibility with the original two-state setting.
         static let appTheme = "app_theme"
+        static let appPalette = "app_palette"
         static let entrySortMode = "entry_sort_mode"
         static let cloudSyncEndpoint = "cloud_sync_endpoint"
         static let cloudSyncApiKey = "cloud_sync_api_key"

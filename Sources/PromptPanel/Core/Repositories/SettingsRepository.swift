@@ -596,6 +596,14 @@ final class SettingsRepository: @unchecked Sendable {
         PPLogger.app.info("App theme set to: \(theme.rawValue)")
     }
 
+    func getAppPalette() throws -> AppPalette {
+        AppPalette(rawValue: try get(Constants.SettingsKey.appPalette) ?? "") ?? .mono
+    }
+
+    func setAppPalette(_ palette: AppPalette) throws {
+        try set(Constants.SettingsKey.appPalette, value: palette.rawValue)
+    }
+
     // MARK: - Library
 
     func getEntrySortMode() throws -> String? {

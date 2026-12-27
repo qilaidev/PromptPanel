@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 
 struct QuickPanelView: View {
+    private var palette: AppPalette { appState.appPalette }
     @EnvironmentObject private var appState: AppState
     @ObservedObject var viewModel: QuickPanelViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,6 +36,7 @@ struct QuickPanelView: View {
                         kindFilterStrip
                             .overlay(dividerBottom, alignment: .bottom)
                             .allowsHitTesting(!isContentInteractionBlocked)
+                            .accessibilityHidden(isContentInteractionBlocked)
                     }
 
                     if let statusMessage = viewModel.statusMessage {
@@ -48,6 +50,7 @@ struct QuickPanelView: View {
                         } else {
                             resultsList
                                 .allowsHitTesting(!isContentInteractionBlocked)
+                                .accessibilityHidden(isContentInteractionBlocked)
                         }
 
                         if viewModel.isPreviewPresented,
@@ -62,6 +65,7 @@ struct QuickPanelView: View {
                     if appState.panelShowFooter && draft == nil && !viewModel.isPreviewPresented {
                         footerActions
                             .allowsHitTesting(!isContentInteractionBlocked)
+                            .accessibilityHidden(isContentInteractionBlocked)
                             .overlay(dividerTop, alignment: .top)
                     }
                 }
@@ -93,6 +97,8 @@ struct QuickPanelView: View {
         }
         .background(panelSurface)
         .preferredColorScheme(appState.appTheme.preferredColorScheme)
+        .tint(palette.accent)
+        .environment(\.appPalette, palette)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: viewModel.isScopeDropdownOpen)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: viewModel.isPreviewPresented)
     }
@@ -216,12 +222,12 @@ struct QuickPanelView: View {
             Text(isCompactHeader ? (isTodo ? "待办" : "便签") : draft.modeBadgeText)
                 .font(.ui(.caption, weight: .semibold))
         }
-        .foregroundStyle(Constants.VisualStyle.accent)
+        .foregroundStyle(palette.accent)
         .padding(.horizontal, Design.Space.md)
         .frame(height: Constants.Layout.compactControlHeight)
         .background(
             RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
-                .fill(Constants.VisualStyle.accentDim)
+                .fill(palette.accentDim)
         )
         .fixedSize()
     }
@@ -257,7 +263,7 @@ struct QuickPanelView: View {
             HStack(spacing: 5) {
                 Image(systemName: currentScopeIconName)
                     .font(.icon(.small))
-                    .foregroundStyle(Constants.VisualStyle.accent)
+                    .foregroundStyle(palette.accent)
                 Text(currentScopeDisplayName)
                     .font(.ui(.body, weight: .medium))
                     .foregroundStyle(Constants.VisualStyle.text)
@@ -406,14 +412,14 @@ struct QuickPanelView: View {
                 } label: {
                     Text(filter.displayName)
                         .font(.ui(.body, weight: active ? .semibold : .regular))
-                        .foregroundStyle(active ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                        .foregroundStyle(active ? palette.accent : Constants.VisualStyle.textTertiary)
                         .padding(.horizontal, isCompactHeader ? Design.Space.sm : Design.Space.md)
                         .frame(height: Constants.Layout.compactControlHeight)
                         .hoverHighlight(isEnabled: !active && !isContentInteractionBlocked)
                         .frame(height: filterBarHeight)
                         .overlay(alignment: .bottom) {
                             if active {
-                                Rectangle().fill(Constants.VisualStyle.accent).frame(height: 2)
+                                Rectangle().fill(palette.accent).frame(height: 2)
                             }
                         }
                         .fullHitTarget()
@@ -432,14 +438,14 @@ struct QuickPanelView: View {
     private var pinButton: some View {
         QuietIconButton(
             systemImage: appState.isPanelPinned ? "pin.fill" : "pin",
-            tint: appState.isPanelPinned ? Constants.VisualStyle.accent : nil,
+            tint: appState.isPanelPinned ? palette.accent : nil,
             help: appState.isPanelPinned ? "取消固定（⌘P）" : "固定面板（⌘P）"
         ) {
             viewModel.togglePanelPinned()
         }
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(appState.isPanelPinned ? Constants.VisualStyle.accentDim : Color.clear)
+                .fill(appState.isPanelPinned ? palette.accentDim : Color.clear)
         )
     }
 
@@ -523,7 +529,7 @@ struct QuickPanelView: View {
                     } else {
                         Text(draft.tags.map { "#\($0)" }.joined(separator: "  "))
                             .font(.ui(.body))
-                            .foregroundStyle(Constants.VisualStyle.accent)
+                            .foregroundStyle(palette.accent)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -578,35 +584,38 @@ struct QuickPanelView: View {
                             let selectedEntryId = viewModel.selectedEntry?.id
                             ForEach(viewModel.entries) { entry in
                                 let index = viewModel.displayIndex(forEntryId: entry.id) ?? 0
-                                PanelRow(
-                                    entry: entry,
-                                    index: index,
-                                    isSelected: entry.id == selectedEntryId,
-                                    isHoverEnabled: hoverEnabled,
-                                    scopeBadgeText: scopeBadgeText(for: entry),
-                                    density: appState.panelDensity,
-                                    availableWidth: rowWidth,
-                                    onTap: {
-                                        guard !isContentInteractionBlocked else { return }
-                                        viewModel.executeEntry(at: index, triggerSource: .pointerClick)
-                                    },
-                                    onCopy: {
-                                        guard !isContentInteractionBlocked else { return }
-                                        viewModel.copyEntry(at: index)
-                                    },
-                                    onPreview: {
-                                        guard !isContentInteractionBlocked else { return }
-                                        viewModel.openPreview(at: index)
-                                    },
-                                    onToggleComplete: {
-                                        guard !isContentInteractionBlocked else { return }
-                                        viewModel.toggleEntryCompleted(entry)
-                                    },
-                                    onTogglePin: {
-                                        guard !isContentInteractionBlocked else { return }
-                                        viewModel.toggleEntryPinned(entry)
-                                    }
-                                )
+                                EntrySearchRow(entry: entry, query: viewModel.resultQuery) { preview in
+                                    PanelRow(
+                                        entry: entry,
+                                        preview: preview,
+                                        index: index,
+                                        isSelected: entry.id == selectedEntryId,
+                                        isHoverEnabled: hoverEnabled,
+                                        scopeBadgeText: scopeBadgeText(for: entry),
+                                        density: appState.panelDensity,
+                                        availableWidth: rowWidth,
+                                        onTap: {
+                                            guard !isContentInteractionBlocked else { return }
+                                            viewModel.executeEntry(at: index, triggerSource: .pointerClick)
+                                        },
+                                        onCopy: {
+                                            guard !isContentInteractionBlocked else { return }
+                                            viewModel.copyEntry(at: index)
+                                        },
+                                        onPreview: {
+                                            guard !isContentInteractionBlocked else { return }
+                                            viewModel.openPreview(at: index)
+                                        },
+                                        onToggleComplete: {
+                                            guard !isContentInteractionBlocked else { return }
+                                            viewModel.toggleEntryCompleted(entry)
+                                        },
+                                        onTogglePin: {
+                                            guard !isContentInteractionBlocked else { return }
+                                            viewModel.toggleEntryPinned(entry)
+                                        }
+                                    )
+                                }
                                 .id(entry.id)
                             }
                         }
@@ -666,7 +675,7 @@ struct QuickPanelView: View {
                     if entry.isPinned {
                         Image(systemName: "pin.fill")
                             .font(.icon(.micro, weight: .semibold))
-                            .foregroundStyle(Constants.VisualStyle.accent)
+                            .foregroundStyle(palette.accent)
                     }
 
                     Spacer(minLength: 0)
@@ -784,7 +793,7 @@ struct QuickPanelView: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.icon(.micro, weight: .semibold))
-                .foregroundStyle(Constants.VisualStyle.accent)
+                .foregroundStyle(palette.accent)
             Text("当前分组没有匹配，以下是全部分组的结果")
                 .font(.ui(.caption))
                 .foregroundStyle(Constants.VisualStyle.textSecondary)
@@ -951,7 +960,7 @@ struct QuickPanelView: View {
     private func statusAccent(for tone: QuickPanelViewModel.StatusTone) -> Color {
         switch tone {
         case .info:
-            return Constants.VisualStyle.accent
+            return palette.accent
         case .warning:
             return Constants.VisualStyle.warn
         case .error:
@@ -962,7 +971,7 @@ struct QuickPanelView: View {
     private func statusBackground(for tone: QuickPanelViewModel.StatusTone) -> Color {
         switch tone {
         case .info:
-            return Constants.VisualStyle.accentDim
+            return palette.accentDim
         case .warning:
             return Constants.VisualStyle.warnDim
         case .error:
@@ -1038,7 +1047,9 @@ private func entryUsageDescription(_ entry: Entry) -> String {
 }
 
 private struct PanelRow: View {
+    @Environment(\.appPalette) private var palette
     let entry: Entry
+    let preview: EntrySearchPreview
     let index: Int
     let isSelected: Bool
     let isHoverEnabled: Bool
@@ -1056,6 +1067,7 @@ private struct PanelRow: View {
 
     init(
         entry: Entry,
+        preview: EntrySearchPreview,
         index: Int,
         isSelected: Bool,
         isHoverEnabled: Bool,
@@ -1069,6 +1081,7 @@ private struct PanelRow: View {
         onTogglePin: @escaping () -> Void
     ) {
         self.entry = entry
+        self.preview = preview
         self.index = index
         self.isSelected = isSelected
         self.isHoverEnabled = isHoverEnabled
@@ -1096,14 +1109,18 @@ private struct PanelRow: View {
     }
 
     private var secondaryColor: Color {
-        isSelected ? Constants.VisualStyle.onAccent.opacity(0.78) : Constants.VisualStyle.textTertiary
+        isSelected ? Constants.VisualStyle.onAccent.opacity(0.87) : Constants.VisualStyle.textTertiary
+    }
+
+    private var displayDensity: ListDensity {
+        density == .compact && preview.detail != nil ? .standard : density
     }
 
     private var rowHeight: CGFloat {
-        switch density {
-        case .compact: return 31
-        case .standard: return 47
-        case .detailed: return 62
+        switch displayDensity {
+        case .compact: return 32
+        case .standard: return 48
+        case .detailed: return 64
         }
     }
 
@@ -1137,10 +1154,13 @@ private struct PanelRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     // Keep text still as the shortcut gives way to three hover actions.
-                    Text(index < 9 ? "⌘\(index + 1)" : "")
-                        .font(.ui(.caption, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(secondaryColor)
+                    Group {
+                        if index < 9 {
+                            KbdLabel(text: "⌘\(index + 1)", ink: secondaryColor)
+                        } else {
+                            Color.clear.frame(height: 1)
+                        }
+                    }
                         .frame(width: Constants.Layout.compactControlHeight * 3 + 4, alignment: .trailing)
                         .opacity(effectiveHovered ? 0 : 1)
                 }
@@ -1165,7 +1185,7 @@ private struct PanelRow: View {
             RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
                 .fill(
                     isSelected
-                        ? Constants.VisualStyle.accent
+                        ? palette.accent
                         : (effectiveHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
                 )
         )
@@ -1238,7 +1258,7 @@ private struct PanelRow: View {
 
     private var titleLabel: some View {
         HStack(spacing: Design.Space.xs) {
-            Text(entry.title.isEmpty ? entry.previewLine : entry.title)
+            (preview.title?.text ?? Text(verbatim: entry.title.isEmpty ? entry.previewLine : entry.title))
                 .font(.ui(.title, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(entry.isCompleted ? secondaryColor : titleColor)
                 .strikethrough(entry.isCompleted, color: secondaryColor)
@@ -1254,7 +1274,7 @@ private struct PanelRow: View {
 
     @ViewBuilder
     private var rowText: some View {
-        switch density {
+        switch displayDensity {
         case .compact:
             HStack(spacing: Design.Space.md) {
                 titleLabel
@@ -1279,10 +1299,17 @@ private struct PanelRow: View {
             let type = Constants.EntryType.resolve(entry.type).displayName
             VStack(alignment: .leading, spacing: 2) {
                 titleLabel
-                if density == .standard {
+                if let detail = preview.detail {
+                    detail.text
+                        .font(.ui(.caption))
+                        .foregroundStyle(secondaryColor)
+                        .lineLimit(1)
+                } else if displayDensity == .standard {
                     metadataLine([scopeName, text ?? tagList ?? type])
                 } else {
                     metadataLine([text ?? type])
+                }
+                if displayDensity == .detailed {
                     metadataLine([scopeName, text == nil ? nil : type, entryUsageDescription(entry), tagList])
                 }
             }
@@ -1320,6 +1347,7 @@ private struct PanelRow: View {
 // MARK: - Lightweight Click Controls (Local Hover Feedback Only)
 
 private struct ScopeDropdownItemRow: View {
+    @Environment(\.appPalette) private var palette
     let name: String
     let iconName: String
     let isActive: Bool
@@ -1344,12 +1372,12 @@ private struct ScopeDropdownItemRow: View {
             HStack(spacing: Design.Space.sm) {
                 Image(systemName: iconName)
                     .font(.icon(.small))
-                    .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
+                    .foregroundStyle(isActive ? palette.accent : Constants.VisualStyle.textSecondary)
                     .frame(width: 15, alignment: .center)
 
                 Text(name)
                     .font(.ui(.body, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.text)
+                    .foregroundStyle(isActive ? palette.accent : Constants.VisualStyle.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
@@ -1358,7 +1386,7 @@ private struct ScopeDropdownItemRow: View {
                 if isActive {
                     Image(systemName: "checkmark")
                         .font(.icon(.micro, weight: .bold))
-                        .foregroundStyle(Constants.VisualStyle.accent)
+                        .foregroundStyle(palette.accent)
                 }
             }
             .padding(.horizontal, Design.Space.md)
@@ -1367,7 +1395,7 @@ private struct ScopeDropdownItemRow: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
                         isActive
-                            ? Constants.VisualStyle.accentDim
+                            ? palette.accentDim
                             : (isHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
                     )
             )

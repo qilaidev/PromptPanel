@@ -239,7 +239,8 @@ final class MainWindowViewModel: ObservableObject {
     @Published var entrySearchText: String = "" {
         didSet {
             guard oldValue != entrySearchText, canChangeFilter(orRevert: { entrySearchText = oldValue }) else { return }
-            scheduleEntriesRefresh(delayMs: Constants.mainWindowSearchDebounceMs, pruneStaleFilters: true)
+            // A zero-result query must not silently expand the user's scope.
+            scheduleEntriesRefresh(delayMs: Constants.mainWindowSearchDebounceMs)
         }
     }
     @Published var quickCaptureText: String = ""
@@ -248,6 +249,7 @@ final class MainWindowViewModel: ObservableObject {
     @Published var hideCompletedEntries: Bool = false {
         didSet {
             guard oldValue != hideCompletedEntries, canChangeFilter(orRevert: { hideCompletedEntries = oldValue }) else { return }
+            refreshEntryFacets()
             refreshDisplayedEntries()
         }
     }
@@ -352,6 +354,8 @@ final class MainWindowViewModel: ObservableObject {
     @Published var referenceTargetProjectId: String = ""
     @Published var referenceSourceProjectId: String = MainWindowViewModel.allProjectsSelection
     @Published var referenceSearchText: String = ""
+    @Published private(set) var resultQuery = EntrySearchPreview.Query()
+    @Published private(set) var referenceResultQuery = EntrySearchPreview.Query()
     @Published private(set) var referenceEntries: [Entry] = []
     @Published var clipboardPreviewText: String = ""
     /// Bumped to move focus into the library search field (⌘F).
@@ -359,12 +363,14 @@ final class MainWindowViewModel: ObservableObject {
     @Published var entryKindFilter: String? {
         didSet {
             guard oldValue != entryKindFilter, canChangeFilter(orRevert: { entryKindFilter = oldValue }) else { return }
+            refreshEntryFacets()
             refreshDisplayedEntries()
         }
     }
     @Published var entryTagFilter: String? {
         didSet {
             guard oldValue != entryTagFilter, canChangeFilter(orRevert: { entryTagFilter = oldValue }) else { return }
+            refreshEntryFacets()
             refreshDisplayedEntries()
         }
     }
@@ -377,7 +383,7 @@ final class MainWindowViewModel: ObservableObject {
     }
     @Published private(set) var projectEntryCounts: [String: Int] = [:]
     @Published private(set) var totalEntryCount: Int = 0
-    /// Filter-bar facets, recomputed once whenever `entries` changes.
+    /// Filter-bar facets, recomputed once when results or filters change.
     ///
     /// These were computed properties called straight from `body`: `availableEntryKinds`
     /// and `topTags()` each walked every loaded entry, `topTags()` ran three times per
@@ -386,6 +392,7 @@ final class MainWindowViewModel: ObservableObject {
     @Published private(set) var availableEntryKinds: [Constants.EntryType] = []
     @Published private(set) var entryKindCounts: [String: Int] = [:]
     @Published private(set) var topTags: [EntryTagFacet] = []
+    @Published private(set) var allTagsEntryCount: Int = 0
     /// Project id → name, so a row does not linear-scan the project list to render.
     @Published private(set) var projectNamesById: [String: String] = [:]
     @Published var projectDraft: ProjectDraft?
@@ -426,6 +433,7 @@ final class MainWindowViewModel: ObservableObject {
     @Published private(set) var libraryDensity: ListDensity = .standard
     @Published var panelContentSize: NSSize = Constants.panelContentSize
     @Published var appTheme: AppTheme = .system
+    @Published private(set) var appPalette: AppPalette = .mono
     @Published var cloudSyncEnabled: Bool = false
     @Published var cloudSyncEndpoint: String = "" {
         didSet {
@@ -724,31 +732,46 @@ final class MainWindowViewModel: ObservableObject {
 
     static let topTagFacetLimit = 8
 
-    /// One pass over `entries` producing every facet the filter bar needs.
-    /// Called from the single place `entries` is assigned.
+    /// Count each facet using the *other* active filter. Keep zero-count options
+    /// available so users can switch or clear a filter without losing context.
     private func refreshEntryFacets() {
         var kinds: [Constants.EntryType] = []
         var seenKinds = Set<String>()
         var kindCounts: [String: Int] = [:]
         var tagCounts: [String: Int] = [:]
+        var tagNames: [String: String] = [:]
+        if let tag = entryTagFilter { tagNames[tag.lowercased()] = tag }
         var completedCount = 0
+        var allTagsCount = 0
 
         for entry in entries {
-            if entry.isCompleted {
-                completedCount += 1
-            }
             let type = Constants.EntryType.resolve(entry.type)
+            let matchesKind = entryKindFilter == nil || entryKindFilter == type.rawValue
+            let matchesTag = entryTagFilter.map { active in
+                entry.tags.contains { $0.caseInsensitiveCompare(active) == .orderedSame }
+            } ?? true
+            if entry.isCompleted && matchesKind && matchesTag { completedCount += 1 }
+            let visible = !hideCompletedEntries || !entry.isCompleted
             if seenKinds.insert(type.rawValue).inserted {
                 kinds.append(type)
             }
-            kindCounts[entry.type, default: 0] += 1
+            if visible && matchesTag { kindCounts[type.rawValue, default: 0] += 1 }
+            if visible && matchesKind { allTagsCount += 1 }
             for tag in entry.tags {
-                tagCounts[tag, default: 0] += 1
+                let key = tag.lowercased()
+                let label = tagNames[key] ?? tag
+                tagNames[key] = label
+                tagCounts[label, default: 0] += visible && matchesKind ? 1 : 0
             }
         }
 
+        if allTagsEntryCount != allTagsCount { allTagsEntryCount = allTagsCount }
         if completedEntryCount != completedCount {
             completedEntryCount = completedCount
+        }
+        if let selected = entryKindFilter.flatMap(Constants.EntryType.init(rawValue:)),
+           !seenKinds.contains(selected.rawValue) {
+            kinds.append(selected)
         }
         if availableEntryKinds != kinds {
             availableEntryKinds = kinds
@@ -756,7 +779,7 @@ final class MainWindowViewModel: ObservableObject {
         if entryKindCounts != kindCounts {
             entryKindCounts = kindCounts
         }
-        let nextTopTags = tagCounts
+        var nextTopTags = tagCounts
             .sorted { lhs, rhs in
                 if lhs.value != rhs.value {
                     return lhs.value > rhs.value
@@ -765,6 +788,9 @@ final class MainWindowViewModel: ObservableObject {
             }
             .prefix(Self.topTagFacetLimit)
             .map { EntryTagFacet(tag: $0.key, count: $0.value) }
+        if let tag = entryTagFilter, !nextTopTags.contains(where: { $0.tag == tag }) {
+            nextTopTags.append(EntryTagFacet(tag: tag, count: tagCounts[tag, default: 0]))
+        }
         if topTags != nextTopTags {
             topTags = nextTopTags
         }
@@ -779,7 +805,7 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     private func matchesActiveFilters(_ entry: Entry) -> Bool {
-        if let kind = entryKindFilter, entry.type != kind {
+        if let kind = entryKindFilter, Constants.EntryType.resolve(entry.type).rawValue != kind {
             return false
         }
         if let tag = entryTagFilter,
@@ -1169,7 +1195,8 @@ final class MainWindowViewModel: ObservableObject {
         referenceRefreshGeneration += 1
         let generation = referenceRefreshGeneration
         let sourceId = referenceSourceProjectId
-        let query = referenceSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (text, tag) = QuickPanelViewModel.extractTagFilter(from: referenceSearchText)
+        let query = EntrySearchPreview.Query(text, tag: tag)
         let entryRepository = self.entryRepository
         let categoryIds = Set(categoryProjects.map(\.id))
         let runLoad: @Sendable () -> Void = { [weak self] in
@@ -1180,12 +1207,7 @@ final class MainWindowViewModel: ObservableObject {
                 } else {
                     allEntries = (try? entryRepository.fetchByProject(sourceId)) ?? []
                 }
-                var filtered = allEntries.filter { entry in
-                    guard !query.isEmpty else { return true }
-                    return entry.title.localizedCaseInsensitiveContains(query)
-                        || entry.content.localizedCaseInsensitiveContains(query)
-                        || entry.tags.contains(where: { $0.localizedCaseInsensitiveContains(query) })
-                }
+                var filtered = query.isEmpty ? allEntries : allEntries.filter(query.matchesReference)
                 if sourceId == Self.allProjectsSelection && query.isEmpty && !categoryIds.isEmpty {
                     let categoryMatches = filtered.filter { categoryIds.contains($0.projectId) }
                     let otherMatches = filtered.filter { !categoryIds.contains($0.projectId) }
@@ -1193,6 +1215,7 @@ final class MainWindowViewModel: ObservableObject {
                 }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.referenceRefreshGeneration == generation else { return }
+                    if self.referenceResultQuery != query { self.referenceResultQuery = query }
                     if self.referenceEntries != filtered {
                         self.referenceEntries = filtered
                     }
@@ -1262,6 +1285,7 @@ final class MainWindowViewModel: ObservableObject {
         entryKindFilter = kind
         entryTagFilter = tag
         isBatchingEntryFilterUpdate = false
+        refreshEntryFacets()
         refreshDisplayedEntries()
     }
 
@@ -1608,6 +1632,17 @@ final class MainWindowViewModel: ObservableObject {
             try settingsRepository.setEntrySortMode(entrySortMode.rawValue)
         } catch {
             PPLogger.entry.error("Failed to persist entry sort mode: \(error.localizedDescription)")
+        }
+    }
+
+    func setAppPalette(_ palette: AppPalette) {
+        guard palette != appState.appPalette else { return }
+        do {
+            try settingsRepository.setAppPalette(palette)
+            appState.appPalette = palette
+        } catch {
+            PPLogger.app.error("Failed to persist palette: \(error.localizedDescription)")
+            bannerMessage = "未能保存界面配色，请重试。"
         }
     }
 
@@ -3511,6 +3546,7 @@ final class MainWindowViewModel: ObservableObject {
 
         appState.$panelDensity.removeDuplicates().assign(to: &$panelDensity)
         appState.$libraryDensity.removeDuplicates().assign(to: &$libraryDensity)
+        appState.$appPalette.removeDuplicates().assign(to: &$appPalette)
 
         appState.$panelContentSize
             .throttle(for: .milliseconds(120), scheduler: DispatchQueue.main, latest: true)
@@ -3667,12 +3703,13 @@ final class MainWindowViewModel: ObservableObject {
 
                     switch result {
                     case .success(let entries):
+                        let resultQuery = EntrySearchPreview.Query(entrySearchText, tag: inlineTagFilter)
+                        if self.resultQuery != resultQuery { self.resultQuery = resultQuery }
                         self.entries = entries
-                        self.refreshEntryFacets()
                         if pruneStaleFilters {
                             self.isBatchingEntryFilterUpdate = true
                             if let kind = self.entryKindFilter,
-                               !entries.contains(where: { $0.type == kind }) {
+                               !entries.contains(where: { Constants.EntryType.resolve($0.type).rawValue == kind }) {
                                 self.entryKindFilter = nil
                             }
                             if let tag = self.entryTagFilter,
@@ -3683,6 +3720,7 @@ final class MainWindowViewModel: ObservableObject {
                             }
                             self.isBatchingEntryFilterUpdate = false
                         }
+                        self.refreshEntryFacets()
                         self.refreshDisplayedEntries()
                     case .failure(let error):
                         PPLogger.entry.error("Failed to load entries: \(error.localizedDescription)")

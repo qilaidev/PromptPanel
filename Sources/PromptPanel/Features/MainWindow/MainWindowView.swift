@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 
 struct MainWindowView: View {
+    private var palette: AppPalette { viewModel.appPalette }
     @ObservedObject var viewModel: MainWindowViewModel
     private let showsSidebar = SwiftUI.State(initialValue: true)
     private let preferredSidebarWidth = SwiftUI.State(initialValue: LibraryView.savedSidebarWidth)
@@ -98,7 +99,6 @@ struct MainWindowView: View {
             }
         }
         .preferredColorScheme(viewModel.appTheme.preferredColorScheme)
-        .tint(Constants.VisualStyle.accent)
         .frame(
             minWidth: Constants.MainWindowLayout.minContentSize.width,
             minHeight: Constants.MainWindowLayout.minContentSize.height
@@ -178,6 +178,8 @@ struct MainWindowView: View {
         } message: { entry in
             Text("“\(entry.title)” 删除后可在「设置 → 云端同步 → 最近删除」中按条恢复。")
         }
+        .tint(palette.accent)
+        .environment(\.appPalette, palette)
     }
 
     // MARK: - Header & Floating Context Switcher
@@ -435,7 +437,7 @@ struct MainWindowView: View {
             HStack(spacing: 5) {
                 Image(systemName: "scope")
                     .font(.icon(.small))
-                    .foregroundStyle(Constants.VisualStyle.accent)
+                    .foregroundStyle(palette.accent)
                 Text("快捷面板")
                     .font(.ui(.caption))
                     .foregroundStyle(Constants.VisualStyle.textTertiary)
@@ -647,6 +649,7 @@ private struct ProjectEditorSheet: View {
 }
 
 private struct EntryEditorSheet: View {
+    @Environment(\.appPalette) private var palette
     @Binding var draft: MainWindowViewModel.EntryDraft
     let projects: [Project]
     let onSave: () -> Bool
@@ -793,7 +796,7 @@ private struct EntryEditorSheet: View {
     }
 
     private var contentBorderColor: Color {
-        focusedField == .content ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border
+        focusedField == .content ? palette.accentBorder : Constants.VisualStyle.border
     }
 
     private var isEntryDraftValid: Bool {
@@ -994,6 +997,7 @@ private struct SheetActionFooter: View {
 }
 
 private struct ContextDropdownRow: View {
+    @Environment(\.appPalette) private var palette
     let name: String
     let iconName: String
     let entryCount: Int
@@ -1026,7 +1030,7 @@ private struct ContextDropdownRow: View {
             HStack(spacing: 7) {
                 Image(systemName: iconName)
                     .font(.icon(.small, weight: .medium))
-                    .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textSecondary)
+                    .foregroundStyle(isActive ? palette.accent : Constants.VisualStyle.textSecondary)
                     .frame(width: 15)
 
                 Text(name)
@@ -1039,12 +1043,12 @@ private struct ContextDropdownRow: View {
                 Text("\(entryCount)")
                     .font(.ui(.micro))
                     .monospacedDigit()
-                    .foregroundStyle(isActive ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                    .foregroundStyle(isActive ? palette.accent : Constants.VisualStyle.textTertiary)
 
                 if isActive {
                     Image(systemName: "checkmark")
                         .font(.icon(.micro, weight: .bold))
-                        .foregroundStyle(Constants.VisualStyle.accent)
+                        .foregroundStyle(palette.accent)
                 }
             }
             .padding(.horizontal, 8)
@@ -1053,7 +1057,7 @@ private struct ContextDropdownRow: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
                         isActive
-                            ? Constants.VisualStyle.accentDim
+                            ? palette.accentDim
                             : (isHovered ? Constants.VisualStyle.surfaceHover : Color.clear)
                     )
             )

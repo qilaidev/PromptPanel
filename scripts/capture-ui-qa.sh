@@ -145,6 +145,7 @@ seed_sample_data() {
 BEGIN;
 DELETE FROM execution_logs;
 DELETE FROM entry_versions;
+DELETE FROM entry_tags;
 DELETE FROM entries;
 DELETE FROM projects WHERE is_default = 0 AND id != 'builtin-inbox';
 INSERT INTO projects (id, name, is_default, group_kind, is_archived, icon_name, created_at, updated_at) VALUES
@@ -165,6 +166,10 @@ INSERT INTO entries (id, project_id, title, content, type, is_pinned, is_complet
   ('entry-fz-1', 'proj-fangzhou', '方舟联调环境说明', '网关地址与鉴权 Header 模板，发版前请先跑连通性自检。', 'code', 0, 0, 0, 4, datetime('now', '-2 day'), datetime('now', '-3 day'), datetime('now', '-2 day'), '["联调"]'),
   ('entry-leg-1', 'proj-legacy', '旧版重定向规则归档', '历史静态路径 301 映射清单（已归档备查）。', 'note', 0, 1, 0, 1, datetime('now', '-15 day'), datetime('now', '-20 day'), datetime('now', '-15 day'), '["归档"]'),
   ('entry-inbox-1', 'builtin-inbox', '待办：补齐 GitHub 截图与多语言 README', '更新 panel-light / panel-dark / library-dark / settings-dark 四张主截图并提交入库。', 'todo', 1, 0, 0, 3, datetime('now', '-20 minute'), datetime('now', '-1 day'), datetime('now', '-20 minute'), '["待办","文档"]');
+-- Seeding bypasses EntryRepository. Populate the same exact-match index for QA searches.
+INSERT OR IGNORE INTO entry_tags (entry_id, tag_lower)
+SELECT entries.id, lower(trim(tags.value))
+FROM entries, json_each(entries.tags) AS tags WHERE trim(tags.value) != '';
 INSERT INTO entry_versions (id, entry_id, version_number, title, content, change_note, created_at) VALUES
   ('ver-g-1-v1', 'entry-g-1', 1, '通用：代码审计结论', '请列出主要问题与建议修法。', '初始版本', datetime('now', '-4 day')),
   ('ver-g-1-v2', 'entry-g-1', 2, '通用：代码审计结论', '请直接列出 P0-P2 级问题、根因、影响面和建议修法，不要泛泛而谈。', '细化 P0-P2 分级输出要求', datetime('now', '-40 minute')),

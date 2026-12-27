@@ -257,6 +257,38 @@ public enum CoreTestSuite {
                 try check(note.listSummary == "接下来的内容", "自动生成的 \(length) 字标题不应在摘要中重复")
             }
 
+            let original = String(repeating: "前文👩🏽‍💻", count: 500) + "  保存  \n最小修复 步骤。"
+            let long = Entry(projectId: workProject.id, title: "代码审查", content: original, tags: ["Review"])
+            let match = EntrySearchPreview.Query("代码 修复").preview(for: long)
+            try check(match.title?.match == "代码")
+            try check(match.detail?.match == "修复")
+            try check(match.detail?.before.hasPrefix("…") == true && match.detail?.after == " 步骤。")
+            try check(long.content == original && !long.previewLine.contains("修复"))
+            let tag = EntrySearchPreview.Query("审查", tag: "review").preview(for: long)
+            try check(tag.title?.match == "审查" && tag.detail?.match == "Review")
+            try check(EntrySearchPreview.Query("review").preview(for: long).detail?.before == "#")
+            try check(EntrySearchPreview.Query().preview(for: long) == EntrySearchPreview())
+            let reference = EntrySearchPreview.Query("步骤 代码", tag: "review")
+            try check(reference.matchesReference(long))
+            try check(reference.preview(for: long).detail?.match == "步骤")
+            try check(EntrySearchPreview.Query("Review 修复").matchesReference(long))
+            try check(EntrySearchPreview.Query("Review 修复").preview(for: long).detail?.match == "修复")
+            var similarTags = long
+            similarTags.tags = ["reviewer", "Review"]
+            let exact = try unwrap(EntrySearchPreview.Query(tag: "review").preview(for: similarTags).detail)
+            try check(exact.before == "#" && exact.match == "Review" && exact.after.isEmpty)
+            try check(!EntrySearchPreview.Query("代码", tag: "other").matchesReference(long))
+            try check(!EntrySearchPreview.Query("代码 缺少的词").matchesReference(long))
+            let multilingual = try unwrap(EntryExcerpt("🍎 Café 一行\n二行", matching: "cafe"))
+            try check(multilingual.before == "🍎 " && multilingual.match == "Café" && multilingual.after == " 一行 二行")
+            let heading = EntryExcerpt("Swift 并发与主线程检查", matching: "检查", lead: 10)
+            try check(heading?.before == "Swift 并发与主线程")
+            let body = EntryExcerpt("请按影响范围整理结果。\n\n优先检查新旧数据。", matching: "检查")
+            try check(body?.before == "…优先" && body?.after == "新旧数据。")
+            let longHit = String(repeating: "你", count: 1_200)
+            try check(EntryExcerpt(longHit, matching: longHit)?.match.count == Entry.previewScanLimit)
+            try check(QuickPanelViewModel.extractTagFilter(from: "正文 ＃审查").tag == "审查")
+
             try entryRepo.create(entry)
             let updatedAtBeforeExec = try unwrap(entryRepo.fetchById(entry.id)).updatedAt
             Thread.sleep(forTimeInterval: 0.02)
@@ -441,14 +473,27 @@ public enum CoreTestSuite {
                     try check(try reopened.get(legacyKey) == (panel == .compact ? "1" : "0"))
                 }
             }
+            try check(try reopened.getAppPalette() == .mono)
+            try settingsRepo.set(Constants.SettingsKey.appPalette, value: "unknown")
+            try check(try reopened.getAppPalette() == .mono)
+            for palette in AppPalette.allCases {
+                try settingsRepo.setAppPalette(palette)
+                for theme in AppTheme.allCases {
+                    try settingsRepo.setAppTheme(theme)
+                    try check(try reopened.getAppPalette() == palette)
+                    try check(try reopened.getAppTheme() == theme)
+                }
+            }
             try settingsRepo.setPanelDensity(.detailed)
             try settingsRepo.setLibraryDensity(.compact)
             let restored = AppState()
             restored.loadPersistedState(
                 currentProjectId: nil, defaultProjectId: nil,
                 panelDensity: try reopened.getPanelDensity(),
-                libraryDensity: try reopened.getLibraryDensity()
+                libraryDensity: try reopened.getLibraryDensity(),
+                appPalette: try reopened.getAppPalette()
             )
+            try check(restored.appPalette == .amber)
             try check(restored.panelDensity == .detailed && restored.libraryDensity == .compact)
 
             // If the legacy write fails, the new preference must roll back with it.
@@ -3768,11 +3813,37 @@ extension CoreTestSuite {
             try check(viewModel.targetProjects(excluding: activeProj.id).contains(where: { $0.id == inboxProject.id }))
             try check(!viewModel.targetProjects(excluding: activeProj.id).contains(where: { $0.id == archivedProj.id }))
 
+            viewModel.setAppPalette(.pine)
+            try check(appState.appPalette == .pine && viewModel.appPalette == .pine)
+            try check(try settingsRepo.getAppPalette() == .pine)
             // Combined Kind + Tag filtering must not clear each other.
+            try check(viewModel.topTags.first?.count == 2)
             viewModel.toggleEntryKindFilter(.code)
+            try check(viewModel.topTags.first?.count == 1)
             viewModel.toggleEntryTagFilter("alpha")
             try check(viewModel.entryKindFilter == Constants.EntryType.code.rawValue)
             try check(viewModel.entryTagFilter == "alpha")
+            try check(viewModel.displayedEntries.map(\.id) == [codeAlpha.id])
+
+            try check(viewModel.allTagsEntryCount == 1)
+            try check(viewModel.entryCount(forKind: .prompt) == 1)
+            viewModel.entrySearchText = "Prompt Alpha"
+            await waitUntilAsync(timeout: 1.5) { viewModel.resultQuery.terms == ["Prompt", "Alpha"] }
+            try check(viewModel.displayedEntries.isEmpty && viewModel.selectedEntry == nil)
+            try check(viewModel.entryKindFilter == Constants.EntryType.code.rawValue && viewModel.entryTagFilter == "alpha")
+            try check(viewModel.availableEntryKinds.contains(.code) && viewModel.entryCount(forKind: .code) == 0)
+            try check(viewModel.allTagsEntryCount == 0 && viewModel.topTags.first?.count == 0)
+            viewModel.entrySearchText = "nothingMatches"
+            await waitUntilAsync(timeout: 1.5) { viewModel.resultQuery.terms == ["nothingMatches"] }
+            try check(viewModel.topTags.first?.tag == "alpha" && viewModel.topTags.first?.count == 0)
+            viewModel.entrySearchText = "Prompt Alpha"
+            await waitUntilAsync(timeout: 1.5) { viewModel.resultQuery.terms == ["Prompt", "Alpha"] }
+            viewModel.clearEntryFilters()
+            try check(viewModel.entrySearchText == "Prompt Alpha" && viewModel.displayedEntries.map(\.id) == [promptAlpha.id])
+            viewModel.entrySearchText = ""
+            await waitUntilAsync(timeout: 1.5) { viewModel.displayedEntries.count == 2 }
+            viewModel.toggleEntryKindFilter(.code)
+            viewModel.toggleEntryTagFilter("alpha")
             try check(viewModel.displayedEntries.map(\.id) == [codeAlpha.id])
 
             // Switching to a project without matching kind/tag auto-clears stale filters.
@@ -3848,6 +3919,17 @@ extension CoreTestSuite {
             try check(viewModel.deleteProjectState?.entryCount == 0)
             try check(viewModel.confirmDeleteProject())
             try check(try projectRepo.fetchById(emptyProj.id) == nil)
+
+            // Unknown imported types use the same display fallback in counts and results.
+            let imported = Entry(projectId: activeProj.id, title: "FutureKind", content: "example", type: "future")
+            try entryRepo.create(imported)
+            viewModel.entrySearchText = "FutureKind"
+            await waitUntilAsync(timeout: 1.5) { viewModel.resultQuery.terms == ["FutureKind"] }
+            try check(viewModel.entryCount(forKind: .prompt) == 1)
+            viewModel.toggleEntryKindFilter(.prompt)
+            try check(viewModel.allTagsEntryCount == 1)
+            try check(viewModel.displayedEntries.map(\.id) == [imported.id])
+            try check(try entryRepo.fetchById(imported.id)?.type == "future")
         }
     }
 

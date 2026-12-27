@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct KeyAwareSearchField: NSViewRepresentable {
+    @Environment(\.appPalette) private var palette
     @Binding var text: String
 
     let placeholder: String
@@ -74,6 +75,7 @@ struct KeyAwareSearchField: NSViewRepresentable {
             nsView.setDisplayedText(text)
         }
         nsView.updatePlaceholder(placeholder)
+        if nsView.palette != palette { nsView.palette = palette }
 
         context.coordinator.onMoveSelection = onMoveSelection
         context.coordinator.onSubmit = onSubmit
@@ -227,7 +229,7 @@ struct KeyAwareSearchField: NSViewRepresentable {
                     _ = field.window?.makeFirstResponder(field)
                 }
                 if let editor = field.currentEditor() as? NSTextView {
-                    editor.insertionPointColor = Constants.VisualStyle.accentNSColor
+                    editor.insertionPointColor = NSColor(field.palette.accent)
                 }
                 let endLocation = (field.stringValue as NSString).length
                 field.currentEditor()?.selectedRange = NSRange(location: endLocation, length: 0)
@@ -335,6 +337,9 @@ final class PromptSearchField: NSSearchField {
     private static let searchFont = NSFont.systemFont(ofSize: 18)
     var keyHandler: ((NSEvent) -> Bool)?
     private var rawPlaceholder: String = ""
+    var palette: AppPalette = .mono {
+        didSet { applyAppearance(isFocused: currentEditor() != nil) }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -457,7 +462,7 @@ final class PromptSearchField: NSSearchField {
 
     private func applyAppearance(isFocused: Bool) {
         if let editor = currentEditor() as? NSTextView {
-            editor.insertionPointColor = Constants.VisualStyle.accentNSColor
+            editor.insertionPointColor = NSColor(palette.accent)
         }
         guard let layer else {
             return

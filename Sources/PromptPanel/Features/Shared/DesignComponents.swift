@@ -249,6 +249,7 @@ struct HoverHighlightModifier: ViewModifier {
 }
 
 struct FocusableInputSurfaceModifier: ViewModifier {
+    @Environment(\.appPalette) private var palette
     let isFocused: Bool
     let cornerRadius: CGFloat
     let fill: Color
@@ -262,7 +263,7 @@ struct FocusableInputSurfaceModifier: ViewModifier {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
-                        isFocused ? Constants.VisualStyle.accent : Constants.VisualStyle.border,
+                        isFocused ? palette.accent : Constants.VisualStyle.border,
                         lineWidth: isFocused ? 1 : Constants.Layout.hairline
                     )
             )
@@ -292,6 +293,7 @@ struct PPInteractiveButtonStyle: ButtonStyle {
 /// Unified macOS action button primitive covering primary, secondary, ghost, and danger variants
 /// across `compact` (26pt) and `regular` (30pt) control heights.
 struct PPActionButton: View {
+    @Environment(\.appPalette) private var palette
     enum Variant {
         case primary
         case secondary
@@ -377,9 +379,7 @@ struct PPActionButton: View {
                         .lineLimit(1)
                 }
                 if let shortcut {
-                    Text(shortcut)
-                        .font(.ui(.micro, weight: .medium))
-                        .foregroundStyle(variant == .primary ? Constants.VisualStyle.onAccent.opacity(0.82) : Constants.VisualStyle.textTertiary)
+                    KbdLabel(text: shortcut, ink: variant == .primary ? Constants.VisualStyle.onAccent : Constants.VisualStyle.textTertiary)
                 }
             }
             .foregroundStyle(foregroundColor)
@@ -409,7 +409,7 @@ struct PPActionButton: View {
         case .primary: return Constants.VisualStyle.onAccent
         case .secondary: return Constants.VisualStyle.text
         case .ghost: return isHovered && isEnabled ? Constants.VisualStyle.text : Constants.VisualStyle.textSecondary
-        case .soft: return Constants.VisualStyle.accent
+        case .soft: return palette.accent
         case .softWarn: return Constants.VisualStyle.warn
         case .danger: return Constants.VisualStyle.danger
         }
@@ -419,8 +419,8 @@ struct PPActionButton: View {
         switch variant {
         case .primary:
             return isHovered && isEnabled
-                ? Constants.VisualStyle.accentSolid.opacity(0.9)
-                : Constants.VisualStyle.accentSolid
+                ? palette.accent.opacity(0.9)
+                : palette.accent
         case .secondary:
             return isHovered && isEnabled
                 ? Constants.VisualStyle.surfaceHover
@@ -431,8 +431,8 @@ struct PPActionButton: View {
                 : Color.clear
         case .soft:
             return isHovered && isEnabled
-                ? Constants.VisualStyle.accentHover
-                : Constants.VisualStyle.accentDim
+                ? palette.accentHover
+                : palette.accentDim
         case .softWarn:
             return Constants.VisualStyle.warnDim.opacity(isHovered && isEnabled ? 1 : 0.85)
         case .danger:
@@ -503,6 +503,7 @@ enum SyncBadgeState: Equatable {
 }
 
 struct SyncStatusBadge: View {
+    @Environment(\.appPalette) private var palette
     let state: SyncBadgeState
     var compact: Bool = false
 
@@ -533,7 +534,7 @@ struct SyncStatusBadge: View {
     private var foregroundColor: Color {
         switch state {
         case .unconfigured: return Constants.VisualStyle.textTertiary
-        case .syncing: return Constants.VisualStyle.accent
+        case .syncing: return palette.accent
         case .autoSynced: return Constants.VisualStyle.textSecondary
         case .autoPending: return Constants.VisualStyle.warn
         case .manualIdle(_, let hasPending):
@@ -623,27 +624,28 @@ enum PPRelativeTimeFormatter {
 
 struct KbdLabel: View {
     let text: String
+    var ink: Color = Constants.VisualStyle.textSecondary
 
     var body: some View {
         Text(text)
             .font(.ui(.micro, weight: .medium))
             .monospacedDigit()
-            .foregroundStyle(Constants.VisualStyle.textSecondary)
+            .foregroundStyle(ink)
+            .lineLimit(1)
             .padding(.horizontal, 5)
-            .frame(minWidth: 18, minHeight: 18)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Constants.VisualStyle.tintSubtle)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(Constants.VisualStyle.border, lineWidth: Constants.Layout.hairline)
-            )
+            .frame(minWidth: 20, minHeight: 18)
+            .background(ink.opacity(0.065), in: RoundedRectangle(cornerRadius: 4))
+            .overlay {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(ink.opacity(0.25), lineWidth: Constants.Layout.hairline)
+            }
+            .fixedSize()
     }
 }
 
 /// 主窗口页签、主题与排序共用的分段选择器。
 struct PPSegmentedPicker<Value: Hashable>: View {
+    @Environment(\.appPalette) private var palette
     struct Option: Identifiable {
         let value: Value
         let title: String
@@ -688,7 +690,7 @@ struct PPSegmentedPicker<Value: Hashable>: View {
             .frame(height: 22)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(isActive ? Constants.VisualStyle.segmentActiveFill : Color.clear)
+                    .fill(isActive ? palette.accent : Color.clear)
             )
             .roundedHitTarget(cornerRadius: 5)
         }

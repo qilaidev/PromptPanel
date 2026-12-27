@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ReferenceLibraryWindowView: View {
+    private var palette: AppPalette { viewModel.appPalette }
     @ObservedObject var viewModel: MainWindowViewModel
     @FocusState private var isSearchFocused: Bool
     private let expandedEntryId = SwiftUI.State<String?>(initialValue: nil)
@@ -77,7 +78,8 @@ struct ReferenceLibraryWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 540, minHeight: 560)
         .background(Constants.VisualStyle.surfaceRaised)
-        .tint(Constants.VisualStyle.accent)
+        .tint(palette.accent)
+        .environment(\.appPalette, palette)
         .preferredColorScheme(viewModel.appTheme.preferredColorScheme)
         .onAppear {
             if viewModel.referenceTargetProjectId.isEmpty
@@ -137,15 +139,20 @@ struct ReferenceLibraryWindowView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.icon(.small))
-                    .foregroundStyle(isSearchFocused ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
-                TextField("搜索标题、内容或标签", text: $viewModel.referenceSearchText, prompt: Text("搜索标题、内容或标签"))
+                    .foregroundStyle(isSearchFocused ? palette.accent : Constants.VisualStyle.textTertiary)
+                TextField("搜索标题、正文或 #标签", text: $viewModel.referenceSearchText)
                     .textFieldStyle(.plain)
                     .font(.ui(.body))
                     .foregroundStyle(Constants.VisualStyle.text)
                     .focused($isSearchFocused)
+                    .onExitCommand {
+                        if viewModel.referenceSearchText.isEmpty { isSearchFocused = false }
+                        else { viewModel.referenceSearchText = "" }
+                    }
                 if !viewModel.referenceSearchText.isEmpty {
                     Button {
                         viewModel.referenceSearchText = ""
+                        isSearchFocused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.icon(.small))
@@ -376,24 +383,27 @@ struct ReferenceLibraryWindowView: View {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(viewModel.referenceEntries) { entry in
                             let isExpanded = expandedEntryId.wrappedValue == entry.id
-                            ReferenceEntryRow(
-                                entry: entry,
-                                sourceName: viewModel.projectName(for: entry.projectId),
-                                targetName: viewModel.projectName(for: effectiveTargetProjectId),
-                                isAlreadyInTarget: entry.projectId == effectiveTargetProjectId,
-                                isExpanded: isExpanded,
-                                onTogglePreview: {
-                                    expandedEntryId.wrappedValue = isExpanded ? nil : entry.id
-                                },
-                                onCloneToTarget: {
-                                    _ = viewModel.cloneEntry(entry, toProjectId: effectiveTargetProjectId)
-                                    viewModel.refreshReferenceEntries()
-                                },
-                                onCopy: {
-                                    viewModel.copyEntryContent(entry)
-                                    viewModel.refreshClipboardPreview()
-                                }
-                            )
+                            EntrySearchRow(entry: entry, query: viewModel.referenceResultQuery) { preview in
+                                ReferenceEntryRow(
+                                    entry: entry,
+                                    preview: preview,
+                                    sourceName: viewModel.projectName(for: entry.projectId),
+                                    targetName: viewModel.projectName(for: effectiveTargetProjectId),
+                                    isAlreadyInTarget: entry.projectId == effectiveTargetProjectId,
+                                    isExpanded: isExpanded,
+                                    onTogglePreview: {
+                                        expandedEntryId.wrappedValue = isExpanded ? nil : entry.id
+                                    },
+                                    onCloneToTarget: {
+                                        _ = viewModel.cloneEntry(entry, toProjectId: effectiveTargetProjectId)
+                                        viewModel.refreshReferenceEntries()
+                                    },
+                                    onCopy: {
+                                        viewModel.copyEntryContent(entry)
+                                        viewModel.refreshClipboardPreview()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -404,7 +414,9 @@ struct ReferenceLibraryWindowView: View {
 }
 
 private struct ReferenceEntryRow: View {
+    @Environment(\.appPalette) private var palette
     let entry: Entry
+    let preview: EntrySearchPreview
     let sourceName: String
     let targetName: String
     let isAlreadyInTarget: Bool
@@ -415,6 +427,7 @@ private struct ReferenceEntryRow: View {
 
     var body: some View {
         let type = Constants.EntryType.resolve(entry.type)
+        let title = Text(verbatim: entry.title.isEmpty ? entry.previewLine : entry.title)
         VStack(alignment: .leading, spacing: Design.Space.md) {
             HStack(spacing: Design.Space.md) {
                 Button(action: onTogglePreview) {
@@ -422,10 +435,10 @@ private struct ReferenceEntryRow: View {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.icon(.micro, weight: .semibold))
                             .frame(width: 12)
-                            .foregroundStyle(isExpanded ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                            .foregroundStyle(isExpanded ? palette.accent : Constants.VisualStyle.textTertiary)
                         VStack(alignment: .leading, spacing: Design.Space.xs) {
                             HStack(alignment: .firstTextBaseline, spacing: Design.Space.md) {
-                                Text(entry.title)
+                                (isExpanded ? title : preview.title?.text ?? title)
                                     .font(.ui(isExpanded ? .heading : .title, weight: .semibold))
                                     .foregroundStyle(Constants.VisualStyle.text)
                                     .lineLimit(isExpanded ? nil : 1)
@@ -447,8 +460,8 @@ private struct ReferenceEntryRow: View {
                                     .foregroundStyle(Constants.VisualStyle.textTertiary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                            } else if entry.previewLine != entry.title {
-                                Text(entry.previewLine)
+                            } else if preview.detail != nil || !entry.listSummary.isEmpty {
+                                (preview.detail?.text ?? Text(verbatim: entry.listSummary))
                                     .font(.ui(.body))
                                     .foregroundStyle(Constants.VisualStyle.textSecondary)
                                     .lineLimit(1)

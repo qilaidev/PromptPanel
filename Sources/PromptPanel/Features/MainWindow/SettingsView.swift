@@ -4,6 +4,7 @@ import KeyboardShortcuts
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.appPalette) private var palette
     static let sidebarWidth: CGFloat = 204
     @ObservedObject var viewModel: MainWindowViewModel
 
@@ -80,7 +81,7 @@ struct SettingsView: View {
                     .frame(height: Constants.Layout.regularRowHeight)
                     .background(
                         RoundedRectangle(cornerRadius: Design.rowCornerRadius, style: .continuous)
-                            .fill(active ? Constants.VisualStyle.sidebarSelected : Color.clear)
+                            .fill(active ? palette.sidebarSelected : Color.clear)
                     )
                     .hoverHighlight(isEnabled: !active, fill: Constants.VisualStyle.sidebarHover)
                     .fullHitTarget()
@@ -186,6 +187,7 @@ private extension SettingsSection where Accessory == EmptyView {
 }
 
 struct SettingsBanner: View {
+    @Environment(\.appPalette) private var palette
     let message: String
     /// True while a maintenance action is still running: the same strip doubles as
     /// the progress indicator so a long export is visibly in flight rather than
@@ -203,7 +205,7 @@ struct SettingsBanner: View {
             } else {
                 Image(systemName: "info.circle.fill")
                     .font(.icon(.base))
-                    .foregroundStyle(Constants.VisualStyle.accent)
+                    .foregroundStyle(palette.accent)
             }
             Text(message)
                 .font(.ui(.body))
@@ -419,6 +421,7 @@ struct SettingsRow<Control: View>: View {
 // MARK: - Preferences
 
 private struct GeneralSettingsSection: View {
+    @Environment(\.appPalette) private var palette
     @ObservedObject var viewModel: MainWindowViewModel
 
     var body: some View {
@@ -430,6 +433,40 @@ private struct GeneralSettingsSection: View {
                     },
                     selection: viewModel.appTheme
                 ) { viewModel.setAppTheme($0) }
+            }
+            SettingsRow(label: "界面配色") {
+                HStack(spacing: Design.Space.xs) {
+                    ForEach(AppPalette.allCases) { option in
+                        let selected = viewModel.appPalette == option
+                        Button {
+                            viewModel.setAppPalette(option)
+                        } label: {
+                            HStack(spacing: Design.Space.sm) {
+                                Circle()
+                                    .fill(option.accent)
+                                    .frame(width: 18, height: 18)
+                                    .overlay {
+                                        if selected {
+                                            Image(systemName: "checkmark")
+                                                .font(.icon(.micro, weight: .bold))
+                                                .foregroundStyle(Constants.VisualStyle.onAccent)
+                                        }
+                                    }
+                                    .accessibilityHidden(true)
+                                Text(option.title)
+                                    .font(.ui(.body, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(Constants.VisualStyle.text)
+                            }
+                            .padding(.horizontal, Design.Space.md)
+                            .frame(height: Constants.Layout.regularControlHeight)
+                            .background(selected ? option.accentDim : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            .hoverHighlight(isEnabled: !selected)
+                            .fullHitTarget()
+                        }
+                        .buttonStyle(PPInteractiveButtonStyle())
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
             }
             SettingsRow(label: "内容库密度") {
                 PPSegmentedPicker(
@@ -477,7 +514,7 @@ private struct GeneralSettingsSection: View {
                         .font(.ui(.caption))
                         .foregroundStyle(
                             viewModel.hasPendingAppUpdate
-                                ? Constants.VisualStyle.accent
+                                ? palette.accent
                                 : Constants.VisualStyle.textSecondary
                         )
                         .lineLimit(1)
@@ -1512,6 +1549,7 @@ private struct CloudSyncSection: View {
 }
 
 private struct SoftDeletedEntriesRecoverySheet: View {
+    @Environment(\.appPalette) private var palette
     @ObservedObject var viewModel: MainWindowViewModel
     @Environment(\.dismiss) private var dismiss
 
@@ -1536,7 +1574,7 @@ private struct SoftDeletedEntriesRecoverySheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "trash.slash")
                     .font(.icon(.base, weight: .semibold))
-                    .foregroundStyle(Constants.VisualStyle.accent)
+                    .foregroundStyle(palette.accent)
                 Text("最近 30 天已删除词条")
                     .font(.ui(.heading, weight: .semibold))
                     .foregroundStyle(Constants.VisualStyle.text)
@@ -1645,7 +1683,7 @@ private struct SoftDeletedEntriesRecoverySheet: View {
             } label: {
                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                     .font(.icon(.base))
-                    .foregroundStyle(isSelected ? Constants.VisualStyle.accent : Constants.VisualStyle.textTertiary)
+                    .foregroundStyle(isSelected ? palette.accent : Constants.VisualStyle.textTertiary)
             }
             .buttonStyle(.plain)
 
@@ -1688,12 +1726,12 @@ private struct SoftDeletedEntriesRecoverySheet: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelected ? Constants.VisualStyle.accentDim : Constants.VisualStyle.tintSubtle)
+                .fill(isSelected ? palette.accentDim : Constants.VisualStyle.tintSubtle)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(
-                    isSelected ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border,
+                    isSelected ? palette.accentBorder : Constants.VisualStyle.border,
                     lineWidth: Constants.Layout.hairline
                 )
         )
@@ -1709,6 +1747,7 @@ private struct SoftDeletedEntriesRecoverySheet: View {
 }
 
 private struct MobilePairingQRSheet: View {
+    @Environment(\.appPalette) private var palette
     @ObservedObject var viewModel: MainWindowViewModel
     @Environment(\.dismiss) private var dismiss
 
@@ -1743,7 +1782,7 @@ private struct MobilePairingQRSheet: View {
                 HStack(spacing: 6) {
                     Image(systemName: "qrcode.viewfinder")
                         .font(.icon(.small, weight: .semibold))
-                        .foregroundStyle(Constants.VisualStyle.accent)
+                        .foregroundStyle(palette.accent)
                     Text("手机扫码配对云端同步")
                         .font(.ui(.title, weight: .semibold))
                         .foregroundStyle(Constants.VisualStyle.text)

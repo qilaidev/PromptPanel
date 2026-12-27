@@ -457,6 +457,7 @@ final class HotkeyRecorderModel: ObservableObject {
 
 /// Click-to-record hotkey chip, styled to match the surrounding settings controls.
 struct HotkeyRecorderField: View {
+    @Environment(\.appPalette) private var palette
     @StateObject private var model: HotkeyRecorderModel
     private let autoStartRecording: Bool
     private let showsClearButton: Bool
@@ -492,7 +493,7 @@ struct HotkeyRecorderField: View {
                         .foregroundStyle(
                             isConflict
                                 ? Constants.VisualStyle.danger
-                                : (model.isRecording ? Constants.VisualStyle.accent : Constants.VisualStyle.text)
+                                : (model.isRecording ? palette.accent : Constants.VisualStyle.text)
                         )
                         .lineLimit(1)
                         .frame(minWidth: 64, minHeight: Constants.Layout.compactControlHeight)
@@ -502,7 +503,7 @@ struct HotkeyRecorderField: View {
                                 .fill(
                                     isConflict
                                         ? Constants.VisualStyle.dangerDim
-                                        : (model.isRecording ? Constants.VisualStyle.accentDim : Constants.VisualStyle.inputFill)
+                                        : (model.isRecording ? palette.accentDim : Constants.VisualStyle.inputFill)
                                 )
                         )
                         .hoverHighlight(cornerRadius: 6, isEnabled: !model.isRecording)
@@ -511,7 +512,7 @@ struct HotkeyRecorderField: View {
                                 .strokeBorder(
                                     isConflict
                                         ? Constants.VisualStyle.danger.opacity(0.45)
-                                        : (model.isRecording ? Constants.VisualStyle.accentBorder : Constants.VisualStyle.border),
+                                        : (model.isRecording ? palette.accentBorder : Constants.VisualStyle.border),
                                     lineWidth: model.isRecording ? 1 : Constants.Layout.hairline
                                 )
                         )

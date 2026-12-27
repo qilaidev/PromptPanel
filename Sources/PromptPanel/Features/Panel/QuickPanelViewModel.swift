@@ -170,6 +170,7 @@ final class QuickPanelViewModel: ObservableObject {
         }
     }
     private var kindFilterCounts: [KindFilter: Int] = [:]
+    @Published private(set) var resultQuery = EntrySearchPreview.Query()
     @Published private(set) var entries: [Entry] = [] {
         didSet {
             rebuildEntryIndexById()
@@ -1012,6 +1013,8 @@ final class QuickPanelViewModel: ObservableObject {
                         if self.isLoadingEntries {
                             self.isLoadingEntries = false
                         }
+                        let resultQuery = EntrySearchPreview.Query(query, tag: tagFilter)
+                        if self.resultQuery != resultQuery { self.resultQuery = resultQuery }
                         self.rawSearchReturnedGlobalFallback = isGlobalFallback
                         let previousSelectionId = self.selectedEntry?.id
                         if !Self.entriesMetadataMatches(self.unfilteredEntries, sortedEntries) {
@@ -1232,7 +1235,7 @@ final class QuickPanelViewModel: ObservableObject {
         var extractedTag: String?
         var parts: [String] = []
         for token in query.split(whereSeparator: \.isWhitespace) {
-            if extractedTag == nil, token.hasPrefix("#"), token.count > 1 {
+            if extractedTag == nil, token.hasPrefix("#") || token.hasPrefix("＃"), token.count > 1 {
                 extractedTag = String(token.dropFirst())
                 continue
             }

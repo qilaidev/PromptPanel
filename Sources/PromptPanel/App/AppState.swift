@@ -25,6 +25,7 @@ final class AppState: ObservableObject {
     @Published var panelShowFooter: Bool = true
     @Published var panelDensity: ListDensity = .standard
     @Published var appTheme: AppTheme = .system
+    @Published var appPalette: AppPalette = .mono
 
     // MARK: - Main Window State
 
@@ -51,7 +52,8 @@ final class AppState: ObservableObject {
         panelShowFooter: Bool = true,
         panelDensity: ListDensity = .standard,
         libraryDensity: ListDensity = .standard,
-        appTheme: AppTheme = .system
+        appTheme: AppTheme = .system,
+        appPalette: AppPalette = .mono
     ) {
         self.currentProjectId = currentProjectId
         self.defaultProjectId = defaultProjectId
@@ -62,6 +64,7 @@ final class AppState: ObservableObject {
         self.panelDensity = panelDensity
         self.libraryDensity = libraryDensity
         self.appTheme = appTheme
+        self.appPalette = appPalette
         PPLogger.app.info(
             "Persisted state loaded: currentProject=\(currentProjectId ?? "nil"), defaultProject=\(defaultProjectId ?? "nil"), panelPinned=\(isPanelPinned), panelContentSize=\(Int(panelContentSize.width))x\(Int(panelContentSize.height)), panelWindowOrigin=\(panelWindowOrigin.map { "\(Int($0.x)),\(Int($0.y))" } ?? "nil"), showFooter=\(panelShowFooter), panelDensity=\(panelDensity.rawValue), libraryDensity=\(libraryDensity.rawValue), theme=\(appTheme.rawValue)"
         )
