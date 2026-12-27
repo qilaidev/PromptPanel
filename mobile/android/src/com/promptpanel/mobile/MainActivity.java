@@ -3,13 +3,11 @@ package com.promptpanel.mobile;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
-import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -18,8 +16,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -51,11 +47,9 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.Iterator;
 import java.util.Locale;
-import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -65,9 +59,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
 import javax.crypto.Mac;
-import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.SSLException;
@@ -76,25 +68,13 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity implements View.OnKeyListener, Runnable {
     private static final String PREFS_NAME = "promptpanel_mobile_prefs";
-    private static final String KEY_LEGACY_STORE = "promptpanel_mobile_store_v2";
-    private static final String KEY_ENDPOINT = "promptpanel_cloud_endpoint";
-    private static final String KEY_LEGACY_API_KEY = "promptpanel_cloud_api_key";
-    private static final String KEY_ENCRYPTED_API_KEY = "promptpanel_cloud_api_key_enc_v1";
-    private static final String KEY_SYNC_TARGET_ID = "promptpanel_sync_target_id";
     private static final String KEY_THEME = "promptpanel_app_theme";
     private static final String KEY_SORT_MODE = "promptpanel_entry_sort_mode";
     private static final String KEY_AUTO_SYNC = "promptpanel_cloud_sync_enabled";
     private static final String KEY_AUTO_UPDATE = "promptpanel_auto_update_enabled";
 
-    private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
-    private static final String KEY_ALIAS = "promptpanel_sync_token_master_key_v1";
     private static final String DB_NAME = "promptpanel_v2.db";
-    private static final String DB_STORE_KEY = "envelope_v2";
     private static final long SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000L; // 5 minutes throttle for rolling snapshots
-
-    // A single CursorWindow row is limited to about 2 MB, so large payloads are read in slices.
-    private static final int READ_CHUNK_CHARS = 512 * 1024;
-    private static final String DB_QUARANTINE_KEY = "envelope_v2_unreadable";
 
     private static final int REQUEST_SELECT_FILE = 1001;
     private static final int REQUEST_EXPORT_FILE = 1002;
@@ -110,8 +90,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private volatile String pendingThemeMode = "system";
     private volatile String cachedStoreJson = null;
     private volatile String lastPersistedStoreJson = null;
-    private volatile String cachedApiKey = null;
-    private volatile SecretKey cachedHardwareSecretKey = null;
+    private volatile SecureStorage storage;
     private volatile String cachedDerivedToken = null;
     private volatile byte[] cachedDerivedAeadKey = null;
     private volatile long lastSnapshotTimeMs = 0L;
@@ -141,8 +120,8 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        initSqliteStorageAndMigrate();
-        migrateLegacyPlaintextToken();
+        // Protect legacy records even on a device whose WebView cannot run the current UI.
+        dbWriteExecutor.execute(new PrepareStorageTask(this));
         if (Build.VERSION.SDK_INT >= 30) {
             // The page owns all insets in edge-to-edge mode. A second resize
             // here would shorten editors by the keyboard height twice.
@@ -316,6 +295,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             isBackCallbackRegistered = false;
         }
         httpExecutor.shutdownNow();
+        dbWriteExecutor.execute(new CloseStorageTask(this));
         dbWriteExecutor.shutdown();
         if (webView != null) {
             try {
@@ -325,9 +305,6 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             } catch (Exception ignored) {
             }
             webView = null;
-        }
-        if (sqliteDb != null && sqliteDb.isOpen()) {
-            sqliteDb.close();
         }
         super.onDestroy();
     }
@@ -380,295 +357,33 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         applySystemBarAppearance(pendingThemeMode);
     }
 
+    private static final class PreserveDatabase implements android.database.DatabaseErrorHandler {
+        @Override public void onCorruption(SQLiteDatabase db) {
+            // Android's default handler may delete the only copy of the library.
+            throw new android.database.sqlite.SQLiteDatabaseCorruptException("Local database needs recovery");
+        }
+    }
+
     private synchronized SQLiteDatabase getDb() {
         if (sqliteDb == null || !sqliteDb.isOpen()) {
-            sqliteDb = openOrCreateDatabase(DB_NAME, Context.MODE_PRIVATE, null);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
-                sqliteDb.enableWriteAheadLogging();
+            sqliteDb = openOrCreateDatabase(DB_NAME, Context.MODE_PRIVATE, null, new PreserveDatabase());
+            try {
+                SecureStorage.prepare(sqliteDb);
+            } catch (RuntimeException unavailable) {
+                sqliteDb.close();
+                throw unavailable;
             }
-            execPragmaQuietly(sqliteDb, "PRAGMA busy_timeout=5000");
-            execPragmaQuietly(sqliteDb, "PRAGMA synchronous=NORMAL");
-            sqliteDb.execSQL(
-                    "CREATE TABLE IF NOT EXISTS kv_store ("
-                            + "k TEXT PRIMARY KEY, "
-                            + "v TEXT NOT NULL, "
-                            + "updated_at INTEGER NOT NULL)"
-            );
-            sqliteDb.execSQL(
-                    "CREATE TABLE IF NOT EXISTS store_snapshots ("
-                            + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                            + "payload TEXT NOT NULL, "
-                            + "created_at INTEGER NOT NULL)"
-            );
         }
         return sqliteDb;
     }
 
-    private void execPragmaQuietly(SQLiteDatabase db, String pragmaSql) {
-        Cursor c = null;
-        try {
-            c = db.rawQuery(pragmaSql, null);
-            if (c != null) {
-                c.moveToFirst();
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (c != null) {
-                c.close();
-            }
-        }
-    }
-
-    private String decodeStoredPayload(String rawVal) {
-        if (rawVal == null || rawVal.isEmpty()) {
-            return "";
-        }
-        if (rawVal.startsWith("v1:") || rawVal.startsWith("fb:")) {
-            return decryptToken(rawVal);
-        }
-        return rawVal;
-    }
-
-    private void initSqliteStorageAndMigrate() {
-        try {
-            SQLiteDatabase db = getDb();
-            SharedPreferences sp = prefs();
-            String legacyJson = sp.getString(KEY_LEGACY_STORE, "");
-            if (legacyJson != null && !legacyJson.trim().isEmpty()) {
-                String existing = readSqliteStore(db);
-                if (existing == null || existing.trim().isEmpty()) {
-                    writeSqliteStore(db, legacyJson, true);
-                }
-                sp.edit().remove(KEY_LEGACY_STORE).apply();
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    /** Reads one text column in slices. Returns null when the row does not exist; throws when it cannot be read. */
-    private static String readLargeText(SQLiteDatabase db, String table, String column, String where, String arg) {
-        String from = " FROM " + table + " WHERE " + where;
-        long length;
-        try (Cursor c = db.rawQuery("SELECT length(" + column + ")" + from, new String[]{arg})) {
-            if (!c.moveToFirst()) {
-                return null;
-            }
-            length = c.getLong(0);
-        }
-        StringBuilder sb = new StringBuilder((int) Math.min(length, Integer.MAX_VALUE - 16));
-        for (long offset = 1; offset <= length; offset += READ_CHUNK_CHARS) {
-            String sql = "SELECT substr(" + column + ", " + offset + ", " + READ_CHUNK_CHARS + ")" + from;
-            try (Cursor c = db.rawQuery(sql, new String[]{arg})) {
-                if (!c.moveToFirst()) {
-                    throw new IllegalStateException("Row disappeared while reading " + table);
-                }
-                sb.append(c.getString(0));
-            }
-        }
-        return sb.toString();
-    }
-
-    /** Returns the decoded payload, "" when there is no such row, or null when a row exists but is unreadable. */
-    private String tryReadPayload(SQLiteDatabase db, String table, String column, String where, String arg) {
-        try {
-            String raw = readLargeText(db, table, column, where, arg);
-            if (raw == null || raw.isEmpty()) {
-                return "";
-            }
-            String decoded = decodeStoredPayload(raw);
-            return decoded.trim().isEmpty() ? null : decoded;
-        } catch (Exception e) {
-            Log.e("PromptPanel", "Reading " + table + " failed", e);
-            return null;
-        }
-    }
-
-    private String readSqliteStore(SQLiteDatabase db) {
-        if (cachedStoreJson != null) {
-            return cachedStoreJson;
-        }
-        String primary = tryReadPayload(db, "kv_store", "v", "k = ?", DB_STORE_KEY);
-        if (primary != null && !primary.isEmpty()) {
-            storeLoadStatus = "ok";
-            cachedStoreJson = primary;
-            lastPersistedStoreJson = primary;
-            return primary;
-        }
-
-        // Keep an unreadable row aside before anything can overwrite it.
-        if (primary == null) {
-            db.execSQL(
-                    "INSERT OR IGNORE INTO kv_store (k, v, updated_at) "
-                            + "SELECT ?, v, updated_at FROM kv_store WHERE k = ?",
-                    new Object[]{DB_QUARANTINE_KEY, DB_STORE_KEY}
-            );
-        }
-
-        boolean sawSnapshot = false;
-        java.util.List<String> snapshotIds = new java.util.ArrayList<>();
-        try (Cursor c = db.rawQuery("SELECT id FROM store_snapshots ORDER BY id DESC LIMIT 5", null)) {
-            while (c.moveToNext()) {
-                snapshotIds.add(c.getString(0));
-            }
-        }
-        for (String id : snapshotIds) {
-            sawSnapshot = true;
-            String recovered = tryReadPayload(db, "store_snapshots", "payload", "id = ?", id);
-            if (recovered != null && !recovered.isEmpty()) {
-                storeLoadStatus = "recovered";
-                writeSqliteStore(db, recovered, false);
-                return cachedStoreJson;
-            }
-        }
-        storeLoadStatus = (primary == null || sawSnapshot) ? "unreadable" : "empty";
-        return "";
-    }
-
-    private void writeSqliteStore(SQLiteDatabase db, String json, boolean forceSnapshot) {
-        String safeJson = json != null ? json : "";
-        cachedStoreJson = safeJson;
-        if (!forceSnapshot && safeJson.equals(lastPersistedStoreJson) && !safeJson.isEmpty()) {
-            return;
-        }
-        String encryptedAtRest = safeJson.isEmpty() ? "" : encryptToken(safeJson);
-        String toPersist = !encryptedAtRest.isEmpty() ? encryptedAtRest : safeJson;
+    private void writeSqliteStore(String safeJson) throws Exception {
+        if (safeJson.equals(lastPersistedStoreJson)) return;
         long now = System.currentTimeMillis();
-        boolean takeSnapshot = !safeJson.isEmpty()
-                && (forceSnapshot || (now - lastSnapshotTimeMs >= SNAPSHOT_INTERVAL_MS));
-
-        db.beginTransactionNonExclusive();
-        try {
-            ContentValues values = new ContentValues();
-            values.put("k", DB_STORE_KEY);
-            values.put("v", toPersist);
-            values.put("updated_at", now);
-            if (db.insertWithOnConflict("kv_store", null, values, SQLiteDatabase.CONFLICT_REPLACE) == -1) {
-                throw new IllegalStateException("Unable to save the local library");
-            }
-
-            if (takeSnapshot) {
-                ContentValues snap = new ContentValues();
-                snap.put("payload", toPersist);
-                snap.put("created_at", now);
-                db.insertOrThrow("store_snapshots", null, snap);
-                db.execSQL(
-                        "DELETE FROM store_snapshots WHERE id NOT IN ("
-                                + "SELECT id FROM store_snapshots ORDER BY id DESC LIMIT 5)"
-                );
-            }
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-        }
+        boolean takeSnapshot = now - lastSnapshotTimeMs >= SNAPSHOT_INTERVAL_MS;
+        storage.saveLibrary(safeJson, now, takeSnapshot);
         lastPersistedStoreJson = safeJson;
         if (takeSnapshot) lastSnapshotTimeMs = now;
-    }
-
-    private synchronized SecretKey getOrCreateHardwareSecretKey() throws Exception {
-        if (cachedHardwareSecretKey != null) {
-            return cachedHardwareSecretKey;
-        }
-        KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
-        ks.load(null);
-        if (ks.containsAlias(KEY_ALIAS)) {
-            KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
-            if (entry instanceof KeyStore.SecretKeyEntry) {
-                cachedHardwareSecretKey = ((KeyStore.SecretKeyEntry) entry).getSecretKey();
-                return cachedHardwareSecretKey;
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER);
-            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                    KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
-            )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build();
-            keyGen.init(spec);
-            cachedHardwareSecretKey = keyGen.generateKey();
-            return cachedHardwareSecretKey;
-        }
-        return null;
-    }
-
-    private String encryptToken(String plainToken) {
-        if (plainToken == null || plainToken.isEmpty()) {
-            return "";
-        }
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                SecretKey key = getOrCreateHardwareSecretKey();
-                if (key != null) {
-                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                    cipher.init(Cipher.ENCRYPT_MODE, key);
-                    byte[] iv = cipher.getIV();
-                    byte[] cipherBytes = cipher.doFinal(plainToken.getBytes(StandardCharsets.UTF_8));
-                    return "v1:"
-                            + Base64.encodeToString(iv, Base64.NO_WRAP)
-                            + ":"
-                            + Base64.encodeToString(cipherBytes, Base64.NO_WRAP);
-                }
-                break;
-            } catch (Exception ignored) {
-                cachedHardwareSecretKey = null;
-            }
-        }
-        // Graceful fallback if OEM KeyStore is unavailable on a custom ROM
-        return "fb:" + Base64.encodeToString(plainToken.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-    }
-
-    private String decryptToken(String encoded) {
-        if (encoded == null || encoded.isEmpty()) {
-            return "";
-        }
-        if (encoded.startsWith("fb:")) {
-            try {
-                byte[] raw = Base64.decode(encoded.substring(3), Base64.NO_WRAP);
-                return new String(raw, StandardCharsets.UTF_8);
-            } catch (Exception ignored) {
-                return "";
-            }
-        }
-        String payload = encoded.startsWith("v1:") ? encoded.substring(3) : encoded;
-        int sep = payload.indexOf(':');
-        if (sep <= 0) {
-            return "";
-        }
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                SecretKey key = getOrCreateHardwareSecretKey();
-                if (key == null) {
-                    return "";
-                }
-                byte[] iv = Base64.decode(payload.substring(0, sep), Base64.NO_WRAP);
-                byte[] cipherBytes = Base64.decode(payload.substring(sep + 1), Base64.NO_WRAP);
-                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
-                byte[] plain = cipher.doFinal(cipherBytes);
-                return new String(plain, StandardCharsets.UTF_8);
-            } catch (Exception ignored) {
-                cachedHardwareSecretKey = null;
-            }
-        }
-        return "";
-    }
-
-    private void migrateLegacyPlaintextToken() {
-        SharedPreferences sp = prefs();
-        String legacy = sp.getString(KEY_LEGACY_API_KEY, "");
-        if (legacy != null && !legacy.trim().isEmpty()) {
-            String clean = legacy.trim();
-            String enc = encryptToken(clean);
-            cachedApiKey = clean;
-            SharedPreferences.Editor editor = sp.edit().remove(KEY_LEGACY_API_KEY);
-            if (!enc.isEmpty()) {
-                editor.putString(KEY_ENCRYPTED_API_KEY, enc);
-            }
-            editor.apply();
-        }
     }
 
     @SuppressWarnings("deprecation")
@@ -733,29 +448,44 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
 
     @JavascriptInterface
     public synchronized String loadStore() {
+        if (isActivityDestroyed) return "";
+        if (storage != null) return cachedStoreJson;
         try {
-            return readSqliteStore(getDb());
+            SQLiteDatabase db = getDb();
+            SecureStorage opened = new SecureStorage(db, prefs(), new LocalCipher.AndroidKeys(this));
+            String data = opened.open();
+            cachedStoreJson = data;
+            lastPersistedStoreJson = data;
+            storeLoadStatus = data.isEmpty() ? "empty" : (opened.recovered() ? "recovered" : "ok");
+            storage = opened;
+            return data;
         } catch (Exception e) {
-            Log.e("PromptPanel", "loadStore failed", e);
-            if (cachedStoreJson != null) {
-                return cachedStoreJson;
-            }
-            storeLoadStatus = "unreadable";
+            // Do not expose a parse exception: its message can contain a complete token or library.
+            Log.w("PromptPanel", "Protected storage unavailable: " + e.getClass().getSimpleName());
+            storeLoadStatus = "locked";
             return "";
         }
     }
 
-    /** "empty" (first launch), "ok", "recovered" (from a snapshot) or "unreadable". Valid after loadStore(). */
     @JavascriptInterface
     public String getStoreLoadStatus() {
         return storeLoadStatus;
     }
 
-    /** Returns data set aside by an earlier failed load once it can be read again, otherwise "". */
+    @JavascriptInterface
+    public boolean usesPrivateFileKey() {
+        return storage != null && storage.usesPrivateFile();
+    }
+
     @JavascriptInterface
     public synchronized String readQuarantinedStore() {
-        String text = tryReadPayload(getDb(), "kv_store", "v", "k = ?", DB_QUARANTINE_KEY);
-        return text != null ? text : "";
+        if (storage == null) return "";
+        try {
+            String copy = storage.recoveryCopy();
+            return copy == null ? "" : copy;
+        } catch (Exception unavailable) {
+            return "";
+        }
     }
 
     @JavascriptInterface
@@ -763,21 +493,22 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         // saveStore only enqueues the merged snapshot. Keep the recovery copy
         // until that exact snapshot has committed on the same serial writer.
         final String merged = cachedStoreJson;
-        if (merged == null || merged.isEmpty() || isActivityDestroyed) return;
+        if (storage == null || merged == null || merged.isEmpty() || isActivityDestroyed) return;
         dbWriteExecutor.execute(new ClearRecoveryCopyTask(this, merged));
     }
 
     @JavascriptInterface
-    public void saveStore(String json) {
-        final String safeJson = json != null ? json : "";
-        cachedStoreJson = safeJson;
+    public boolean saveStore(String json) {
+        if (storage == null || isActivityDestroyed || json == null || json.isEmpty()) return false;
         synchronized (storeWriteLock) {
-            pendingStoreJson = safeJson;
-            if (!isStoreWriteScheduled && !isActivityDestroyed) {
+            cachedStoreJson = json;
+            pendingStoreJson = json;
+            if (!isStoreWriteScheduled) {
                 isStoreWriteScheduled = true;
                 dbWriteExecutor.execute(new DrainStoreWritesTask(this));
             }
         }
+        return true;
     }
 
     void drainPendingStoreWrites() {
@@ -793,11 +524,11 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             }
             try {
                 synchronized (MainActivity.this) {
-                    writeSqliteStore(getDb(), nextJson, false);
+                    writeSqliteStore(nextJson);
                 }
             } catch (final Exception e) {
-                Log.e("PromptPanel", "SQLite saveStore failed", e);
-                String errMsg = e.getMessage() != null ? e.getMessage() : e.toString();
+                Log.w("PromptPanel", "Protected write failed: " + e.getClass().getSimpleName());
+                String errMsg = "请检查设备解锁状态和存储空间";
                 runOnUiThread(new EvalJsTask(
                         this,
                         "if(window.__onStorageError)window.__onStorageError(" + JSONObject.quote(errMsg) + ");"
@@ -824,48 +555,39 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
 
     @JavascriptInterface
     public String getEndpoint() {
-        return prefs().getString(KEY_ENDPOINT, "");
+        return storage == null ? "" : storage.config().endpoint;
     }
 
     @JavascriptInterface
     public String getApiKey() {
-        if (cachedApiKey != null) {
-            return cachedApiKey;
-        }
-        String enc = prefs().getString(KEY_ENCRYPTED_API_KEY, "");
-        cachedApiKey = decryptToken(enc);
-        return cachedApiKey;
+        return storage == null ? "" : storage.config().token;
     }
 
     @JavascriptInterface
     public boolean getAutoSync() {
-        return prefs().getBoolean(KEY_AUTO_SYNC, false);
+        return storage != null && prefs().getBoolean(KEY_AUTO_SYNC, false);
     }
 
-    // WebView sync metadata needs a stable target identity, never the token.
     @JavascriptInterface
     public String getSyncTargetId() {
-        return prefs().getString(KEY_SYNC_TARGET_ID, "initial");
+        return storage == null ? "" : storage.config().target;
     }
 
     @JavascriptInterface
-    public void saveSettings(String endpoint, String apiKey) {
-        String cleanEp = endpoint != null ? endpoint.trim() : "";
-        String cleanKey = apiKey != null ? apiKey.trim() : "";
-        String targetId = cleanEp.equals(getEndpoint()) && cleanKey.equals(getApiKey())
-                ? getSyncTargetId() : UUID.randomUUID().toString();
-        cachedApiKey = cleanKey;
-        String encKey = cleanKey.isEmpty() ? "" : encryptToken(cleanKey);
-        prefs().edit()
-                .putString(KEY_ENDPOINT, cleanEp)
-                .putString(KEY_SYNC_TARGET_ID, targetId)
-                .putString(KEY_ENCRYPTED_API_KEY, encKey)
-                .remove(KEY_LEGACY_API_KEY)
-                .apply();
+    public synchronized boolean saveSettings(String endpoint, String apiKey) {
+        if (storage == null || isActivityDestroyed) return false;
+        try {
+            storage.saveConfig(endpoint == null ? "" : endpoint.trim(), apiKey == null ? "" : apiKey.trim());
+            return true;
+        } catch (Exception e) {
+            Log.w("PromptPanel", "Protected settings write failed: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     @JavascriptInterface
     public void setAutoSync(boolean enabled) {
+        if (storage == null) return;
         prefs().edit().putBoolean(KEY_AUTO_SYNC, enabled).apply();
     }
 
@@ -1561,6 +1283,23 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         }
     }
 
+    private static final class PrepareStorageTask implements Runnable {
+        private final MainActivity activity;
+        PrepareStorageTask(MainActivity activity) { this.activity = activity; }
+        @Override public void run() { activity.loadStore(); }
+    }
+
+    private static final class CloseStorageTask implements Runnable {
+        private final MainActivity activity;
+        CloseStorageTask(MainActivity activity) { this.activity = activity; }
+        @Override public void run() {
+            synchronized (activity) {
+                SQLiteDatabase db = activity.sqliteDb;
+                if (db != null && db.isOpen()) db.close();
+            }
+        }
+    }
+
     private static final class ClearRecoveryCopyTask implements Runnable {
         private final MainActivity activity;
         private final String merged;
@@ -1575,7 +1314,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             synchronized (activity) {
                 if (activity.isActivityDestroyed || !merged.equals(activity.lastPersistedStoreJson)) return;
                 try {
-                    activity.getDb().delete("kv_store", "k = ?", new String[]{DB_QUARANTINE_KEY});
+                    activity.getDb().delete("kv_store", "k = ?", new String[]{SecureStorage.RECOVERY});
                 } catch (Exception e) {
                     Log.w("PromptPanel", "Recovery copy retained for next launch", e);
                 }

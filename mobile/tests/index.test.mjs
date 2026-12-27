@@ -72,7 +72,78 @@ const find = (app, id) => app.run(`store.entries.find(e => e.id === ${JSON.strin
 test('unreadable local data is never replaced by samples', () => {
   const app = boot({ bridge: { loadStore: () => '', getStoreLoadStatus: () => 'unreadable' } });
   assert.equal(app.run('store.entries.length'), 0);
+  assert.equal(app.calls.saved.length, 0);
   assert.ok(boot().run('store.entries.length') > 0, 'a real first launch still shows samples');
+});
+
+test('a locked database cannot seed, overwrite drafts, advance the cursor or start sync', async () => {
+  const storage = {
+    promptpanel_sync_runtime_v1: JSON.stringify({lastSyncedRevision: 23, lastSyncedTargetId: 'original'}),
+    promptpanel_editor_draft_v1: 'prior editor draft',
+    promptpanel_jot_draft_v1: 'prior quick draft'
+  };
+  const app = boot({ storage, bridge: {
+    getStoreLoadStatus: () => 'locked', getAutoSync: () => true,
+    getEndpoint: () => 'https://sync.example', getApiKey: () => crypto.randomUUID()
+  } });
+  assert.equal(app.byId('appShell').hidden, true);
+  assert.equal(app.byId('storageLocked').hidden, false);
+  app.run('saveLocalWork(); persistStore(true, true); syncOnForeground()');
+  assert.equal(app.run('saveSyncSettings()'), false);
+  await app.run('triggerCloudSync()');
+  assert.deepEqual(app.calls, { saved: [], http: [], settings: [] });
+  assert.deepEqual(Object.fromEntries(app.local), storage);
+});
+
+test('unexpected or malformed native payloads never trigger a replacement write', () => {
+  for (const loadStore of [() => '', () => '   ', () => '{', () => { throw Error(); }]) {
+    const app = boot({ bridge: { loadStore, getStoreLoadStatus: () => 'ok' } });
+    assert.equal(app.byId('storageLocked').hidden, false);
+    assert.equal(app.calls.saved.length, 0);
+  }
+});
+
+test('a rejected sync merge never advances the cursor or uploads the partial result', async () => {
+  const app = boot({ saved: library([entry('mine')]), bridge: { saveStore: () => false },
+    http: () => [200, { ...library([entry('remote')]), revision: 8 }] });
+  Object.assign(app.prefs, { endpoint: 'https://one.example', token: crypto.randomUUID() });
+  await app.run('triggerCloudSync()');
+  assert.deepEqual(app.calls.http.map(request => request.method), ['GET']);
+  assert.equal(app.run('lastSyncedRevision'), null);
+  assert.equal(app.run('hasPendingStoreFlush'), true);
+  assert.match(app.byId('syncStatusText').textContent, /无法安全保存/);
+});
+
+test('a rejected protected write keeps the form and never writes an unencrypted WebView copy', () => {
+  const app = boot({ saved: library([]), bridge: { saveStore: () => false } });
+  app.run('openEditorSheet(null)');
+  app.byId('fieldContent').value = '保留草稿';
+  app.byId('fieldProject').value = project.id;
+  app.run('saveCurrentEntry()');
+  assert.equal(app.run('store.entries.length'), 0);
+  assert.equal(app.byId('fieldContent').value, '保留草稿');
+  assert.equal(app.local.has('promptpanel_mobile_store_v2'), false);
+});
+
+test('a rejected pairing write leaves the original endpoint, token, cursor and auto-sync flag intact', () => {
+  for (const saveSettings of [() => false, () => { throw Error(); }, () => undefined]) {
+    const app = boot({ saved: library([]), bridge: { saveSettings, usesPrivateFileKey: () => true } });
+    assert.equal(app.byId('privateKeyHint').hidden, false);
+    const original = { endpoint: 'https://one.example', token: crypto.randomUUID(), auto: false };
+    Object.assign(app.prefs, original);
+    app.run('openSyncSettings(); lastSyncedRevision = 7');
+    const pending = crypto.randomUUID();
+    app.byId('syncEndpoint').value = 'https://two.example';
+    app.byId('syncToken').value = pending;
+    assert.equal(app.run('saveSyncSettings()'), false);
+    app.run('hydrateSyncInputsFromStorage()');
+    assert.equal(app.byId('syncToken').value, pending);
+    assert.equal(app.run('syncConfigEditing'), true);
+    assert.equal(app.run('lastSyncedRevision'), 7);
+    assert.deepEqual(app.prefs, original);
+    assert.equal(app.calls.http.length, 0);
+    assert.ok([...app.local.values()].every(value => !value.includes(pending)));
+  }
 });
 
 test('data set aside earlier is merged back once readable', () => {

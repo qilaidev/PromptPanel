@@ -1,5 +1,6 @@
 /* Settings View & CloudSyncService v2 Parity */
 function getSyncCredentials() {
+  if (storageLocked) return { ep: '', tk: '' };
   let ep = '';
   let tk = '';
   if (window.AndroidBridge && AndroidBridge.getEndpoint) {
@@ -10,6 +11,7 @@ function getSyncCredentials() {
 }
 
 function isAutoSyncEnabled() {
+  if (storageLocked) return false;
   if (window.AndroidBridge && AndroidBridge.getAutoSync) {
     return !!AndroidBridge.getAutoSync();
   }
@@ -277,6 +279,9 @@ window.__onStorageError = function(msg) {
   // The native writer reports errors after accepting a snapshot. Keep the latest
   // in-memory library pending for the next lifecycle flush, without a retry loop.
   hasPendingStoreFlush = true;
+  lastSyncedRevision = null;
+  lastSyncedMutationSeq = -1;
+  saveSyncRuntimeState();
   byId('toastEl').style.display = 'none';
   showBanner('本地数据库写入失败，请先导出词库备份。' + (msg || '请检查存储空间'));
 };
@@ -556,6 +561,7 @@ function readSyncForm() {
 }
 
 function saveSyncSettings(silent = false) {
+  if (storageLocked) return false;
   if (!window.AndroidBridge?.saveSettings) {
     showToast('网页预览不保存同步配置，请在 Android 客户端配对');
     return false;
@@ -565,7 +571,16 @@ function saveSyncSettings(silent = false) {
   const { ep, tk } = draft;
   byId('syncEndpoint').value = ep;
   byId('syncToken').value = tk;
-  AndroidBridge.saveSettings(ep, tk);
+  try {
+    const accepted = AndroidBridge.saveSettings(ep, tk);
+    const saved = getSyncCredentials();
+    if (accepted === false || saved.ep !== ep || saved.tk !== tk) throw new Error();
+  } catch (_) {
+    syncConfigEditing = true;
+    byId('syncDraftHint').hidden = false;
+    showBanner('未能安全保存同步配置。请检查设备解锁状态和剩余空间后重试。');
+    return false;
+  }
   syncFormBaseline = { ep, tk };
   syncConfigEditing = false;
   byId('syncDraftHint').hidden = true;

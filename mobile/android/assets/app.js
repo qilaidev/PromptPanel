@@ -109,11 +109,13 @@ function syncOnForeground() {
 }
 
 window.__onAppResume = function() {
+  if (storageLocked) return;
   syncOnForeground();
   triggerSilentUpdateCheckIfNeeded(false);
 };
 
 function saveLocalWork() {
+  if (storageLocked) return;
   saveJotDraft();
   saveEditorDraftNow();
   flushPendingStoreSave();
@@ -254,17 +256,24 @@ window.addEventListener('resize', () => {
 });
 hydrateSafeAreaInsets();
 loadPreferencesAndStore();
-loadListDensity();
-restoreJotDraft();
-updateBottomNavActiveState();
-hydrateSyncInputsFromStorage();
-refreshAppUpdateCardUI();
-render();
-resizeJot();
-restoreEditorDraft();
-if (isAutoSyncEnabled() && getSyncCredentials().ep) {
-  setTimeout(function() { triggerCloudSync(true); }, 900);
+if (storageLocked) {
+  byId('appShell').hidden = true;
+  byId('storageLocked').hidden = false;
+} else {
+  byId('privateKeyHint').hidden = !window.AndroidBridge?.usesPrivateFileKey?.();
+  loadListDensity();
+  restoreJotDraft();
+  updateBottomNavActiveState();
+  hydrateSyncInputsFromStorage();
+  refreshAppUpdateCardUI();
+  render();
+  resizeJot();
+  restoreEditorDraft();
+  if (isAutoSyncEnabled() && getSyncCredentials().ep) {
+    setTimeout(function() { triggerCloudSync(true); }, 900);
+  }
+  if (isAutoUpdateEnabled()) {
+    setTimeout(function() { triggerSilentUpdateCheckIfNeeded(true); }, 2500);
+  }
 }
-if (isAutoUpdateEnabled()) {
-  setTimeout(function() { triggerSilentUpdateCheckIfNeeded(true); }, 2500);
-}
+window.promptPanelPageReady = true;

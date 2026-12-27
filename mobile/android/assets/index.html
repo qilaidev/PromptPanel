@@ -54,7 +54,13 @@
   </defs>
 </svg>
 
-<div class="app-shell">
+<section id="storageLocked" role="alert" hidden>
+  <h1>暂时无法打开本地数据</h1>
+  <p>密钥、词库或同步凭据无法安全读取。已暂停写入和同步，保留原数据。</p>
+  <p>请解锁设备并检查剩余空间后重试。若仍无法打开，请保留应用和数据，切勿卸载或清除存储。</p>
+  <button class="btn-primary" onclick="location.reload()">重新读取</button>
+</section>
+<div id="appShell" class="app-shell">
   <header class="topbar">
     <button id="settingsBack" class="icon-btn" onclick="switchMainSegment('library')" aria-label="返回" hidden><svg><use href="#back"/></svg></button>
     <h1 id="pageTitle">速记</h1>
@@ -156,6 +162,7 @@
       <div id="settingsAreaSync" hidden>
         <section>
           <h2>连接电脑 <span id="syncBadgeText">未检测</span></h2>
+          <div class="hint" id="privateKeyHint" hidden>系统密钥库暂不可用。词库和令牌已用本机独立密钥加密，密钥保存在应用私有目录。系统密钥库恢复后，重启应用会自动升级保护。</div>
           <div class="btn-row">
             <button class="btn-secondary" onclick="pasteSyncConfigFromClipboard()"><svg><use href="#clip"/></svg>粘贴配置</button>
             <button class="btn-secondary" onclick="triggerQrScanInput()"><svg><use href="#scan"/></svg>扫码配对</button>
@@ -398,5 +405,13 @@
 <script src="settings.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
+<script>
+  // Keep this check readable by the original Android 5.x WebView.
+  if (window.AndroidBridge && !window.promptPanelPageReady) {
+    document.body.innerHTML = '<section style="padding:48px 24px;font:16px/1.6 sans-serif">' +
+      '<h2>当前页面无法加载</h2><p>请更新 Android 系统 WebView 后重新打开应用。' +
+      '请保留应用和本机数据，切勿卸载或清除存储。</p></section>';
+  }
+</script>
 </body>
 </html>

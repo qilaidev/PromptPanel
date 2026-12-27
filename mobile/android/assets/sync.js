@@ -119,7 +119,7 @@ function nativeHttpAsync(method, url, bearerToken, body) {
 let isTestingConnection = false;
 
 async function testCloudConnection() {
-  if (isTestingConnection) return;
+  if (storageLocked || isTestingConnection) return;
   const draft = readSyncForm();
   if (!draft) return;
   const { ep, tk } = draft;
@@ -429,7 +429,16 @@ let pendingFollowUpSync = false;
 let pendingFollowUpSilent = true;
 let pendingFollowUpMode = 'smart';
 
+function persistSyncMerge() {
+  persistStore(false, true);
+  if (hasPendingStoreFlush) {
+    lastSyncedRevision = null;
+    throw new Error('无法安全保存合并结果，请检查本机存储后重试');
+  }
+}
+
 async function triggerCloudSync(silent = false, actionMode = 'smart') {
+  if (storageLocked) return;
   // Background runs use the saved settings only; a half-typed address must never receive the token.
   if (!silent && mainSegment === 'settings' && syncConfigEditing) {
     showToast('请先保存同步配置');
@@ -478,8 +487,9 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     return;
   }
 
-  isSyncInFlight = true;
   flushPendingStoreSave();
+  if (hasPendingStoreFlush) return;
+  isSyncInFlight = true;
   const allowMassDelete = pendingAllowMassDelete;
 
   const syncUrl = resolveSyncUrl(ep);
@@ -546,7 +556,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
       s1 = mergeRemoteEnvelope(getEnvelope, { fromServer: true });
       if (getEnvelope.revision != null) lastSyncedRevision = getEnvelope.revision;
     }
-    persistStore(false, true);
+    persistSyncMerge();
 
     const needsHealOrMigrate = (s1.protectedCount > 0 || s1.orphansMigrated > 0);
     const shouldPush = !isPullOnly && (
@@ -597,7 +607,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
           s1.conflicts += sConflict.conflicts;
           s1.protectedCount += (sConflict.protectedCount || 0);
           s1.orphansMigrated += (sConflict.orphansMigrated || 0);
-          persistStore(false, true);
+          persistSyncMerge();
           continue;
         }
         if (postCode >= 200 && postCode < 300) {
@@ -616,7 +626,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
             s1.conflicts += s2.conflicts;
             s1.protectedCount += (s2.protectedCount || 0);
             s1.orphansMigrated += (s2.orphansMigrated || 0);
-            persistStore(false, true);
+            persistSyncMerge();
           }
           if (localMutationSeq === seqBeforePost) {
             lastSyncedMutationSeq = seqBeforePost;

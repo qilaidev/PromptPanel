@@ -241,15 +241,6 @@ function defaultSeedStore() {
   };
 }
 
-// Used when existing data could not be read: only the two system groups, no samples.
-function emptyBaseStore() {
-  const seed = defaultSeedStore();
-  seed.projects = seed.projects.filter(p => p.id === BUILTIN_INBOX_ID || p.isDefault);
-  seed.entries = [];
-  seed.versions = [];
-  return seed;
-}
-
 function parseIsoEpochMs(iso) {
   if (!iso) return 0;
   const ms = Date.parse(String(iso));
@@ -373,6 +364,7 @@ function normalizeStore() {
 let lastDeletedEntryId = null;
 let lastCreatedEntryId = null;
 let hasPendingStoreFlush = false;
+let storageLocked = false;
 let lastRenderContextKey = '';
 let lastListScrollTimeMs = 0;
 const SYNC_META_STORAGE_KEY = 'promptpanel_sync_runtime_v1';
@@ -437,13 +429,15 @@ function triggerHaptic(ms = 10) {
 }
 
 function flushPendingStoreSave() {
-  if (!hasPendingStoreFlush) return;
+  if (storageLocked || !hasPendingStoreFlush) return;
   hasPendingStoreFlush = false;
   clearTimeout(window.__storeFlushTimer);
   try {
     const raw = JSON.stringify(store);
-    if (window.AndroidBridge && AndroidBridge.saveStore) {
-      AndroidBridge.saveStore(raw);
+    if (window.AndroidBridge) {
+      if (!AndroidBridge.saveStore || AndroidBridge.saveStore(raw) === false) {
+        throw new Error('无法写入加密词库');
+      }
     } else {
       localStorage.setItem('promptpanel_mobile_store_v2', raw);
     }
@@ -476,9 +470,11 @@ function loadPreferencesAndStore() {
   let raw = '';
   let status = 'ok';
   try {
-    if (bridge && bridge.loadStore) {
+    if (bridge) {
       raw = bridge.loadStore();
       if (bridge.getStoreLoadStatus) status = bridge.getStoreLoadStatus();
+      if (status === 'locked' || status === 'unreadable') throw new Error('Protected storage unavailable');
+      if (!raw?.trim() && status !== 'empty') throw new Error('Missing library');
     } else {
       raw = localStorage.getItem('promptpanel_mobile_store_v2') || '';
     }
@@ -502,13 +498,11 @@ function loadPreferencesAndStore() {
   }
 
   if (status === 'unreadable') {
-    // Existing data is set aside, never replaced by samples; a full pull restores whatever the cloud has.
-    store = emptyBaseStore();
-    lastSyncedRevision = null;
-    setTimeout(() => showBanner('本地词库暂时无法读取，原数据已单独保留，将从云端重新拉取'), 400);
-  } else {
-    store = defaultSeedStore();
+    // A locked library must not seed, push, clear drafts or advance the saved sync cursor.
+    storageLocked = true;
+    return;
   }
+  store = defaultSeedStore();
   normalizeStore();
   persistStore(false, true);
 }
@@ -529,6 +523,7 @@ function restoreQuarantinedStore() {
 }
 
 function persistStore(triggerAuto = false, flushImmediate = false, usageOnly = false) {
+  if (storageLocked) return;
   store.exportedAt = new Date().toISOString();
   if (triggerAuto) {
     if (usageOnly) {

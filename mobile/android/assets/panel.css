@@ -45,6 +45,15 @@ html[data-theme="dark"], html[data-theme="system"][data-system-theme="dark"] {
 }
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
 [hidden], .symbols { display: none !important; }
+#storageLocked {
+  max-width: 32rem;
+  margin: auto;
+  padding: calc(var(--safe-top) + 48px) 24px calc(var(--safe-bottom) + 24px);
+  max-height: 100%;
+  overflow: auto;
+}
+#storageLocked h1 { font-size: 22px; }
+#storageLocked p { color: var(--text-sub); line-height: 1.6; margin: 16px 0; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--surface); }
 body {
   font: 400 16px/1.55 -apple-system, "Helvetica Neue", "Roboto", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
