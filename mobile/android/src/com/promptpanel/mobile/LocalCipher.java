@@ -33,6 +33,8 @@ import javax.crypto.spec.SecretKeySpec;
 final class LocalCipher {
     static final String DEVICE = "v2:k:";
     static final String PRIVATE_FILE = "v2:s:";
+    private static final int RAW_CHUNK = 48 * 1024;
+    private static final int TEXT_CHUNK = RAW_CHUNK / 3 * 4;
     static final String ALIAS = "promptpanel_sync_token_master_key_v1";
     static final String KEY_FILE = "promptpanel-local-v2.key";
     private static final String PROVIDER = "AndroidKeyStore";
@@ -174,6 +176,13 @@ final class LocalCipher {
     }
 
     String seal(String purpose, String plain) throws Exception {
+        return new String(sealBytes(purpose, plain), StandardCharsets.US_ASCII);
+    }
+
+    // Preserve the v2 TEXT representation byte-for-byte. Android's
+    // Base64.encodeToString followed by concatenation creates several full
+    // copies of a library. Encode straight into the final ASCII record.
+    byte[] sealBytes(String purpose, String plain) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         if (device != null) {
             cipher.init(Cipher.ENCRYPT_MODE, device);
@@ -187,30 +196,39 @@ final class LocalCipher {
         byte[] iv = cipher.getIV();
         if (iv == null || iv.length != 12) throw new GeneralSecurityException("Invalid GCM nonce");
         byte[] body = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-        return prefix + encode(iv) + ":" + encode(body);
+        byte[] header = (prefix + encode(iv) + ":").getBytes(StandardCharsets.US_ASCII);
+        byte[] record = Arrays.copyOf(header, header.length + 4 * ((body.length + 2) / 3));
+        // All non-final chunks end on a three-byte boundary. There is one
+        // GCM operation and one authentication tag for the entire record.
+        for (int i = 0; i < body.length; i += RAW_CHUNK) {
+            int size = Math.min(RAW_CHUNK, body.length - i);
+            byte[] part = Base64.encode(body, i, size, Base64.NO_WRAP);
+            System.arraycopy(part, 0, record, header.length + i / 3 * 4, part.length);
+        }
+        return record;
     }
 
     String openValue(String purpose, String value) throws Exception {
         boolean software = value.startsWith(PRIVATE_FILE);
         String scheme = software ? PRIVATE_FILE : value.startsWith(DEVICE) ? DEVICE : null;
         if (scheme == null) throw new GeneralSecurityException("Unknown ciphertext version");
-        return decrypt(software ? local : device, value.substring(scheme.length()), aad(scheme, purpose));
+        return decrypt(software ? local : device, value, scheme.length(), aad(scheme, purpose));
     }
 
     /** Historical formats are read-only. An unprefixed IV:ciphertext was valid only in the token field. */
     String decodeLegacy(String value, boolean token) throws Exception {
         if (value.startsWith("fb:")) return utf8(decode(value.substring(3)));
-        if (value.startsWith("v1:")) return decrypt(device, value.substring(3), null);
-        if (token) return decrypt(device, value, null);
+        if (value.startsWith("v1:")) return decrypt(device, value, 3, null);
+        if (token) return decrypt(device, value, 0, null);
         if (value.trim().startsWith("{")) return value;
         throw new GeneralSecurityException("Unknown legacy format");
     }
 
-    private static String decrypt(SecretKey key, String payload, byte[] aad) throws Exception {
-        int split = payload.indexOf(':');
-        if (key == null || split <= 0) throw new GeneralSecurityException("Missing key or ciphertext");
-        byte[] iv = decode(payload.substring(0, split));
-        byte[] body = decode(payload.substring(split + 1));
+    private static String decrypt(SecretKey key, String payload, int offset, byte[] aad) throws Exception {
+        int split = payload.indexOf(':', offset);
+        if (key == null || split <= offset) throw new GeneralSecurityException("Missing key or ciphertext");
+        byte[] iv = decode(payload.substring(offset, split));
+        byte[] body = decodeBody(payload, split + 1);
         if (iv.length != 12 || body.length < 16) throw new GeneralSecurityException("Invalid GCM record");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
@@ -220,6 +238,22 @@ final class LocalCipher {
 
     private static String encode(byte[] bytes) {
         return Base64.encodeToString(bytes, Base64.NO_WRAP);
+    }
+
+    private static byte[] decodeBody(String record, int start) throws GeneralSecurityException {
+        int length = record.length() - start;
+        if (length <= TEXT_CHUNK) return decode(record.substring(start));
+        if (length % 4 != 0) throw new GeneralSecurityException("Invalid stored encoding");
+        int padding = record.endsWith("==") ? 2 : record.endsWith("=") ? 1 : 0;
+        byte[] bytes = new byte[length / 4 * 3 - padding];
+        for (int i = 0; i < length; i += TEXT_CHUNK) {
+            int end = Math.min(i + TEXT_CHUNK, length);
+            byte[] part = decode(record.substring(start + i, start + end));
+            int expected = (end - i) / 4 * 3 - (end == length ? padding : 0);
+            if (part.length != expected) throw new GeneralSecurityException("Invalid stored encoding");
+            System.arraycopy(part, 0, bytes, i / 4 * 3, part.length);
+        }
+        return bytes;
     }
 
     private static byte[] decode(String text) throws GeneralSecurityException {

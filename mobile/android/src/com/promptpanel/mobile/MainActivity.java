@@ -40,6 +40,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
@@ -50,6 +51,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Iterator;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -88,7 +90,6 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private ValueCallback<Uri[]> filePathCallback;
     private volatile boolean hasOpenModal = false;
     private volatile String pendingThemeMode = "system";
-    private volatile String cachedStoreJson = null;
     private volatile String lastPersistedStoreJson = null;
     private volatile SecureStorage storage;
     private volatile String cachedDerivedToken = null;
@@ -99,9 +100,14 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     private volatile boolean isActivityDestroyed = false;
 
     private final ExecutorService httpExecutor = Executors.newFixedThreadPool(3);
+    private final ConcurrentHashMap<String, String> httpResponses = new ConcurrentHashMap<>();
     private final ExecutorService dbWriteExecutor = Executors.newSingleThreadExecutor();
     private final Object storeWriteLock = new Object();
+    private StringBuilder storeParts;
+    private String partsTicket;
+    private int partsLength;
     private String pendingStoreJson = null;
+    private String pendingStoreTicket = null;
     private volatile String pendingExportText = null;
     private volatile String storeLoadStatus = "empty";
     private boolean isStoreWriteScheduled = false;
@@ -295,6 +301,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             isBackCallbackRegistered = false;
         }
         httpExecutor.shutdownNow();
+        httpResponses.clear();
         dbWriteExecutor.execute(new CloseStorageTask(this));
         dbWriteExecutor.shutdown();
         if (webView != null) {
@@ -449,17 +456,17 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     @JavascriptInterface
     public synchronized String loadStore() {
         if (isActivityDestroyed) return "";
-        if (storage != null) return cachedStoreJson;
+        // A reloaded WebView may only retire recovery drafts against committed data.
+        if (storage != null) return lastPersistedStoreJson;
         try {
             SQLiteDatabase db = getDb();
             SecureStorage opened = new SecureStorage(db, prefs(), new LocalCipher.AndroidKeys(this));
             String data = opened.open();
-            cachedStoreJson = data;
             lastPersistedStoreJson = data;
             storeLoadStatus = data.isEmpty() ? "empty" : (opened.recovered() ? "recovered" : "ok");
             storage = opened;
             return data;
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             // Do not expose a parse exception: its message can contain a complete token or library.
             Log.w("PromptPanel", "Protected storage unavailable: " + e.getClass().getSimpleName());
             storeLoadStatus = "locked";
@@ -483,26 +490,79 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         try {
             String copy = storage.recoveryCopy();
             return copy == null ? "" : copy;
-        } catch (Exception unavailable) {
+        } catch (Exception | OutOfMemoryError unavailable) {
             return "";
         }
     }
 
     @JavascriptInterface
     public void clearQuarantinedStore() {
-        // saveStore only enqueues the merged snapshot. Keep the recovery copy
-        // until that exact snapshot has committed on the same serial writer.
-        final String merged = cachedStoreJson;
+        // The page requests this only after receiving the merge commit receipt.
+        final String merged = lastPersistedStoreJson;
         if (storage == null || merged == null || merged.isEmpty() || isActivityDestroyed) return;
         dbWriteExecutor.execute(new ClearRecoveryCopyTask(this, merged));
     }
 
     @JavascriptInterface
-    public boolean saveStore(String json) {
-        if (storage == null || isActivityDestroyed || json == null || json.isEmpty()) return false;
+    public String loadDraft(String key) {
+        if (storage == null || isActivityDestroyed) return null;
+        try {
+            return storage.readDraft(key);
+        } catch (Exception | OutOfMemoryError unavailable) {
+            return null;
+        }
+    }
+
+    @JavascriptInterface
+    public boolean saveDraft(String key, String json, String expected) {
+        if (storage == null || isActivityDestroyed) return false;
+        try {
+            storage.saveDraft(key, json, expected);
+            return true;
+        } catch (Exception | OutOfMemoryError unavailable) {
+            return false;
+        }
+    }
+
+    // One bounded in-memory transfer. Missing, repeated, or out-of-order
+    // fragments never reach the database or generate a success receipt.
+    @JavascriptInterface
+    public boolean saveStorePart(String part, String ticket, int offset, int total) {
+        if (storage == null || part == null || part.isEmpty() || ticket == null || ticket.isEmpty()
+                || total <= 0 || total > 16 * 1024 * 1024 || offset < 0 || offset > total - part.length()) return false;
         synchronized (storeWriteLock) {
-            cachedStoreJson = json;
+            if (isActivityDestroyed) return false;
+            try {
+                if (offset == 0) {
+                    storeParts = new StringBuilder(total);
+                    partsTicket = ticket;
+                    partsLength = total;
+                }
+                if (storeParts == null || !ticket.equals(partsTicket)
+                        || partsLength != total || storeParts.length() != offset) return false;
+                storeParts.append(part);
+                if (storeParts.length() < total) return true;
+                String json = storeParts.toString();
+                storeParts = null;
+                return saveStoreWithAck(json, ticket);
+            } catch (OutOfMemoryError unavailable) {
+                storeParts = null;
+                return false;
+            }
+        }
+    }
+
+    @JavascriptInterface
+    public boolean saveStoreWithAck(String json, String ticket) {
+        if (storage == null || json == null || json.isEmpty() || ticket == null || ticket.isEmpty()) return false;
+        synchronized (storeWriteLock) {
+            if (isActivityDestroyed) return false;
+            storeParts = null;
+            partsTicket = null;
+            // Each snapshot contains all preceding changes. Coalesce the receipt
+            // with its snapshot so the page never confirms a newer, unwritten edit.
             pendingStoreJson = json;
+            pendingStoreTicket = ticket;
             if (!isStoreWriteScheduled) {
                 isStoreWriteScheduled = true;
                 dbWriteExecutor.execute(new DrainStoreWritesTask(this));
@@ -514,26 +574,30 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
     void drainPendingStoreWrites() {
         while (true) {
             final String nextJson;
+            final String ticket;
             synchronized (storeWriteLock) {
                 if (pendingStoreJson == null) {
                     isStoreWriteScheduled = false;
                     return;
                 }
                 nextJson = pendingStoreJson;
+                ticket = pendingStoreTicket;
                 pendingStoreJson = null;
+                pendingStoreTicket = null;
             }
+            boolean committed = false;
             try {
                 synchronized (MainActivity.this) {
                     writeSqliteStore(nextJson);
                 }
-            } catch (final Exception e) {
+                committed = true;
+            } catch (Exception | OutOfMemoryError e) {
+                // A large record can exceed the app heap on older phones.
+                // Leave the last commit and draft intact and release the waiter.
                 Log.w("PromptPanel", "Protected write failed: " + e.getClass().getSimpleName());
-                String errMsg = "请检查设备解锁状态和存储空间";
-                runOnUiThread(new EvalJsTask(
-                        this,
-                        "if(window.__onStorageError)window.__onStorageError(" + JSONObject.quote(errMsg) + ");"
-                ));
             }
+            runOnUiThread(new EvalJsTask(this, "if(window.__onStoreWrite)window.__onStoreWrite("
+                    + JSONObject.quote(ticket) + "," + committed + ");"));
         }
     }
 
@@ -887,8 +951,8 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         }
         byte[] aeadKey = deriveSyncAeadKey(token);
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
-            gzos.write(plainJson.getBytes(StandardCharsets.UTF_8));
+        try (OutputStreamWriter writer = new OutputStreamWriter(new GZIPOutputStream(baos), StandardCharsets.UTF_8)) {
+            writer.write(plainJson);
         }
         byte[] compressed = baos.toByteArray();
 
@@ -949,7 +1013,7 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
                     out.write(buf, 0, n);
                 }
             }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            return out.toString("UTF-8");
         }
         return new String(decrypted, StandardCharsets.UTF_8);
     }
@@ -1010,43 +1074,34 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
             }
         }
 
-        String rawResult = executeHttpWithRetry(method, url, bearerToken, extraHeaders, body);
-        int nl = rawResult.indexOf('\n');
-        int status = 0;
-        String respBody = rawResult;
-        if (nl >= 0) {
-            try {
-                status = Integer.parseInt(rawResult.substring(0, nl).trim());
-            } catch (Exception ignored) {
-            }
-            respBody = rawResult.substring(nl + 1);
-        }
-
-        final JSONObject out = new JSONObject();
+        HttpAttemptResult response;
         try {
-            out.put("reqId", reqId != null ? reqId : "");
-            out.put("status", status);
-            out.put("ok", status >= 200 && status < 300);
-            out.put("body", respBody);
-        } catch (Exception ignored) {
+            response = executeHttpWithRetry(method, url, bearerToken, extraHeaders, body);
+        } catch (OutOfMemoryError insufficientMemory) {
+            // A POST may already have reached the server. Require reconciliation.
+            response = new HttpAttemptResult(0, "本机内存不足，同步结果未确认，请稍后重试", false);
         }
-        final String payload = out.toString();
-        runOnUiThread(new EvalJsTask(
-                this,
-                "window.__resolveNativeHttp && window.__resolveNativeHttp(" + JSONObject.quote(payload) + ")"
-        ));
+        runOnUiThread(new DeliverHttpResult(this, reqId, response));
+    }
+
+    // Read a response exactly once, without copying the entire library into
+    // both a quoted JSON string and another escaped JavaScript source string.
+    @JavascriptInterface
+    public String takeHttpResponse(String reqId) {
+        return reqId == null ? null : httpResponses.remove(reqId);
     }
 
     @JavascriptInterface
     public String httpRequest(String method, String urlStr, String bearerToken, String bodyJson) {
-        return executeHttpWithRetry(method, urlStr, bearerToken, null, bodyJson);
+        HttpAttemptResult result = executeHttpWithRetry(method, urlStr, bearerToken, null, bodyJson);
+        return result.code + "\n" + result.body;
     }
 
     private static boolean isRetryableStatus(int code) {
         return code == 429 || code == 502 || code == 503 || code == 504;
     }
 
-    private String executeHttpWithRetry(
+    private HttpAttemptResult executeHttpWithRetry(
             String method,
             String urlStr,
             String bearerToken,
@@ -1060,13 +1115,13 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
                     Thread.sleep(450L + secureRandom.nextInt(300));
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
-                    return res.code + "\n" + res.body;
+                    return res;
                 }
                 continue;
             }
-            return res.code + "\n" + res.body;
+            return res;
         }
-        return "0\n未知网络错误";
+        return new HttpAttemptResult(0, "未知网络错误", false);
     }
 
     private static final class HttpAttemptResult {
@@ -1422,6 +1477,33 @@ public class MainActivity extends Activity implements View.OnKeyListener, Runnab
         @Override
         public void run() {
             activity.performShareTextOnUi(title, text);
+        }
+    }
+
+    private static final class DeliverHttpResult implements Runnable, ValueCallback<String> {
+        private final MainActivity activity;
+        private final String reqId;
+        private HttpAttemptResult response;
+
+        DeliverHttpResult(MainActivity activity, String reqId, HttpAttemptResult response) {
+            this.activity = activity;
+            this.reqId = reqId;
+            this.response = response;
+        }
+
+        @Override public void run() {
+            if (activity.isActivityDestroyed || activity.webView == null || reqId == null) return;
+            String id = JSONObject.quote(reqId);
+            String script = "if(window.__resolveNativeHttp) window.__resolveNativeHttp({reqId:" + id
+                    + ", status:" + response.code + ", body:AndroidBridge.takeHttpResponse(" + id + ")});";
+            activity.httpResponses.put(reqId, response.body);
+            response = null;
+            activity.webView.evaluateJavascript(script, this);
+        }
+
+        @Override public void onReceiveValue(String unused) {
+            // A page reload can drop a callback before the bridge reads it.
+            activity.httpResponses.remove(reqId);
         }
     }
 

@@ -1,7 +1,11 @@
 /* Editor state: `editorBase` is the record as it was when the sheet opened. Comparing against it (and not
    against the live record, which a sync may replace) tells which fields the user really changed. */
 const EDITOR_DRAFT_KEY = 'promptpanel_editor_draft_v1';
+const editorDrafts = draftSlot(EDITOR_DRAFT_KEY, draft => draft && [draft.base, draft.fields].every(
+  fields => fields && typeof fields.title === 'string' && typeof fields.content === 'string'
+));
 let editorBase = null;
+let editorHistory = null;
 
 function editorSnapshot(item) {
   return {
@@ -38,16 +42,15 @@ function writeEditorFields(f) {
   draftIsPinned = f.isPinned;
 }
 
-function isEditorDirty() {
+function isEditorDirty(now = readEditorFields()) {
   if (!editorBase || !document.getElementById('editorModal').classList.contains('open')) return false;
-  const now = readEditorFields();
   if (!editingEntryId) return !!(now.title.trim() || now.content.trim() || now.tagsText);
   return Object.keys(editorBase).some(k => now[k] !== editorBase[k]);
 }
 
 function clearEditorDraft() {
   clearTimeout(window.__draftTimer);
-  try { localStorage.removeItem(EDITOR_DRAFT_KEY); } catch (e) {}
+  editorDrafts.save(null);
 }
 
 function saveEditorDraftNow() {
@@ -56,16 +59,11 @@ function saveEditorDraftNow() {
     if (editorBase) clearEditorDraft();
     return;
   }
-  try {
-    localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify({
-      entryId: editingEntryId, base: editorBase, fields: readEditorFields()
-    }));
-  } catch (e) {}
+  editorDrafts.save({ entryId: editingEntryId, base: editorBase, fields: readEditorFields() });
 }
 
-function restoreEditorDraft() {
+function restoreEditorDraft(draft = editorDrafts.load()) {
   try {
-    const draft = JSON.parse(localStorage.getItem(EDITOR_DRAFT_KEY) || 'null');
     if (!draft || !draft.fields || !draft.base) return;
     const exists = draft.entryId && (store.entries || []).some(e => e.id === draft.entryId && !e.deletedAt);
     openEditorSheet(exists ? draft.entryId : null);
@@ -76,22 +74,37 @@ function restoreEditorDraft() {
     updateDraftPills();
     onInlineDraftMutated();
     showBanner('已恢复上次未保存的草稿');
-  } catch (e) {
-    clearEditorDraft();
+  } catch (_) {
+    showBanner('暂时无法恢复草稿，已保留草稿数据');
   }
 }
 
 // Tags may contain spaces when they come from other devices: known tags are kept verbatim.
 function parseTagsText(text, knownTags) {
   const known = new Set(knownTags || []);
+  const seen = new Set();
   const result = [];
   for (const part of text.split(/[,，、\n]+/).map(s => s.trim()).filter(Boolean)) {
-    const pieces = known.has(part) ? [part] : part.split(/\s+/).map(s => s.replace(/^#/, '').slice(0, 10));
+    const pieces = known.has(part) ? [part] : part.split(/\s+/).map(s => s.replace(/^[#＃]/, ''));
     for (const tag of pieces) {
-      if (tag && !result.includes(tag)) result.push(tag);
+      const key = tag.toLowerCase();
+      if (!tag || seen.has(key)) continue;
+      seen.add(key);
+      result.push(tag);
     }
   }
   return result;
+}
+
+// Merge tag membership relative to the opened editor. Preserve concurrent
+// additions and respect explicit removals from either side.
+function mergeEditedTags(text, baseText, remote) {
+  const before = baseText ? baseText.split('，') : [];
+  const local = parseTagsText(text, before.concat(remote));
+  const names = tags => new Set(tags.map(tag => tag.toLowerCase()));
+  const original = names(before), current = names(remote), edited = names(local);
+  return local.filter(tag => !original.has(tag.toLowerCase()) || current.has(tag.toLowerCase()))
+    .concat(remote.filter(tag => !original.has(tag.toLowerCase()) && !edited.has(tag.toLowerCase())));
 }
 
 function pushVersion(entryId, title, content, note, createdAt) {
@@ -144,16 +157,14 @@ function onInlineDraftMutated() {
   clearTimeout(window.__draftTimer);
   window.__draftTimer = setTimeout(saveEditorDraftNow, 400);
 
-  const dirtyBar = document.getElementById('dirtySaveBar');
-  if (!editingEntryId) {
-    dirtyBar.classList.remove('visible');
-    return;
-  }
-  if (isEditorDirty()) {
-    const now = readEditorFields();
+  const dirtyBar = byId('dirtySaveBar');
+  const now = readEditorFields();
+  const dirty = !!editingEntryId && isEditorDirty(now);
+  if (dirty !== dirtyBar.classList.contains('visible')) queueFieldReveal();
+  byId('editorModal').classList.toggle('dirty', dirty);
+  if (dirty) {
     const contentChanged = now.title !== editorBase.title || now.content !== editorBase.content;
-    const vers = versionsForEntry(editingEntryId);
-    const latestVer = vers.length > 0 ? vers[0].versionNumber : 1;
+    const latestVer = editorHistory ? editorHistory.latest : 1;
     document.getElementById('dirtySaveText').textContent = contentChanged
       ? `将保存为 v${latestVer + 1}`
       : '未保存修改';
@@ -191,10 +202,6 @@ function openEditorSheet(entryId) {
   if (item) {
     writeEditorFields(editorSnapshot(item));
 
-    const vers = versionsForEntry(item.id);
-    const latestVer = vers.length > 0 ? (vers[0].versionNumber || 1) : 1;
-    document.getElementById('versionPillBadge').textContent = 'v' + latestVer;
-
     const createdStr = formatShortDay(item.createdAt || item.created_at);
     const updatedStr = formatShortDay(item.updatedAt > item.createdAt ? item.updatedAt : item.createdAt);
     const usedStr = item.lastUsedAt
@@ -204,8 +211,10 @@ function openEditorSheet(entryId) {
     const dates = createdStr === updatedStr ? `创建于 ${createdStr}` : `创建于 ${createdStr} · 修改于 ${updatedStr}`;
     document.getElementById('detailMetaLine').textContent = `${dates} · ${usedStr}${srcHint}`;
 
-    renderVersionHistory(item.id, item.content, item.title);
+    renderVersionHistory(item);
   } else {
+    editorHistory = null;
+    byId('versionList').innerHTML = '';
     const defaultProj = currentTab === 1
       ? BUILTIN_INBOX_ID
       : destinationGroup();
@@ -228,22 +237,30 @@ function openEditorSheet(entryId) {
   resizeTitle();
 }
 
-function renderVersionHistory(entryId, currentContent, currentTitle) {
-  const vers = versionsForEntry(entryId);
-  const box = document.getElementById('versionBox');
-  const list = document.getElementById('versionList');
-  if (vers.length === 0) {
-    box.style.display = 'none';
-    return;
-  }
-  box.style.display = 'block';
-  document.getElementById('versionCountLabel').textContent = vers.length + ' 个版本';
-  list.innerHTML = vers.map(v => {
+function renderVersionHistory(item) {
+  const versions = versionsForEntry(item.id);
+  const latest = versions.length ? versions[0].versionNumber || 1 : 1;
+  editorHistory = { item, versions, latest, shown: 0 };
+  byId('versionPillBadge').textContent = 'v' + latest;
+  byId('versionBox').style.display = versions.length ? 'block' : 'none';
+  byId('versionCountLabel').textContent = versions.length + ' 个版本';
+  byId('versionList').innerHTML = '';
+  showMoreVersions();
+}
+
+function showMoreVersions() {
+  if (!editorHistory) return;
+  const { item, versions, shown } = editorHistory;
+  const batch = versions.slice(shown, shown + 10);
+  editorHistory.shown += batch.length;
+  byId('moreVersions').hidden = editorHistory.shown >= versions.length;
+  byId('versionList').insertAdjacentHTML('beforeend', batch.map(v => {
     const vNum = v.versionNumber || v.version_number || 1;
     const note = v.changeNote || v.change_note || '历史快照';
     const time = formatFullDateTime(v.createdAt || v.created_at);
     const content = String(v.content || '');
-    const isSame = content === currentContent && v.title === currentTitle;
+    const isSame = content === item.content && v.title === item.title;
+    const preview = excerpt(content, 0, 360);
     return `
       <div class="version-card">
         <div class="version-card-top">
@@ -253,17 +270,29 @@ function renderVersionHistory(entryId, currentContent, currentTitle) {
           <span class="version-chars">${content.length} 字</span>
         </div>
         <strong class="version-title">${escapeHtml(v.title)}</strong>
-        <div class="version-snippet">${escapeHtml(content)}</div>
+        <div class="version-snippet">${escapeHtml(preview)}</div>
         <div class="version-actions">
+          ${content.length > preview.length ? `<button class="mini-pill-btn" data-action="expand-version" aria-expanded="false" data-version-id="${escapeHtml(v.id)}">展开全文</button>` : ''}
           <button class="mini-pill-btn" data-action="copy-version" data-version-id="${escapeHtml(v.id)}">复制</button>
           ${isSame
             ? `<span style="font-size:12px;color:var(--text-muted);">当前版本</span>`
-            : `<button class="mini-pill-btn primary" data-action="rollback-version" data-entry-id="${escapeHtml(entryId)}" data-version-id="${escapeHtml(v.id)}">恢复此版本</button>`
+            : `<button class="mini-pill-btn primary" data-action="rollback-version" data-entry-id="${escapeHtml(item.id)}" data-version-id="${escapeHtml(v.id)}">恢复此版本</button>`
           }
         </div>
       </div>
     `;
-  }).join('');
+  }).join(''));
+}
+
+function toggleVersionText(button) {
+  const version = editorHistory && editorHistory.versions.find(v => v.id === button.dataset.versionId);
+  if (!version) return;
+  const open = button.getAttribute('aria-expanded') !== 'true';
+  const body = button.closest('.version-card').querySelector('.version-snippet');
+  body.textContent = open ? version.content : excerpt(version.content, 0, 360);
+  body.scrollTop = 0;
+  button.setAttribute('aria-expanded', String(open));
+  button.textContent = open ? '收起' : '展开全文';
 }
 
 function copyVersionContent(versionId) {
@@ -294,7 +323,7 @@ function rollbackToVersion(entryId, versionId) {
   persistStore(true);
   openEditorSheet(entryId);
   render();
-  showToast('已恢复至 v' + (targetVer.versionNumber || 1));
+  afterStoreCommit(() => showToast('已恢复至 v' + (targetVer.versionNumber || 1)));
 }
 
 function saveCurrentEntry() {
@@ -311,12 +340,12 @@ function saveCurrentEntry() {
   }
   // Only blank edges are dropped; leading indentation of the first line belongs to the content.
   const content = draft.content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
-  const title = draft.title.trim() || content.trim().split('\n')[0].slice(0, 28);
+  const title = draft.title.trim() || autoEntryTitle(content);
   const projectId = draft.projectId;
   const type = draft.type;
   const item = editingEntryId ? (store.entries || []).find(e => e.id === editingEntryId) : null;
-  const tags = parseTagsText(draft.tagsText, item ? item.tags : []);
   if ((!item || projectId !== editorBase.projectId) && !canSaveToGroup(projectId)) return;
+  const protect = { slot: editorDrafts, draft: { entryId: editingEntryId, base: editorBase, fields: draft } };
 
   if (item) {
     const base = editorBase;
@@ -324,30 +353,55 @@ function saveCurrentEntry() {
     const versionCount = store.versions.length;
     const wasDeleted = !!item.deletedAt;
     const remoteText = { title: item.title || '', content: item.content || '' };
-    const textEdited = draft.title !== base.title || draft.content !== base.content;
-    // Text inputs normalize line breaks, so compare in that form.
-    const remoteChangedText = remoteText.title !== base.title || remoteText.content.replace(/\r\n?/g, '\n') !== base.content;
+    // Textareas normalize CRLF. Compare normalized values, but preserve the exact
+    // bytes from the other device when a field wasn't edited on this phone.
+    const edited = { title: draft.title !== base.title, content: draft.content !== base.content };
+    const merged = { ...remoteText };
+    const conflicts = [];
+    for (const key of ['title', 'content']) {
+      if (!edited[key]) continue;
+      const local = key === 'title' ? title : content;
+      const remote = remoteText[key].replace(/\r\n?/g, '\n');
+      if (remote === local) continue;
+      if (remote !== base[key].replace(/\r\n?/g, '\n')) {
+        conflicts.push(key === 'title' ? '标题' : '正文');
+      }
+      merged[key] = local;
+    }
+    const moved = draft.projectId !== base.projectId && item.projectId !== base.projectId && item.projectId !== draft.projectId;
+    const retyped = draft.type !== base.type && item.type !== base.type && item.type !== draft.type;
+    if ((moved || retyped) && !window.confirm(
+      '其他设备也修改了' + [moved && '分组', retyped && '类型'].filter(Boolean).join('和') + '。要使用手机上的选择吗？取消可继续编辑。'
+    )) {
+      saveEditorDraftNow();
+      return;
+    }
+    if (conflicts.length && !window.confirm(
+      '其他设备也修改了' + conflicts.join('和') + '。保存手机上的修改并把另一版留在历史中？取消可继续编辑。'
+    )) {
+      saveEditorDraftNow();
+      return;
+    }
     const now = nextUpdatedAt(item);
 
     // Fields the user did not touch keep whatever a sync brought in while the sheet was open.
     if (draft.projectId !== base.projectId) item.projectId = projectId;
     if (draft.type !== base.type) item.type = type;
-    if (draft.tagsText !== base.tagsText) item.tags = tags;
+    if (draft.tagsText !== base.tagsText) item.tags = mergeEditedTags(draft.tagsText, base.tagsText, item.tags);
     if (draft.isCompleted !== base.isCompleted) item.isCompleted = draft.isCompleted;
     if (draft.isPinned !== base.isPinned) item.isPinned = draft.isPinned;
-    if (textEdited && (title !== remoteText.title || content !== remoteText.content)) {
+    if (merged.title !== remoteText.title || merged.content !== remoteText.content) {
       const known = versionsForEntry(item.id)
         .some(v => v.title === remoteText.title && v.content === remoteText.content);
       if (!known) pushVersion(item.id, remoteText.title, remoteText.content, '保存前自动留存', item.updatedAt);
-      item.title = title;
-      item.content = content;
-      pushVersion(item.id, title, content, '编辑保存', now);
+      item.title = merged.title;
+      item.content = merged.content;
+      pushVersion(item.id, merged.title, merged.content, '编辑保存', now);
     }
     item.deletedAt = null;
     item.updatedAt = now;
 
-    persistStore(true, true);
-    if (hasPendingStoreFlush) {
+    if (!persistEntry(item, protect)) {
       Object.assign(item, previous);
       store.versions.length = versionCount;
       saveEditorDraftNow();
@@ -356,21 +410,23 @@ function saveCurrentEntry() {
     clearEditorDraft();
     openEditorSheet(item.id);
     render();
-    if (wasDeleted) showBanner('该词条已在其他设备删除，已恢复并保存你的修改');
-    else if (textEdited && remoteChangedText) showBanner('已保存；编辑期间其他设备的版本已存入版本历史');
-    else showToast('已保存修改');
+    afterStoreCommit(() => {
+      if (wasDeleted) showBanner('该词条已在其他设备删除，已恢复并保存你的修改');
+      else if (conflicts.length) showBanner('已保存修改，其他设备的版本可在历史中查看');
+      else showToast('已保存修改');
+    });
   } else {
     const created = createLocalEntry({
-      projectId, title, content, type, tags, isPinned: draft.isPinned, isCompleted: draft.isCompleted
-    }, '新建词条');
+      projectId, title, content, type, tags: parseTagsText(draft.tagsText), isPinned: draft.isPinned, isCompleted: draft.isCompleted
+    }, '新建词条', 'mob-', protect);
     if (!created) {
       saveEditorDraftNow();
       return;
     }
     clearEditorDraft();
     closeModals();
-    revealCreatedEntry(created.id);
-    showToast('已创建到「' + projectNameById(projectId) + '」');
+    const visible = revealCreatedEntry(created.id);
+    afterStoreCommit(() => showCreatedEntry(created, visible));
   }
 }
 
@@ -417,7 +473,7 @@ function cloneEntryToProject(entryId, targetProjectId) {
   if (!clone) return;
   if (byId('cloneModal').classList.contains('open')) requestCloseTopModal();
   render();
-  showToast('已克隆到「' + projectNameById(targetProjectId) + '」');
+  afterStoreCommit(() => showToast('已克隆到「' + projectNameById(targetProjectId) + '」'));
 }
 
 /* Clipboard Quick Create & Reference Assembly Window */
@@ -456,24 +512,24 @@ function createEntryFromText(text, targetProjectId, type) {
     return false;
   }
   if (!canSaveToGroup(targetProjectId)) return false;
-  const title = trimmed.split('\n')[0].slice(0, 28);
+  const title = autoEntryTitle(trimmed);
   const created = createLocalEntry({
     projectId: targetProjectId, title, content: text, type
   }, '从剪贴板导入', 'clip-');
   if (!created) return false;
-  if (byId('clipboardMenuModal').classList.contains('open')) revealCreatedEntry(created.id);
-  else render();
-  return true;
+  if (!byId('clipboardMenuModal').classList.contains('open')) render();
+  return created;
 }
 
 function quickCreateFromClipboard(targetMode, type) {
   const targetId = targetMode === 'inbox'
     ? BUILTIN_INBOX_ID
     : clipboardTargetId;
-  if (createEntryFromText(clipboardPreviewText, targetId, type)) {
-    closeModals();
-    showToast('已存入「' + projectNameById(targetId) + '」');
-  }
+  const created = createEntryFromText(clipboardPreviewText, targetId, type);
+  if (!created) return;
+  closeModals();
+  const visible = revealCreatedEntry(created.id);
+  afterStoreCommit(() => showCreatedEntry(created, visible));
 }
 
 function openReferenceModal() {
@@ -506,7 +562,7 @@ function renderReferenceWindow() {
   const tgtId = document.getElementById('refTargetSelect').value || 'default-general';
   const query = parseEntryQuery(byId('refSearchInput').value);
 
-  const visible = new Set(activeProjectsList().filter(p => !p.isArchived).map(p => p.id));
+  const visible = new Map(activeProjectsList().filter(p => !p.isArchived).map(p => [p.id, p.name]));
   let items = activeEntriesList().filter(e => visible.has(e.projectId));
   if (srcId !== ALL_PROJECTS_ID) {
     items = items.filter(e => (e.projectId || e.project_id) === srcId);
@@ -522,7 +578,7 @@ function renderReferenceWindow() {
   const REF_LIMIT = 100;
   const hiddenCount = items.length - REF_LIMIT;
   listEl.innerHTML = items.slice(0, REF_LIMIT).map(item => {
-    const sName = projectNameById(item.projectId || item.project_id);
+    const sName = visible.get(item.projectId || item.project_id);
     const inTarget = (item.projectId || item.project_id) === tgtId;
     const display = entryPresentation(item, query);
     const summary = (display.tag ? display.tag + ' ' : '') + display.preview;
@@ -550,7 +606,7 @@ function renderReferenceWindow() {
 function importClipboardToInboxTodo() {
   if (createEntryFromText(clipboardPreviewText, BUILTIN_INBOX_ID, 'todo')) {
     renderReferenceWindow();
-    showToast('已记入「速记与待办」');
+    afterStoreCommit(() => showToast('已记入「速记与待办」'));
   }
 }
 
@@ -558,7 +614,7 @@ function importClipboardToRefTarget() {
   const tgtId = document.getElementById('refTargetSelect').value || 'default-general';
   if (createEntryFromText(clipboardPreviewText, tgtId, 'prompt')) {
     renderReferenceWindow();
-    showToast('已存入「' + projectNameById(tgtId) + '」');
+    afterStoreCommit(() => showToast('已存入「' + projectNameById(tgtId) + '」'));
   }
 }
 
@@ -636,7 +692,7 @@ function saveEditingGroup() {
     if (mainSegment === 'settings') renderSettingsView();
     render();
   }
-  showToast('已保存分组：' + name);
+  afterStoreCommit(() => showToast('已保存分组：' + name));
 }
 
 function archiveEditingGroup() {
@@ -649,7 +705,7 @@ function archiveEditingGroup() {
   closeModals();
   if (mainSegment === 'settings') renderSettingsView();
   render();
-  showToast(grp.isArchived ? '已归档：' + grp.name : '已恢复：' + grp.name);
+  afterStoreCommit(() => showToast(grp.isArchived ? '已归档：' + grp.name : '已恢复：' + grp.name));
 }
 
 function deleteEditingGroup() {
@@ -673,7 +729,7 @@ function deleteEditingGroup() {
   closeModals();
   if (mainSegment === 'settings') renderSettingsView();
   render();
-  showBanner('已删除分组「' + grp.name + '」，所属词条已迁移至通用项目');
+  afterStoreCommit(() => showBanner('已删除分组「' + grp.name + '」，所属词条已迁移至通用项目'));
 }
 
 function clearCompletedTodos() {
@@ -687,15 +743,24 @@ function clearCompletedTodos() {
     return;
   }
   const now = new Date().toISOString();
+  const previousTimes = completed.map(e => e.updatedAt);
+  const previousPermission = pendingAllowMassDelete;
+  const previousDeleteAt = pendingDeleteAt;
   for (const e of completed) {
     e.deletedAt = now;
     e.updatedAt = nextUpdatedAt(e);
   }
-  pendingAllowMassDelete = true;
-  persistStore(true, true);
+  authorizeDeletion(now);
+  if (!persistStore(true, true, { reversible: true })) {
+    completed.forEach((e, i) => { e.deletedAt = null; e.updatedAt = previousTimes[i]; });
+    pendingAllowMassDelete = previousPermission;
+    pendingDeleteAt = previousDeleteAt;
+    saveSyncRuntimeState();
+    return;
+  }
   if (mainSegment === 'settings') renderSettingsView();
   render();
-  showBanner(`已清理 ${completed.length} 条已完成待办`);
+  afterStoreCommit(() => showBanner(`已清理 ${completed.length} 条已完成待办`));
 }
 
 function resizeTitle() {

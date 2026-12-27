@@ -1,13 +1,16 @@
 package com.promptpanel.mobile;
 
-import android.content.ContentValues;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteStatement;
+import android.util.JsonReader;
+import android.util.JsonToken;
 
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -17,6 +20,8 @@ final class SecureStorage {
     static final String STORE = "envelope_v2";
     static final String RECOVERY = "envelope_v2_unreadable";
     static final String CONFIG = "sync_config_v2";
+    static final String JOT_DRAFT = "promptpanel_jot_draft_v1";
+    static final String EDITOR_DRAFT = "promptpanel_editor_draft_v1";
     static final String PREVIOUS_STORE = "previous_preferences_library";
     static final String PREVIOUS_CONFIG = "previous_preferences_config";
     static final String PREVIOUS_TOKEN = "previous_plaintext_config";
@@ -27,6 +32,8 @@ final class SecureStorage {
     static final String TARGET = "promptpanel_sync_target_id";
     private static final String LIBRARY = "library";
     private static final int CHUNK_CHARS = 128 * 1024;
+    private static final String PUT_RECORD =
+            "INSERT OR REPLACE INTO kv_store(v,updated_at,k) VALUES(CAST(? AS TEXT),?,?)";
 
     private final SQLiteDatabase db;
     private final SharedPreferences prefs;
@@ -131,6 +138,8 @@ final class SecureStorage {
                 upgrade(PREVIOUS_STORE, null);
                 upgrade(PREVIOUS_CONFIG, null);
                 upgrade(PREVIOUS_TOKEN, null);
+                upgrade(JOT_DRAFT, null);
+                upgrade(EDITOR_DRAFT, null);
             }
             String storedConfig = upgrade(CONFIG, null);
 
@@ -212,11 +221,27 @@ final class SecureStorage {
         return STORE.equals(key) || RECOVERY.equals(key) || PREVIOUS_STORE.equals(key) ? LIBRARY : key;
     }
 
-    private static void checkLibrary(String text) throws Exception {
-        JSONObject root = new JSONObject(text);
-        root.getJSONArray("projects");
-        root.getJSONArray("entries");
-        if (root.has("versions")) root.getJSONArray("versions");
+    private static void checkLibrary(String text) throws IOException {
+        // WebView builds the object graph. Validate the whole file here without
+        // duplicating every entry and history version on the Java heap.
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            boolean projects = false;
+            boolean entries = false;
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String name = reader.nextName();
+                if ("projects".equals(name) || "entries".equals(name) || "versions".equals(name)) {
+                    if (reader.peek() != JsonToken.BEGIN_ARRAY) throw new IOException("Invalid library array");
+                    projects |= "projects".equals(name);
+                    entries |= "entries".equals(name);
+                }
+                reader.skipValue();
+            }
+            reader.endObject();
+            if (!projects || !entries || reader.peek() != JsonToken.END_DOCUMENT) {
+                throw new IOException("Incomplete library");
+            }
+        }
     }
 
     private String upgrade(String key, String snapshotId) throws Exception {
@@ -233,13 +258,18 @@ final class SecureStorage {
             throw new IOException("Unknown protected setting");
         }
         if (library) checkLibrary(value);
+        else if (isDraft(key)) new JSONObject(value);
         else Config.parse(value);
         if (!cipher.isCurrent(raw)) {
-            ContentValues change = new ContentValues();
-            change.put(snapshotId == null ? "v" : "payload", cipher.seal(purpose, value));
-            int rows = snapshotId == null
-                    ? db.update("kv_store", change, "k=?", new String[]{key})
-                    : db.update("store_snapshots", change, "id=?", new String[]{snapshotId});
+            String sql = snapshotId == null
+                    ? "UPDATE kv_store SET v=CAST(? AS TEXT) WHERE k=?"
+                    : "UPDATE store_snapshots SET payload=CAST(? AS TEXT) WHERE id=?";
+            int rows;
+            try (SQLiteStatement statement = db.compileStatement(sql)) {
+                statement.bindBlob(1, cipher.sealBytes(purpose, value));
+                statement.bindString(2, snapshotId == null ? key : snapshotId);
+                rows = statement.executeUpdateDelete();
+            }
             if (rows != 1 || !value.equals(cipher.openValue(purpose, readRaw(key, snapshotId)))) {
                 throw new IOException("Encrypted row verification failed");
             }
@@ -255,12 +285,8 @@ final class SecureStorage {
     }
 
     private void putVerified(String key, String value) throws Exception {
-        ContentValues row = new ContentValues();
-        row.put("k", key);
-        row.put("v", cipher.seal(purpose(key), value));
-        row.put("updated_at", System.currentTimeMillis());
-        if (db.insertWithOnConflict("kv_store", null, row, SQLiteDatabase.CONFLICT_REPLACE) == -1
-                || !value.equals(read(key))) {
+        insertRecord(PUT_RECORD, cipher.sealBytes(purpose(key), value), System.currentTimeMillis(), key);
+        if (!value.equals(read(key))) {
             throw new IOException("Encrypted write verification failed");
         }
     }
@@ -274,6 +300,29 @@ final class SecureStorage {
         return read(RECOVERY);
     }
 
+    private static boolean isDraft(String key) {
+        return JOT_DRAFT.equals(key) || EDITOR_DRAFT.equals(key);
+    }
+
+    // Empty means never migrated. An encrypted {} means intentionally cleared:
+    // a delayed WebView storage flush must not resurrect a submitted draft.
+    String readDraft(String key) throws Exception {
+        if (!isDraft(key)) throw new IOException("Unknown draft");
+        String value = read(key);
+        return value == null ? "" : value;
+    }
+
+    void saveDraft(String key, String value, String expected) throws Exception {
+        if (!isDraft(key) || value == null || expected == null) throw new IOException("Invalid draft");
+        new JSONObject(value);
+        try (Transaction tx = new Transaction(db)) {
+            checkWriter();
+            if (!expected.equals(readDraft(key))) throw new IOException("Stale draft");
+            putVerified(key, value);
+            tx.commit();
+        }
+    }
+
     private void checkWriter() throws Exception {
         // An older Activity may outlive promotion to the device key. It cannot downgrade the store.
         try (Cursor row = db.rawQuery("SELECT substr(v,1,5) FROM kv_store WHERE k=?", new String[]{CONFIG})) {
@@ -283,23 +332,18 @@ final class SecureStorage {
     }
 
     void saveLibrary(String safeJson, long now, boolean takeSnapshot) throws Exception {
-        String toPersist = sealLibrary(safeJson);
+        if (safeJson == null || safeJson.isEmpty()) throw new IOException("Empty library");
+        byte[] toPersist = cipher.sealBytes(LIBRARY, safeJson);
 
         try (Transaction tx = new Transaction(db)) {
             checkWriter();
-            ContentValues values = new ContentValues();
-            values.put("k", STORE);
-            values.put("v", toPersist);
-            values.put("updated_at", now);
-            if (db.insertWithOnConflict("kv_store", null, values, SQLiteDatabase.CONFLICT_REPLACE) == -1) {
-                throw new IllegalStateException("Unable to save the local library");
-            }
+            // Bind ASCII directly and convert to TEXT in SQLite, keeping the
+            // existing schema, row type, backups and older readers compatible.
+            insertRecord(PUT_RECORD, toPersist, now, STORE);
 
             if (takeSnapshot) {
-                ContentValues snap = new ContentValues();
-                snap.put("payload", toPersist);
-                snap.put("created_at", now);
-                db.insertOrThrow("store_snapshots", null, snap);
+                insertRecord("INSERT INTO store_snapshots(payload,created_at) VALUES(CAST(? AS TEXT),?)",
+                        toPersist, now, null);
                 db.execSQL(
                         "DELETE FROM store_snapshots WHERE id NOT IN ("
                                 + "SELECT id FROM store_snapshots ORDER BY id DESC LIMIT 5)"
@@ -309,9 +353,13 @@ final class SecureStorage {
         }
     }
 
-    private String sealLibrary(String value) throws Exception {
-        if (value == null || value.isEmpty()) throw new IOException("Empty library");
-        return cipher.seal(LIBRARY, value);
+    private void insertRecord(String sql, byte[] encoded, long time, String key) throws IOException {
+        try (SQLiteStatement statement = db.compileStatement(sql)) {
+            statement.bindBlob(1, encoded);
+            statement.bindLong(2, time);
+            if (key != null) statement.bindString(3, key);
+            if (statement.executeInsert() == -1) throw new IOException("Unable to save encrypted record");
+        }
     }
 
     void saveConfig(String endpoint, String token) throws Exception {
@@ -337,7 +385,7 @@ final class SecureStorage {
             if (!c.moveToFirst()) return null;
             length = c.getLong(0);
         }
-        StringBuilder result = new StringBuilder((int) Math.min(length, CHUNK_CHARS));
+        StringBuilder result = new StringBuilder((int) length);
         for (long start = 1; start <= length; start += CHUNK_CHARS) {
             String query = "SELECT substr(" + col + "," + start + "," + CHUNK_CHARS + ")" + from;
             try (Cursor c = db.rawQuery(query, args)) {

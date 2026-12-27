@@ -429,11 +429,14 @@ let pendingFollowUpSync = false;
 let pendingFollowUpSilent = true;
 let pendingFollowUpMode = 'smart';
 
-function persistSyncMerge() {
-  persistStore(false, true);
-  if (hasPendingStoreFlush) {
-    lastSyncedRevision = null;
-    throw new Error('无法安全保存合并结果，请检查本机存储后重试');
+async function waitForLocalCommit() {
+  // A user may keep typing while a native write is pending. Never POST a
+  // newer in-memory snapshot against a receipt for an earlier one.
+  while (hasPendingStoreFlush || committedWrite < sentWrite) {
+    if (writeFailed || !flushPendingStoreSave() ||
+        !await new Promise(resolve => afterStoreCommit(() => resolve(true), () => resolve(false)))) {
+      throw new Error('无法安全保存合并结果，请检查本机存储后重试');
+    }
   }
 }
 
@@ -487,8 +490,8 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     return;
   }
 
-  flushPendingStoreSave();
-  if (hasPendingStoreFlush) return;
+  if (silent && writeFailed) return;
+  if (!flushPendingStoreSave()) return;
   isSyncInFlight = true;
   const allowMassDelete = pendingAllowMassDelete;
 
@@ -506,6 +509,10 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
   if (!silent) showToast(isPullOnly ? '正在仅拉取云端更新…' : '正在双向同步…');
 
   try {
+    if (committedWrite < sentWrite) {
+      await waitForLocalCommit();
+      if (!targetUnchanged()) return;
+    }
     const getRes = await nativeHttpAsync('GET', getUrl, tk, '');
     if (!targetUnchanged()) return;
     const getCode = getRes.code;
@@ -538,7 +545,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
       if (canFastPoll && getEnvelope && getEnvelope.unchanged === true) {
         getEnvelope = null;
       }
-      if (canFastPoll && !getEnvelope && !hasPendingLocalMutations && !allowMassDelete) {
+      if (canFastPoll && !getEnvelope && !hasPendingLocalMutations && !allowMassDelete && seqBeforeSync === localMutationSeq && !writeFailed) {
         const modeText = isAutoSyncEnabled() ? '自动双向' : '手动模式';
         const revLabel = lastSyncedRevision != null ? ('r' + lastSyncedRevision) : '--';
         lastSyncReportText = `${new Date().toLocaleTimeString()} · ${modeText} · 已对齐 (${revLabel}) · 云端无变更，无需上传`;
@@ -551,12 +558,21 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
       }
     }
 
-    let s1 = { pNew: 0, pUpd: 0, eNew: 0, eUpd: 0, eDel: 0, conflicts: 0, protectedCount: 0, orphansMigrated: 0 };
-    if (getEnvelope) {
-      s1 = mergeRemoteEnvelope(getEnvelope, { fromServer: true });
-      if (getEnvelope.revision != null) lastSyncedRevision = getEnvelope.revision;
+    const s1 = { pNew: 0, pUpd: 0, eNew: 0, eUpd: 0, eDel: 0, conflicts: 0, protectedCount: 0, orphansMigrated: 0 };
+    // GET, conflicts and successful POST responses all cross the same durability
+    // boundary. Edits made during the request must be safe before another merge.
+    async function applyResponse(envelope) {
+      if (hasPendingStoreFlush || committedWrite < sentWrite) await waitForLocalCommit();
+      if (!targetUnchanged()) return false;
+      const stats = mergeRemoteEnvelope(envelope, { fromServer: true });
+      for (const key of Object.keys(s1)) s1[key] += stats[key] || 0;
+      if (!persistStore(false, true)) throw new Error('无法安全保存合并结果，请检查本机存储后重试');
+      await waitForLocalCommit();
+      if (!targetUnchanged()) return false;
+      if (envelope.revision != null) lastSyncedRevision = envelope.revision;
+      return true;
     }
-    persistSyncMerge();
+    if (getEnvelope && !await applyResponse(getEnvelope)) return;
 
     const needsHealOrMigrate = (s1.protectedCount > 0 || s1.orphansMigrated > 0);
     const shouldPush = !isPullOnly && (
@@ -572,6 +588,10 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     let pushedFlag = false;
     if (shouldPush) {
       for (let attempt = 0; attempt < 2; attempt++) {
+        if (hasPendingStoreFlush || committedWrite < sentWrite) {
+          await waitForLocalCommit();
+          if (!targetUnchanged()) return;
+        }
         const seqBeforePost = localMutationSeq;
         const usageWasDirty = usageDirty;
         usageDirty = false; // a copy made while the request is running sets it again
@@ -594,43 +614,15 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
         const postBody = postRes.body;
         if (postCode === 409 && postBody && attempt === 0) {
           usageDirty = usageDirty || usageWasDirty;
-          const conflictEnv = JSON.parse(postBody);
-          if (conflictEnv && conflictEnv.revision != null) {
-            lastSyncedRevision = conflictEnv.revision;
-          }
-          const sConflict = mergeRemoteEnvelope(conflictEnv, { fromServer: true });
-          s1.pNew += sConflict.pNew;
-          s1.pUpd += sConflict.pUpd;
-          s1.eNew += sConflict.eNew;
-          s1.eUpd += sConflict.eUpd;
-          s1.eDel += sConflict.eDel;
-          s1.conflicts += sConflict.conflicts;
-          s1.protectedCount += (sConflict.protectedCount || 0);
-          s1.orphansMigrated += (sConflict.orphansMigrated || 0);
-          persistSyncMerge();
+          if (!await applyResponse(JSON.parse(postBody))) return;
           continue;
         }
         if (postCode >= 200 && postCode < 300) {
           pushedFlag = true;
-          if (postBody) {
-            const postEnvelope = JSON.parse(postBody);
-            if (postEnvelope && postEnvelope.revision != null) {
-              lastSyncedRevision = postEnvelope.revision;
-            }
-            const s2 = mergeRemoteEnvelope(postEnvelope, { fromServer: true });
-            s1.pNew += s2.pNew;
-            s1.pUpd += s2.pUpd;
-            s1.eNew += s2.eNew;
-            s1.eUpd += s2.eUpd;
-            s1.eDel += s2.eDel;
-            s1.conflicts += s2.conflicts;
-            s1.protectedCount += (s2.protectedCount || 0);
-            s1.orphansMigrated += (s2.orphansMigrated || 0);
-            persistSyncMerge();
-          }
+          if (postBody && !await applyResponse(JSON.parse(postBody))) return;
           if (localMutationSeq === seqBeforePost) {
             lastSyncedMutationSeq = seqBeforePost;
-            pendingAllowMassDelete = false;
+            authorizeDeletion(null);
           }
           break;
         } else {
@@ -667,6 +659,10 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     updateTopbarSyncIndicator('ok');
     if (!silent) showBanner(summary.replace('\n', ' · '));
     render();
+    if (editingEntryId && byId('editorModal').classList.contains('open')) {
+      const current = store.entries.find(e => e.id === editingEntryId);
+      if (current) renderVersionHistory(current);
+    }
     if (mainSegment === 'settings') renderSettingsView();
   } catch (e) {
     if (!targetUnchanged()) return;
@@ -675,7 +671,7 @@ async function triggerCloudSync(silent = false, actionMode = 'smart') {
     document.getElementById('syncStatusText').textContent = lastSyncReportText;
     document.getElementById('syncBadgeText').textContent = '同步失败';
     updateTopbarSyncIndicator('err');
-    if (!silent) showToast('同步数据解析异常：' + e.message);
+    if (!silent && !writeFailed) showToast(lastSyncReportText);
   } finally {
     isSyncInFlight = false;
     if (pendingFollowUpSync) {

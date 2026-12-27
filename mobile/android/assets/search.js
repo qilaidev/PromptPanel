@@ -11,13 +11,13 @@ function parseEntryQuery(raw) {
 
 function matchesEntryQuery(item, query) {
   if (!query.tag && !query.terms.length) return true;
-  const tags = (item.tags || []).map(t => String(t).toLowerCase());
-  if (query.tag && !tags.some(t => t.includes(query.tag))) return false;
+  const tags = item.tags || [];
+  if (query.tag && !tags.some(t => String(t).toLowerCase().includes(query.tag))) return false;
   const title = (item.title || '').toLowerCase();
   // Avoid copying a long body when the title and tags already cover every word.
   let body;
   for (const term of query.terms) {
-    if (title.includes(term) || tags.some(t => t.includes(term))) continue;
+    if (title.includes(term) || tags.some(t => String(t).toLowerCase().includes(term))) continue;
     if (body === undefined) body = (item.content || '').toLowerCase();
     if (!body.includes(term)) return false;
   }
@@ -30,6 +30,10 @@ function excerpt(text, start, limit = 240) {
   let end = start + limit;
   if (end < text.length && text.codePointAt(end - 1) > 0xffff) end--;
   return (start > 0 ? '…' : '') + text.slice(start, end);
+}
+
+function autoEntryTitle(content) {
+  return excerpt(content.trimStart(), 0, 28).split(/\r?\n/, 1)[0].trimEnd();
 }
 
 // Lowercasing can expand a letter (e.g. İ). Map back to original offsets
@@ -80,7 +84,7 @@ function entrySnippet(content, title, query) {
 }
 
 // Prefer a second word in the body over repeating a hit in the title.
-function entryPresentation(item, query) {
+function entryPresentation(item, query, compact = false) {
   const title = item.title || String(item.content || '').split('\n', 1)[0];
   const heading = query.terms.length ? title.toLowerCase() : '';
   const titleHit = query.terms.find(term => heading.includes(term));
@@ -94,7 +98,7 @@ function entryPresentation(item, query) {
     else detailHit = detailHit || term;
     if (tagHit && detailHit) break;
   }
-  const preview = entrySnippet(item.content, title, detailHit);
+  const preview = compact && !detailHit && !tagHit ? '' : entrySnippet(item.content, title, detailHit);
   const tag = tagHit && findTag(tagHit);
   return {
     title,

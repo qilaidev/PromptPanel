@@ -77,6 +77,10 @@
   </header>
 
   <section id="librarySegment">
+    <div class="draft-actions">
+      <button id="restoreJotBtn" class="text-btn" onclick="restoreNextJot()" hidden></button>
+      <button id="restoreEditorBtn" class="text-btn" onclick="restoreNextEditor()" hidden></button>
+    </div>
     <div id="librarySearch" class="search-box" role="search" hidden>
       <button class="icon-btn" onclick="closeLibrarySearch()" aria-label="退出搜索"><svg><use href="#back"/></svg></button>
       <input id="searchInput" type="search" enterkeyhint="search" placeholder="搜索标题、正文或 #标签" aria-label="搜索词条" oninput="onSearchInput(event)" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229)this.blur()">
@@ -92,7 +96,7 @@
         </div>
         <button class="icon-btn jot-tag" aria-label="添加标签" onclick="insertJotTag()"><svg><use href="#hash"/></svg></button>
         <button class="icon-btn" aria-label="从剪贴板新建" onclick="openClipboardMenuSheet()"><svg><use href="#clip"/></svg></button>
-        <button class="send-btn" id="submitJot" onclick="submitMobileQuickJot(jotKind)" aria-label="添加待办"><svg><use href="#arrow"/></svg></button>
+        <button class="send-btn" id="submitJot" onclick="submitMobileQuickJot(jotKind)">存为待办</button>
       </div>
     </div>
     <div class="list-bar" id="listBar">
@@ -281,6 +285,7 @@
       <details id="versionBox">
         <summary>版本历史 <span id="versionCountLabel"></span></summary>
         <div id="versionList"></div>
+        <button class="text-btn" id="moreVersions" onclick="showMoreVersions()" hidden>查看更多版本</button>
       </details>
     </div>
     <div id="dirtySaveBar">
@@ -420,10 +425,12 @@
 
 <div id="bannerStrip" role="status">
   <span id="bannerText"></span>
+  <button id="bannerAction" hidden onclick="performBannerAction()"></button>
   <button id="bannerUndoBtn" onclick="undoLastDeletedEntry()">撤销</button>
   <button id="bannerInstallBtn" onclick="triggerInstallReadyUpdate()">安装</button>
   <button class="icon-btn" onclick="dismissBanner()" aria-label="关闭提示"><svg><use href="#cross"/></svg></button>
 </div>
+<button id="saveIndicator" aria-live="polite" onclick="retryStoreWrite()" hidden></button>
 <div id="toastEl" role="status"></div>
 
 <script src="store.js"></script>

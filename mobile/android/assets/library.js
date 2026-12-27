@@ -37,8 +37,11 @@ const TYPE_META = {
   }
 };
 
+const usageThresholds = [1, 4, 10, 25, 60, 150];
 function usageTier(useCount) {
-  return [1, 4, 10, 25, 60, 150].filter(threshold => useCount >= threshold).length;
+  let index = 0;
+  while (index < usageThresholds.length && useCount >= usageThresholds[index]) index++;
+  return index;
 }
 
 function formatShortDay(iso) {
@@ -197,6 +200,7 @@ function updateSearchLayout() {
   byId('openSearch').setAttribute('aria-expanded', String(searching));
   byId('mobileQuickJotWrap').hidden = currentTab !== 1 || searching;
   document.documentElement.classList.toggle('searching', searching);
+  updateInputLayout();
 }
 
 function openLibrarySearch() {
@@ -251,24 +255,17 @@ function switchTab(idx) {
 }
 
 const JOT_DRAFT_KEY = 'promptpanel_jot_draft_v1';
+const jotDrafts = draftSlot(JOT_DRAFT_KEY, draft => draft && typeof draft.text === 'string');
 function saveJotDraft() {
   clearTimeout(window.__jotDraftTimer);
   const text = byId('mobileQuickJotInput').value;
-  try {
-    if (text) localStorage.setItem(JOT_DRAFT_KEY, JSON.stringify({ text, kind: jotKind }));
-    else localStorage.removeItem(JOT_DRAFT_KEY);
-  } catch (_) {
-    if (text) showToast('暂时无法保留速记草稿，请及时保存');
-  }
+  jotDrafts.save(text ? { text, kind: jotKind } : null);
 }
 
-function restoreJotDraft() {
-  try {
-    const draft = JSON.parse(localStorage.getItem(JOT_DRAFT_KEY) || 'null');
-    if (!draft || typeof draft.text !== 'string' || !draft.text) return;
-    byId('mobileQuickJotInput').value = draft.text;
-    setJotKind(draft.kind === 'note' ? 'note' : 'todo', false);
-  } catch (_) {}
+function restoreJotDraft(draft = jotDrafts.load()) {
+  if (!draft || typeof draft.text !== 'string' || !draft.text) return;
+  byId('mobileQuickJotInput').value = draft.text;
+  setJotKind(draft.kind === 'note' ? 'note' : 'todo', false);
 }
 
 function onJotInput() {
@@ -283,7 +280,7 @@ function setJotKind(kind, focus = true) {
   byId('mobileQuickJotInput').placeholder = kind === 'todo' ? '写待办…' : '写便签…';
   byId('jotTodo').setAttribute('aria-pressed', String(kind === 'todo'));
   byId('jotNote').setAttribute('aria-pressed', String(kind === 'note'));
-  byId('submitJot').setAttribute('aria-label', '添加' + TYPE_META[kind].name);
+  byId('submitJot').textContent = '存为' + TYPE_META[kind].name;
   if (focus) {
     byId('mobileQuickJotInput').focus();
     saveJotDraft();
@@ -327,10 +324,13 @@ function handleJotKey(event) {
 
 function extractQuickTagsAndContent(rawText) {
   const tags = [];
+  const seen = new Set();
   const content = String(rawText).replace(/(^|[ \t]+|[\r\n])[#＃]([^\s#＃]+)/g, (match, before, value) => {
-    const tag = value.replace(/[,，、;；]+$/g, '').slice(0, 10);
+    const tag = value.replace(/[,，、;；]+$/g, '');
     if (!tag) return match;
-    if (!tags.includes(tag)) tags.push(tag);
+    const key = tag.toLowerCase();
+    if (!seen.has(key)) tags.push(tag);
+    seen.add(key);
     return before;
   }).replace(/[ \t]+$/gm, '').trim();
   return { content: content || String(rawText).trim(), tags };
@@ -346,10 +346,10 @@ function submitMobileQuickJot(type) {
   }
   const wasFocused = document.activeElement === inputEl;
   const parsed = extractQuickTagsAndContent(raw);
-  const title = parsed.content.split('\n')[0].slice(0, 28) || (type === 'todo' ? '待办事项' : '随手速记');
+  const title = autoEntryTitle(parsed.content) || (type === 'todo' ? '待办事项' : '随手速记');
   const created = createLocalEntry({
     projectId: BUILTIN_INBOX_ID, title, content: parsed.content, type: type || 'todo', tags: parsed.tags
-  }, '快速速记');
+  }, '快速速记', 'mob-', { slot: jotDrafts, draft: { text: inputEl.value, kind: type } });
   if (!created) {
     saveJotDraft();
     return;
@@ -369,18 +369,25 @@ function submitMobileQuickJot(type) {
   syncModalOpenBridge();
   triggerHaptic(10);
   revealCreatedEntry(created.id);
-  showToast((type === 'todo' ? '已添加待办：' : '已记便签：') + title);
+  afterStoreCommit(() => showToast((type === 'todo' ? '已添加待办：' : '已记便签：') + title));
 }
 
 function revealCreatedEntry(newId) {
   lastCreatedEntryId = newId;
-  render(newId);
+  const visible = render(newId);
   clearTimeout(window.__justCreatedTimer);
   window.__justCreatedTimer = setTimeout(() => {
     lastCreatedEntryId = null;
     const rowEl = document.querySelector(`.entry-swipe-wrap[data-entry-id="${newId}"] .entry-row`);
     if (rowEl) rowEl.classList.remove('just-created-row');
   }, 1100);
+  return visible;
+}
+
+function showCreatedEntry(entry, visible) {
+  const message = '已创建到「' + projectNameById(entry.projectId) + '」';
+  if (visible) showToast(message);
+  else showBanner(message, false, false, 'view', entry.id);
 }
 
 function selectGroup(id) {
@@ -495,22 +502,39 @@ function toggleShowArchived() {
   render();
 }
 
-function compareEntriesByRecencyThenTitle(a, b) {
-  const aTouchMs = parseIsoEpochMs(a.lastUsedAt || a.updatedAt);
-  const bTouchMs = parseIsoEpochMs(b.lastUsedAt || b.updatedAt);
-  if (aTouchMs !== bTouchMs) return bTouchMs - aTouchMs;
-  return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
+const orderTimes = new WeakMap();
+const titleOrder = new Intl.Collator('zh-CN');
+function orderTime(item) {
+  const iso = item.lastUsedAt || item.updatedAt;
+  let cached = orderTimes.get(item);
+  if (!cached || cached.iso !== iso) {
+    cached = { iso, ms: parseIsoEpochMs(iso) };
+    orderTimes.set(item, cached);
+  }
+  return cached.ms;
 }
 
-function renderScopeHeaderSelect() {
-  const projects = activeProjectsList().filter(p => !(p.isArchived || p.is_archived));
+function compareEntriesByRecencyThenTitle(a, b) {
+  const aTouchMs = orderTime(a);
+  const bTouchMs = orderTime(b);
+  if (aTouchMs !== bTouchMs) return bTouchMs - aTouchMs;
+  return titleOrder.compare(a.title || '', b.title || '');
+}
+
+let scopeMarkup = null;
+function renderScopeHeaderSelect(allProjects) {
+  const projects = allProjects.filter(p => !(p.isArchived || p.is_archived));
   if (!projects.some(p => p.id === currentScopeProjectId)) {
     currentScopeProjectId = projects.length > 0 ? projects[0].id : BUILTIN_INBOX_ID;
   }
   const sel = document.getElementById('scopeBindSelect');
-  sel.innerHTML = projects.map(p =>
+  const markup = projects.map(p =>
     `<option value="${escapeHtml(p.id)}" ${p.id === currentScopeProjectId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
   ).join('');
+  if (markup !== scopeMarkup) {
+    sel.innerHTML = markup;
+    scopeMarkup = markup;
+  }
 }
 
 const COPY_ICON_DEFAULT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -521,8 +545,7 @@ function entryMeta(item, projectName) {
     ? `<span class="extra-tag">  #${escapeHtml(tag)}</span>`
     : '#' + escapeHtml(tag)).join('');
   const type = TYPE_META[libraryKind(item)];
-  const date = formatRelativeTime(item.lastUsedAt || item.createdAt);
-  const usage = currentTab === 1 ? date : (item.useCount ? item.useCount + ' 次' : '未使用');
+  const usage = currentTab === 1 ? formatRelativeTime(item.lastUsedAt || item.createdAt) : (item.useCount ? item.useCount + ' 次' : '未使用');
   const context = currentTab === 0 ? projectName : currentTab === 1 ? '' : type.name;
   return `<span class="meta-fixed">${escapeHtml(usage)}</span>` +
     (context ? `<span class="meta-context">${escapeHtml(context)}</span>` : '') +
@@ -534,13 +557,15 @@ function buildEntryRowHtml(item, projectNameMap) {
   const done = !!item.isCompleted;
   const copied = lastCopiedEntryId === item.id;
   const type = TYPE_META[libraryKind(item)];
-  const display = entryPresentation(item, currentQuery);
+  const density = document.documentElement.dataset.density;
+  const display = entryPresentation(item, currentQuery, density === 'compact');
   const title = excerpt(display.title, 0, 120);
   const group = projectNameMap.get(item.projectId);
   const context = !currentQuery.terms.length && !currentQuery.tag && currentTab === 0 && item.projectId !== BUILTIN_INBOX_ID ? group : '';
   const summary = (display.tag ? `<span class="snippet-tag">${display.tag}</span>` :
     context && display.preview ? `<span class="snippet-group">${escapeHtml(context)}</span>` : '') +
     (display.preview ? `<span class="entry-preview">${display.preview}</span>` : '');
+  const showMeta = density === 'detailed' || (density === 'standard' && !summary);
   const leading = item.type === 'todo' || done
     ? `<button class="todo-check-btn ${done ? 'done' : ''}" data-action="toggle-todo" data-entry-id="${id}"
         aria-pressed="${done}" aria-label="${done ? '恢复未完成' : '标记完成'} ${escapeHtml(title)}">
@@ -557,7 +582,7 @@ function buildEntryRowHtml(item, projectNameMap) {
             ${item.isPinned ? `<span class="row-pin" aria-label="已置顶">${icon('pin')}</span>` : ''}
           </span>
           ${summary ? `<span class="entry-summary${display.match ? ' match' : ''}${done ? ' done' : ''}">${summary}</span>` : ''}
-          <span class="entry-meta">${entryMeta(item, group)}</span>
+          ${showMeta ? `<span class="entry-meta">${entryMeta(item, group)}</span>` : ''}
         </button>
         <button class="row-copy-btn ${copied ? 'copied' : ''}" data-action="copy-entry" data-entry-id="${id}" aria-label="复制 ${escapeHtml(title)}">
           ${copied ? COPY_ICON_COPIED_SVG : COPY_ICON_DEFAULT_SVG}
@@ -623,18 +648,129 @@ function renderListBar(items) {
   updateSearchLayout();
 }
 
-function render(revealId = null) {
-  if (window.__incrementalRenderRaf) {
-    cancelAnimationFrame(window.__incrementalRenderRaf);
-    window.__incrementalRenderRaf = 0;
+// Large lists keep a few blocks mounted. A visited block retains its measured
+// height when recycled, so short notes, long matches and section headers can mix.
+const ROWS_PER_BLOCK = 12;
+let listWindow = null;
+let listFrame = 0;
+
+function listPosition(list) {
+  const position = { top: list.scrollTop };
+  if (!listWindow || !position.top || !list.clientHeight) return position;
+  const top = list.getBoundingClientRect().top;
+  for (const row of list.querySelectorAll('.entry-swipe-wrap')) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom <= top) continue;
+    if (rect.top < top + list.clientHeight) {
+      position.id = row.dataset.entryId;
+      position.offset = rect.top - top;
+    }
+    break;
   }
-  renderScopeHeaderSelect();
+  return position;
+}
+
+function queueListUpdate() {
+  if (!listWindow || listFrame) return;
+  listFrame = requestAnimationFrame(() => {
+    listFrame = 0;
+    if (listWindow) listWindow();
+  });
+}
+
+function mountEntryList(list, length, renderItem, position, target) {
+  const rows = (first, end) => {
+    let html = '';
+    for (let i = first; i < end; i++) html += renderItem(i);
+    return html;
+  };
+  if (length <= ROWS_PER_BLOCK * 3) {
+    list.innerHTML = rows(0, length);
+  } else {
+    const size = ROWS_PER_BLOCK;
+    const height = { compact: 50, detailed: 110 }[document.documentElement.dataset.density] || 71;
+    const center = Math.floor((target >= 0 ? target : position.top / height) / size);
+    const mounted = new Set();
+    let html = '';
+    for (let i = 0; i * size < length; i++) {
+      const end = Math.min(length, (i + 1) * size);
+      if (Math.abs(i - center) <= 1) {
+        mounted.add(i);
+        html += '<div>' + rows(i * size, end) + '</div>';
+      } else {
+        html += '<div style="height:' + ((end - i * size) * height) + 'px"></div>';
+      }
+    }
+    list.innerHTML = html;
+    const blocks = list.children;
+    const blockAt = y => {
+      let low = 0, high = blocks.length;
+      while (high - low > 1) {
+        const mid = (low + high) >> 1;
+        if (blocks[mid].offsetTop <= y) low = mid;
+        else high = mid;
+      }
+      return low;
+    };
+    listWindow = () => {
+      if (!list.clientHeight) return;
+      const top = list.scrollTop;
+      const anchor = blockAt(top);
+      const first = Math.max(0, anchor - 1);
+      const last = Math.min(blocks.length - 1, blockAt(top + list.clientHeight) + 1);
+      const recycle = [];
+      for (const i of mounted) {
+        if (i >= first && i <= last) continue;
+        const block = blocks[i];
+        if (block.contains(document.activeElement) || (swipeState && block.contains(swipeState.wrap))) continue;
+        recycle.push([i, block.getBoundingClientRect().height]);
+      }
+      const offset = blocks[anchor].offsetTop;
+      for (const [i, measured] of recycle) {
+        blocks[i].style.height = measured + 'px';
+        blocks[i].textContent = '';
+        mounted.delete(i);
+      }
+      let changed = false;
+      for (let i = first; i <= last; i++) {
+        if (mounted.has(i)) continue;
+        blocks[i].style.height = '';
+        blocks[i].innerHTML = rows(i * size, Math.min(length, (i + 1) * size));
+        mounted.add(i);
+        changed = true;
+      }
+      if (changed) {
+        const delta = blocks[anchor].offsetTop - offset;
+        if (delta) list.scrollTop = top + delta;
+        // A large jump into a block of shorter rows may expose the next block.
+        queueListUpdate();
+      }
+    };
+    queueListUpdate();
+  }
+  list.scrollTop = position.top;
+  if (target < 0) return;
+  for (const row of list.querySelectorAll('.entry-swipe-wrap')) {
+    if (row.dataset.entryId !== position.id) continue;
+    const dy = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    list.scrollTop += dy - (position.offset == null ? (list.clientHeight - row.offsetHeight) / 2 : position.offset);
+    break;
+  }
+}
+
+function render(revealId = null) {
+  const listEl = byId('entryList');
+  const previousPosition = listPosition(listEl);
+  listWindow = null;
   const projects = activeProjectsList();
+  renderScopeHeaderSelect(projects);
   const projectNameMap = new Map(projects.map(p => [p.id, p.name]));
   const archived = new Set(projects.filter(p => p.isArchived).map(p => p.id));
   const counts = new Map();
   const entries = activeEntriesList();
-  for (const e of entries) counts.set(e.projectId, (counts.get(e.projectId) || 0) + 1);
+  if (currentTab >= 2) {
+    for (const e of entries) counts.set(e.projectId, (counts.get(e.projectId) || 0) + 1);
+  }
   renderGroupPicker(projects, counts);
   let scopedEntries = entries.filter(e => {
     if (currentTab >= 2) return e.projectId === selectedGroupId;
@@ -650,7 +786,8 @@ function render(revealId = null) {
   currentQuery = parseEntryQuery(queryRaw);
   if (queryRaw) scopedEntries = scopedEntries.filter(e => matchesEntryQuery(e, currentQuery));
   filterSource = scopedEntries;
-  const items = scopedEntries.filter(e => matchesFilters(e, entryKindFilter, entryTagFilter));
+  const items = entryKindFilter || entryTagFilter
+    ? scopedEntries.filter(e => matchesFilters(e, entryKindFilter, entryTagFilter)) : scopedEntries;
 
   // Sort using macOS 4 Sort Modes (uses / by_level / recent / alpha) with unfinished-first priority
   items.sort((a, b) => {
@@ -678,7 +815,7 @@ function render(revealId = null) {
       return compareEntriesByRecencyThenTitle(a, b);
     }
     if (sortMode === 'alpha') {
-      const cmp = String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
+      const cmp = titleOrder.compare(a.title || '', b.title || '');
       if (cmp !== 0) return cmp;
       return compareEntriesByRecencyThenTitle(a, b);
     }
@@ -688,16 +825,15 @@ function render(revealId = null) {
   renderListBar(items);
   syncModalOpenBridge();
 
-  const listEl = document.getElementById('entryList');
   const renderContextKey = JSON.stringify([currentTab, selectedGroupId, entryKindFilter, entryTagFilter, queryRaw, sortMode]);
   const sameList = renderContextKey === lastRenderContextKey;
   // Remember browsing positions only in memory. Search terms never enter the history.
   if (!sameList && rememberingList) {
     listPositions.delete(lastRenderContextKey);
-    listPositions.set(lastRenderContextKey, listEl.scrollTop);
+    listPositions.set(lastRenderContextKey, previousPosition);
     if (listPositions.size > 24) listPositions.delete(listPositions.keys().next().value);
   }
-  const savedScrollTop = sameList ? listEl.scrollTop : (listPositions.get(renderContextKey) || 0);
+  const position = sameList ? previousPosition : (listPositions.get(renderContextKey) || { top: 0 });
   rememberingList = !queryRaw;
   lastRenderContextKey = renderContextKey;
 
@@ -728,45 +864,13 @@ function render(revealId = null) {
       ${icon('down')}已完成 ${items.length - i}</button>` + (expanded ? buildEntryRowHtml(items[i], projectNameMap) : '');
   };
 
-  const minSyncCount = savedScrollTop > 0
-    ? Math.min(totalLen, Math.max(80, Math.ceil(savedScrollTop / 50) + 35))
-    : Math.min(totalLen, 80);
-
-  let html = '';
-  for (let i = 0; i < minSyncCount; i++) {
-    html += renderItem(i);
-  }
-  listEl.innerHTML = html;
-  listEl.scrollTop = savedScrollTop;
-
-  // The sort order, pinned items and incremental rendering can all put a new row below the fold.
-  const revealIndex = revealId ? items.findIndex(item => item.id === revealId) : -1;
-  const revealInBatch = (from, end) => {
-    if (revealIndex < from || revealIndex >= end) return;
-    const row = listEl.querySelector('.just-created-row');
-    if (row) row.scrollIntoView({ block: 'center' });
-  };
-  revealInBatch(0, minSyncCount);
-
-  if (minSyncCount < totalLen) {
-    let cursor = minSyncCount;
-    const stepBatch = () => {
-      const end = Math.min(totalLen, cursor + 100);
-      let chunkHtml = '';
-      for (let i = cursor; i < end; i++) {
-        chunkHtml += renderItem(i);
-      }
-      listEl.insertAdjacentHTML('beforeend', chunkHtml);
-      revealInBatch(cursor, end);
-      cursor = end;
-      if (cursor < totalLen) {
-        window.__incrementalRenderRaf = requestAnimationFrame(stepBatch);
-      } else {
-        window.__incrementalRenderRaf = 0;
-      }
-    };
-    window.__incrementalRenderRaf = requestAnimationFrame(stepBatch);
-  }
+  const visibleCount = !expanded && completedStart >= 0 ? completedStart : items.length;
+  const locate = id => id ? items.findIndex((item, i) => i < visibleCount && item.id === id) : -1;
+  const revealIndex = locate(revealId);
+  const reveal = revealIndex >= 0;
+  mountEntryList(listEl, totalLen, renderItem, reveal ? { id: revealId, top: 0 } : position,
+    reveal ? revealIndex : locate(position.id));
+  return reveal;
 }
 
 let swipeState = null;
@@ -901,18 +1005,20 @@ function onRowTouchEnd(ev, wrapEl) {
   if (st.bg) st.bg.className = 'swipe-bg';
 }
 
+let beforeLastSwipe = null;
 function softDeleteEntryWithUndo(entryId) {
   const item = (store.entries || []).find(e => e.id === entryId);
   if (!item) return;
   const now = nextUpdatedAt(item);
   item.deletedAt = now;
   item.updatedAt = now;
-  pendingAllowMassDelete = true; // explicit user action: the mass-delete breaker must not revert it
+  beforeLastSwipe = pendingDeleteAt;
+  authorizeDeletion(now);
   lastDeletedEntryId = item.id;
   triggerHaptic(12);
   persistStore(true);
   render();
-  showBanner('已删除：' + item.title, true);
+  showBanner('已移出列表 · ' + item.title, true);
 }
 
 function undoLastDeletedEntry() {
@@ -921,11 +1027,12 @@ function undoLastDeletedEntry() {
   lastDeletedEntryId = null;
   dismissBanner();
   if (!item) return;
+  if (item.deletedAt === pendingDeleteAt) authorizeDeletion(beforeLastSwipe);
   item.deletedAt = null;
   item.updatedAt = nextUpdatedAt(item);
   persistStore(true);
   render();
-  showToast('已撤销删除：' + item.title);
+  afterStoreCommit(() => showToast('已撤销删除：' + item.title));
 }
 
 function patchEntryRowInPlace(entryId) {
@@ -967,7 +1074,8 @@ function toggleTodoDone(entryId) {
   triggerHaptic(10);
   persistStore(true);
   render();
-  showToast(item.isCompleted ? '已标记完成' : '已恢复未完成');
+  const done = item.isCompleted;
+  afterStoreCommit(() => { if (item.isCompleted === done) showToast(done ? '已标记完成' : '已恢复未完成'); });
 }
 
 function writeSystemClipboard(label, text, onSuccess, onFailure = () => showToast('复制失败，请检查剪贴板权限或内容长度')) {
@@ -1007,7 +1115,7 @@ function confirmEntryCopy(entryId, title) {
   lastCopiedEntryId = entryId;
   if (previous && previous !== entryId) patchEntryRowInPlace(previous);
   triggerHaptic(10);
-  persistStore(true, false, true);
+  persistStore(true, false, { usageOnly: true });
   const modalCopyBtn = document.getElementById('modalCopyBtn');
   if (modalCopyBtn && editingEntryId === entryId) {
     modalCopyBtn.textContent = '已复制';

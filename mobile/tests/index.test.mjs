@@ -22,7 +22,7 @@ class FakeElement {
     };
   }
   addEventListener() {} setAttribute() {} getAttribute() { return null; } focus() {} click() {} remove() {}
-  querySelector() { return null; } querySelectorAll() { return []; } insertAdjacentHTML() {}
+  querySelector() { return null; } querySelectorAll() { return []; } insertAdjacentHTML(where, html) { assert.equal(where,'beforeend'); this.innerHTML += html; }
 }
 
 function boot({ bridge = {}, saved, storage = {}, confirm = () => true, http } = {}) {
@@ -1112,4 +1112,815 @@ test('untitled imports keep their long original line out of button labels', () =
   assert.ok(app.byId('entryList').innerHTML.length < 2500);
   assert.match(app.byId('entryList').innerHTML, /<mark>末尾<\/mark>/);
   assert.equal(find(app, 'a').content, content);
+});
+
+test('new long tags keep distinct suffixes, emoji and complete search terms in both editors', () => {
+  const app = boot({ saved: library([]) });
+  const tags = ['PromptPanelAndroid', 'PromptPanelDesktop', '123456789🌱成长'];
+  app.byId('mobileQuickJotInput').value = '跟进 #PromptPanelAndroid ＃PromptPanelDesktop #123456789🌱成长 #promptpanelandroid';
+  app.run("submitMobileQuickJot('note')");
+  const created = app.calls.saved.at(-1).entries[0];
+  assert.deepEqual(created.tags, tags);
+  assert.equal(created.content, '跟进');
+  assert.equal(app.run("matchesEntryQuery(store.entries[0], parseEntryQuery('跟进 ＃PromptPanelAndroid'))"), true);
+  edit(app, null, {fieldContent: '新内容', fieldProject: project.id, fieldTags: '＃PromptPanelAndroid，#PromptPanelDesktop 123456789🌱成长'});
+  app.run('saveCurrentEntry()');
+  assert.deepEqual(app.calls.saved.at(-1).entries[0].tags, tags);
+  assert.equal(app.run("extractQuickTagsAndContent('## 标题 a#b').content"), '## 标题 a#b');
+});
+
+test('a title-only edit does not roll back the remote body and vice versa', () => {
+  for (const titleOnly of [true, false]) {
+    const app = boot({saved: library([entry('a')]), confirm: () => assert.fail('disjoint edits do not conflict')});
+    edit(app, 'a', titleOnly ? {fieldTitle: '手机标题'} : {fieldContent: '手机正文'});
+    const remote = entry('a', {updatedAt:T1, ...(titleOnly ? {content:'  电脑正文\r\n  '} : {title:'电脑标题'})});
+    app.run(`mergeRemoteEnvelope(${JSON.stringify(library([remote]))}, {fromServer:true}); saveCurrentEntry()`);
+    const saved = find(app, 'a');
+    assert.equal(saved.title, titleOnly ? '手机标题' : '电脑标题');
+    assert.equal(saved.content, titleOnly ? remote.content : '手机正文');
+    assert.equal(app.run('versionsForEntry("a")[0].content'), saved.content);
+    assert.equal(app.run('versionsForEntry("a")[0].title'), saved.title);
+  }
+});
+
+test('same-field conflict can be cancelled without overwriting the remote or losing the local draft', () => {
+  let prompt = '';
+  const app = boot({saved: library([entry('a')]), confirm: message => { prompt = message; return false; }});
+  edit(app, 'a', {fieldContent: '手机未提交'});
+  app.run("store.entries[0].content='电脑已改'; saveCurrentEntry()");
+  assert.match(prompt, /正文/);
+  assert.equal(find(app, 'a').content, '电脑已改');
+  assert.equal(app.byId('fieldContent').value, '手机未提交');
+  assert.equal(app.run('isEditorDirty()'), true);
+  assert.equal(app.run('store.versions.length'), 0);
+  assert.equal(JSON.parse(app.local.get('promptpanel_editor_draft_v1')).fields.content, '手机未提交');
+});
+
+test('a remote edit identical to the local change needs no confirmation or duplicate version', () => {
+  const app = boot({ saved: library([entry('a')]), confirm: () => assert.fail('same result') });
+  edit(app, 'a', {fieldTitle: '一致'});
+  app.run("store.entries[0].title='一致'; store.entries[0].content='别处更新'; saveCurrentEntry()");
+  assert.equal(find(app, 'a').content, '别处更新');
+  assert.equal(app.run('store.versions.length'), 0);
+});
+
+// A native write is queued on the WebView thread and acknowledged later by the SQLite writer.
+// Completing the last request also covers any intermediate snapshots the writer coalesced.
+function queuedApp(saved = library([]), options = {}) {
+  const writes = [];
+  const app = boot({ saved, ...options, bridge: {
+    saveStoreWithAck: (raw, id) => { writes.push({ value: JSON.parse(raw), id }); return true; },
+    saveStore: () => { throw new Error('must use receipts when available'); },
+    ...options.bridge
+  }});
+  const finish = (ok = true, i = writes.length - 1) => {
+    assert.ok(writes[i], 'a native write is expected');
+    app.run(`window.__onStoreWrite(${JSON.stringify(writes[i].id)}, ${ok})`);
+  };
+  const restart = (disk = saved) => boot({ saved: disk, storage: Object.fromEntries(app.local) });
+  return { ...app, writes, finish, restart };
+}
+
+const EDIT_KEY = 'promptpanel_editor_draft_v1';
+const JOT_KEY = 'promptpanel_jot_draft_v1';
+
+function protectedDraftBridge() {
+  const records = new Map();
+  return {
+    loadDraft: key => records.get(key) || '',
+    saveDraft(key, value, expected) {
+      if ((records.get(key) || '') !== expected) return false;
+      records.set(key, value);
+      return true;
+    }
+  };
+}
+
+function largeQueuedApp(options = {}) {
+  // Put a surrogate pair exactly across the first transfer boundary.
+  const size = 128 * 1024;
+  const marker = 'a'.repeat(size - '{"marker":"'.length - 1) + '🌱' + '汉'.repeat(size * 2);
+  const bridge = protectedDraftBridge();
+  const chunks = [];
+  const app = queuedApp({marker, ...library([])}, {http:()=>[503,{}],bridge:{
+    ...bridge,
+    saveStorePart(text, id, offset, total) {
+      chunks.push({text, id, offset, total});
+      return !(offset && options.rejectPart);
+    },
+    ...options.bridge
+  }});
+  app.byId('mobileQuickJotInput').value = '分段保存';
+  app.run("submitMobileQuickJot('note');flushPendingStoreSave()");
+  return {app, marker, chunks, bridge};
+}
+
+test('a large transfer yields, keeps emoji intact and drains all remaining parts on background', () => {
+  const {app, marker, chunks, bridge} = largeQueuedApp();
+  assert.equal(chunks.length, 1);
+  assert.equal(chunks[0].text.length, 128 * 1024 - 1);
+  assert.equal(app.run('committedWrite'), 0);
+  assert.match(bridge.loadDraft(JOT_KEY), /分段保存/);
+  app.run('saveLocalWork()');
+  assert.equal(app.run('storeTransfer'), null);
+  let raw = '';
+  for (const {text, offset, id} of chunks) {
+    assert.equal(offset, raw.length);
+    assert.equal(id, chunks[0].id);
+    assert.equal(Buffer.from(text, 'utf8').toString('utf8'), text);
+    raw += text;
+  }
+  assert.equal(raw.length, chunks[0].total);
+  assert.equal(JSON.parse(raw).marker, marker);
+  assert.match(bridge.loadDraft(JOT_KEY), /分段保存/);
+  app.run('__onStoreWrite(writeSession+sentWrite,true)');
+  assert.equal(bridge.loadDraft(JOT_KEY), '{}');
+});
+
+test('an interrupted large transfer stops sync and retries from offset zero with the same row ID', async () => {
+  const options = {rejectPart:true};
+  const {app,chunks,bridge} = largeQueuedApp(options);
+  Object.assign(app.prefs,{endpoint:'https://mine.example',token:crypto.randomUUID()});
+  const id = app.run('store.entries[0].id');
+  const wait = app.run('triggerCloudSync()');
+  app.run('continueStoreTransfer(storeTransfer)');
+  await wait;
+  assert.equal(app.calls.http.length,0);
+  assert.equal(app.run('writeFailed && hasPendingStoreFlush && !storeTransfer'),true);
+  assert.match(bridge.loadDraft(JOT_KEY), /分段保存/);
+  options.rejectPart=false;
+  app.run('retryStoreWrite();saveLocalWork()');
+  const raw = chunks.filter(part=>part.id!==chunks[0].id).map(part=>part.text).join('');
+  assert.deepEqual(JSON.parse(raw).entries.map(e=>e.id),[id]);
+  app.run('__onStoreWrite(writeSession+sentWrite,true)');
+  assert.equal(bridge.loadDraft(JOT_KEY),'{}');
+});
+
+test('a rejected replacement leaves the previous transfer live and accepted replacement cancels old timers', () => {
+  let accept=false;
+  const {app, chunks} = largeQueuedApp({bridge:{saveStoreWithAck:()=>accept}});
+  app.run('window.oldTransfer=storeTransfer');
+  assert.equal(app.run('persistStore(true,true,{reversible:true})'),false);
+  assert.equal(app.run('storeTransfer===oldTransfer && sentWrite===1'),true);
+  accept=true;
+  app.run('persistStore(true,true,{reversible:true});continueStoreTransfer(oldTransfer)');
+  assert.equal(app.run('!storeTransfer && sentWrite===2'),true);
+  assert.equal(chunks.length,1);
+  app.run('__onStoreWrite(writeSession+2,true)');
+  assert.equal(app.run('pendingDraftCommits.size'),0);
+});
+
+test('a sync response arriving in the background never needs a transfer timer', () => {
+  const app = queuedApp({...library([]),marker:'字'.repeat(300000)}, {bridge:{
+    saveStorePart() { throw new Error('timers are suspended'); }
+  }});
+  assert.equal(app.run("document.visibilityState='hidden';persistStore(false,true)"),true);
+  assert.equal(app.writes.length,1);
+  app.finish();
+  assert.equal(app.run('storeTransfer===null && committedWrite===sentWrite'),true);
+});
+
+test('restart reconciles a SQLite receipt with a stale WebView sync cursor', () => {
+  const bridge = {
+    ...protectedDraftBridge(), getEndpoint: () => 'https://mine.example',
+    getApiKey: () => 'fixture-opaque-token', getSyncTargetId: () => 'fixture-identity'
+  };
+  const app = queuedApp(library([]), {bridge});
+  app.run('lastSyncedRevision=11;lastSyncedMutationSeq=0;saveSyncRuntimeState()');
+  const previous = Object.fromEntries(app.local);
+  app.byId('mobileQuickJotInput').value = '落盘后被强停';
+  app.run("submitMobileQuickJot('note');flushPendingStoreSave()");
+  const saved = app.writes[0].value;
+  assert.equal(saved._localCommit.ticket, app.writes[0].id);
+  app.finish();
+  app.run('lastSyncedRevision=12;lastSyncedMutationSeq=localMutationSeq;saveSyncRuntimeState()');
+  const current = Object.fromEntries(app.local);
+  for (const [libraryOnDisk, metadata, revision] of [
+    [saved, previous, null], [library([]), current, null], [saved, current, 12]
+  ]) {
+    const next = queuedApp(libraryOnDisk, {storage:metadata, bridge});
+    assert.equal(next.run('lastSyncedRevision'), revision);
+    assert.equal(next.run('lastSyncedMutationSeq'), revision === null ? -1 : 1);
+    assert.equal(next.run("'_localCommit' in store"), false);
+    assert.equal(next.run('store.entries.length'), libraryOnDisk.entries.length);
+  }
+});
+
+test('process loss before the batch timer recovers each submission behind the newest unsent note', () => {
+  const bridge = protectedDraftBridge();
+  const app = queuedApp(library([]), {bridge});
+  for (const value of ['已按一次', '已按两次']) {
+    app.byId('mobileQuickJotInput').value = value;
+    app.run("submitMobileQuickJot('note')");
+  }
+  app.byId('mobileQuickJotInput').value = '还在写';
+  app.run('saveJotDraft()');
+  assert.equal(app.writes.length, 0);
+  const reopened = queuedApp(library([]), {bridge});
+  assert.equal(reopened.byId('mobileQuickJotInput').value, '还在写');
+  assert.equal(reopened.run('jotDrafts.count()'), 2);
+  for (const text of ['还在写', '已按一次', '已按两次']) {
+    assert.equal(reopened.byId('mobileQuickJotInput').value, text);
+    reopened.run("submitMobileQuickJot('note');restoreNextJot()");
+  }
+  reopened.run('saveLocalWork()');
+  assert.equal(reopened.writes.length, 1);
+  reopened.finish(false);
+  assert.equal(reopened.run('writeFailed'), true);
+  assert.equal(JSON.parse(bridge.loadDraft(JOT_KEY)).pending.length, 3);
+  reopened.run('retryStoreWrite()');
+  reopened.finish();
+  assert.equal(bridge.loadDraft(JOT_KEY), '{}');
+  const final = queuedApp(reopened.writes[1].value, {bridge});
+  assert.deepEqual([...final.run('store.entries.map(e=>e.content)')], ['已按两次', '已按一次', '还在写']);
+  assert.equal(final.run('jotDrafts.count()'), 0);
+});
+
+test('manual sync immediately after capture waits for the deferred local write before GET', async () => {
+  const bridge = protectedDraftBridge();
+  const app = queuedApp(library([]), {bridge,http:()=>[503,{}]});
+  Object.assign(app.prefs, {endpoint:'https://mine.example',token:crypto.randomUUID()});
+  app.byId('mobileQuickJotInput').value = '待写入';
+  app.run("submitMobileQuickJot('note')");
+  assert.equal(app.writes.length, 0);
+  const sync = app.run('triggerCloudSync()');
+  assert.equal(app.writes.length, 1);
+  assert.equal(app.calls.http.length, 0);
+  app.finish();
+  await sync;
+  assert.deepEqual(app.calls.http.map(request => request.method), ['GET']);
+  assert.equal(bridge.loadDraft(JOT_KEY), '{}');
+});
+
+test('a missing receipt shows retry, and late confirmation clears just the timed-out write', () => {
+  const bridge = protectedDraftBridge();
+  const app = queuedApp(library([]), {bridge});
+  app.run('setTimeout=(fn,ms)=>{if(ms===30000)window.timeoutReceipt=fn;return 1}');
+  app.byId('mobileQuickJotInput').value = '等待回执';
+  app.run("submitMobileQuickJot('note');flushPendingStoreSave();timeoutReceipt()");
+  assert.equal(app.byId('bannerAction').textContent, '重试');
+  assert.equal(app.run('writeFailed && hasPendingStoreFlush'), true);
+  assert.match(bridge.loadDraft(JOT_KEY), /等待回执/);
+  app.finish();
+  assert.equal(app.run('writeFailed || hasPendingStoreFlush'), false);
+  assert.equal(app.byId('bannerStrip').classList.contains('visible'), false);
+  assert.equal(bridge.loadDraft(JOT_KEY), '{}');
+  app.run('saveLocalWork()');
+  assert.equal(app.writes.length, 1);
+});
+
+test('a late receipt cannot consume the next batch or extend its 200 ms deadline', () => {
+  const bridge = protectedDraftBridge();
+  const app = queuedApp(library([]), {bridge});
+  app.run('window.timers=[];setTimeout=(fn,ms)=>{if(ms===200 || ms===30000)timers.push({fn,ms});return timers.length}');
+  app.byId('mobileQuickJotInput').value = '超时的第一条';
+  app.run("submitMobileQuickJot('note');timers[0].fn();timers.find(t=>t.ms===30000).fn()");
+  for (const text of ['后来的第二条', '后来的第三条']) {
+    app.byId('mobileQuickJotInput').value = text;
+    app.run("submitMobileQuickJot('note')");
+  }
+  app.finish();
+  assert.equal(app.run('hasPendingStoreFlush'), true);
+  assert.equal(JSON.parse(bridge.loadDraft(JOT_KEY)).pending.length, 2);
+  assert.equal(app.run('timers.filter(t=>t.ms===200).length'), 2);
+  app.run('timers.filter(t=>t.ms===200)[1].fn()');
+  assert.equal(app.writes[1].value.entries.length, 3);
+  app.finish(true, 1);
+  assert.equal(bridge.loadDraft(JOT_KEY), '{}');
+  assert.equal(app.run('writeFailed || hasPendingStoreFlush'), false);
+});
+
+test('editor backup survives two SQLite failures, background flush and process loss', () => {
+  const app = queuedApp(library([entry('a')]));
+  edit(app, 'a', { fieldContent: '离线修改' });
+  app.run('saveCurrentEntry()');
+  assert.equal(app.writes.length, 1);
+  assert.ok(app.local.has(EDIT_KEY));
+  assert.doesNotMatch(app.byId('toastEl').textContent, /已保存/);
+  app.finish(false);
+  assert.match(app.byId('bannerText').textContent, /写入失败/);
+  app.run('saveLocalWork();saveLocalWork()');
+  assert.equal(app.writes.length, 2);
+  app.finish(false);
+  const restored = app.restart();
+  assert.equal(restored.byId('fieldContent').value, '离线修改');
+  assert.equal(restored.run('isEditorDirty()'), true);
+  assert.equal(find(restored, 'a').content, 'body a');
+  restored.run('saveCurrentEntry()');
+  assert.equal(find(restored, 'a').content, '离线修改');
+});
+
+test('queued saves protect a subsequent draft, ignore stale errors and survive missing callbacks after a commit', () => {
+  const app = queuedApp(library([entry('a')]));
+  edit(app, 'a', { fieldContent: '第一稿' });
+  app.run('saveCurrentEntry()');
+  assert.equal(app.writes.length, 1);
+  assert.equal(app.restart(app.writes[0].value).byId('editorModal').classList.contains('open'), false);
+  app.byId('fieldContent').value = '第二稿';
+  app.run('saveEditorDraftNow()');
+  app.finish();
+  assert.equal(app.byId('fieldContent').value, '第二稿');
+  assert.equal(app.restart(app.writes[0].value).byId('fieldContent').value, '第二稿');
+  app.run('saveCurrentEntry()');
+  app.finish();
+  app.finish(false, 0);
+  assert.equal(app.local.has(EDIT_KEY), false);
+  assert.equal(app.run('hasPendingStoreFlush'), false);
+});
+
+test('a merged snapshot with a later completion flag does not reopen an already committed edit', () => {
+  const app = queuedApp(library([entry('a', {type:'todo'})]));
+  edit(app, 'a', {fieldContent:'改完正文立即勾选'});
+  app.run("saveCurrentEntry();closeModals();toggleTodoDone('a');flushPendingStoreSave()");
+  assert.equal(app.writes.length,2);
+  const onDisk = app.writes[1].value;
+  assert.equal(onDisk.entries[0].isCompleted,true);
+  const restored = app.restart(onDisk);
+  assert.equal(restored.byId('editorModal').classList.contains('open'),false);
+  assert.equal(find(restored,'a').content,'改完正文立即勾选');
+  assert.equal(restored.run("'_localCommit' in store"),false);
+  assert.equal(app.restart().byId('fieldContent').value,'改完正文立即勾选');
+});
+
+test('coalesced quick notes acknowledge through the last commit, not through the latest typing', () => {
+  const app = queuedApp();
+  for (const text of ['一 #日程', '二 #日程']) {
+    app.byId('mobileQuickJotInput').value = text;
+    app.run("submitMobileQuickJot('todo')");
+  }
+  assert.equal(app.writes.length, 2);
+  assert.ok(app.local.has(JOT_KEY));
+  app.byId('mobileQuickJotInput').value = '三';
+  app.run("setJotKind('note');saveLocalWork()");
+  app.finish(true);
+  app.finish(false, 0);
+  const reopened = app.restart(app.writes[1].value);
+  assert.equal(reopened.byId('mobileQuickJotInput').value, '三');
+  assert.equal(reopened.run('jotKind'), 'note');
+  assert.equal(reopened.run('store.entries.length'), 2);
+  assert.equal(app.run('hasPendingStoreFlush'), false);
+});
+
+test('a quick capture and new editor content recover independently or retire if the write actually landed', () => {
+  const app = queuedApp();
+  app.byId('mobileQuickJotInput').value = '先记录 #日程';
+  app.run("setJotKind('note');submitMobileQuickJot('note')");
+  edit(app, null, {fieldContent:'完整编辑器内容',fieldProject:project.id});
+  app.run('saveCurrentEntry();saveLocalWork()');
+  assert.equal(app.writes.length, 2);
+  const disk = app.writes[1].value;
+  const landed = app.restart(disk);
+  assert.equal(landed.byId('mobileQuickJotInput').value, '');
+  assert.equal(landed.byId('editorModal').classList.contains('open'), false);
+  assert.equal(landed.run('store.entries.length'), 2);
+  app.finish(false);
+  const missing = app.restart();
+  assert.equal(missing.byId('mobileQuickJotInput').value, '先记录 #日程');
+  assert.equal(missing.run('jotKind'), 'note');
+  assert.equal(missing.byId('fieldContent').value, '完整编辑器内容');
+  app.run('retryStoreWrite()');
+  app.finish(true);
+  assert.equal(app.writes.at(-1).value.entries.length, 2);
+  assert.equal(app.local.has(JOT_KEY), false);
+  assert.equal(app.local.has(EDIT_KEY), false);
+});
+
+test('rejected bulk cleanup restores rows and deletion authorization, with no false success', () => {
+  const app = boot({saved:library([entry('a',{isCompleted:true,type:'todo'})]),bridge:{saveStore:()=>false}});
+  app.run('clearCompletedTodos()');
+  assert.match(app.byId('bannerText').textContent, /保存失败/);
+  assert.equal(app.run('pendingAllowMassDelete'), false);
+  assert.equal(find(app,'a').deletedAt, null);
+  assert.equal(find(app,'a').updatedAt, T0);
+  assert.equal(JSON.parse(app.local.get('promptpanel_sync_runtime_v1')).pendingAllowMassDelete, false);
+});
+
+test('cleanup reports success only once its snapshot has committed', () => {
+  const app = queuedApp(library([entry('a',{isCompleted:true,type:'todo'})]));
+  app.run('clearCompletedTodos()');
+  assert.doesNotMatch(app.byId('bannerText').textContent, /已清理/);
+  app.finish(false);
+  assert.match(app.byId('bannerText').textContent, /写入失败/);
+  app.run('retryStoreWrite()');
+  app.finish();
+  assert.match(app.byId('bannerText').textContent, /已清理 1 条/);
+  assert.ok(app.writes.at(-1).value.entries[0].deletedAt);
+});
+
+test('sync never posts an uncommitted merge or advances the saved revision before confirmation', async () => {
+  const app = queuedApp(library([entry('a')]), {http: () => [200, { ...library([entry('b')]), revision: 8 }]});
+  Object.assign(app.prefs, { endpoint:'https://one.example', token:crypto.randomUUID() });
+  const syncing = app.run('triggerCloudSync()');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.writes.length, 1);
+  assert.equal(app.run('lastSyncedRevision'), null);
+  assert.equal(app.calls.http.length, 1);
+  app.finish(false);
+  await syncing;
+  assert.equal(app.calls.http.length, 1);
+  assert.equal(app.run('lastSyncedRevision'), null);
+  assert.match(app.byId('syncStatusText').textContent, /无法安全保存/);
+});
+
+test('creation outside a search exposes a view action without resetting the query, filters or scroll', () => {
+  const app = boot({saved:library([entry('a', {tags:['工作']})])});
+  app.run("switchTab(0);entryTagFilter='工作';openLibrarySearch();byId('searchInput').value='body';render()");
+  app.byId('entryList').scrollTop = 220;
+  edit(app, null, {fieldContent:'买苹果',fieldProject:project.id});
+  app.run("saveCurrentEntry()");
+  assert.equal(app.byId('bannerAction').hidden, false);
+  assert.equal(app.byId('bannerAction').textContent, '查看');
+  app.run("performBannerAction()");
+  assert.equal(app.byId('fieldContent').value,'买苹果');
+  app.run("window.__handleBackPress()");
+  assert.equal(app.byId('searchInput').value,'body');
+  assert.equal(app.run('entryTagFilter'),'工作');
+  assert.equal(app.byId('entryList').scrollTop,220);
+});
+
+test('long lists mount only nearby rows and reveal a new item at the very end without rendering all earlier records', () => {
+  const data = Array.from({length:3000},(_,i)=>entry('p'+i,{type:'todo',useCount:10}));
+  const app = boot({saved:library(data)});
+  const list = app.byId('entryList');
+  assert.equal(app.byId('entryCountLabel').textContent,'3000 条');
+  assert.ok((list.innerHTML.match(/class="entry-swipe-wrap"/g)||[]).length<=48);
+  assert.ok(!list.innerHTML.includes('body p999'));
+  app.byId('mobileQuickJotInput').value = '排在末端';
+  app.run("submitMobileQuickJot('note')");
+  assert.match(list.innerHTML,/排在末端/);
+  assert.ok((list.innerHTML.match(/class="entry-swipe-wrap"/g)||[]).length<=48);
+});
+
+test('order keys refresh on a use timestamp change without mutating exported entries', () => {
+  const app = boot({saved:library([entry('a'),entry('b',{updatedAt:T1})])});
+  app.run("switchTab(0);onChangeSortMode('recent')");
+  const rows = () => app.byId('entryList').innerHTML;
+  assert.ok(rows().indexOf('body b') < rows().indexOf('body a'));
+  app.run("store.entries[0].lastUsedAt='2027-01-01T00:00:00.000Z';render()");
+  assert.ok(rows().indexOf('body b') > rows().indexOf('body a'));
+  assert.equal(Object.keys(find(app,'a')).some(k=>k.startsWith('_')),false);
+});
+
+test('a rejected handoff can only be retried by resubmitting the unchanged form', () => {
+  const app = queuedApp(library([entry('a')]), {bridge:{saveStoreWithAck:()=>false}});
+  edit(app,'a',{fieldContent:'提交未被接收'});
+  app.run('saveCurrentEntry()');
+  assert.equal(app.run('hasPendingStoreFlush'),false);
+  assert.equal(app.run('localMutationSeq'),0);
+  assert.equal(app.byId('bannerAction').hidden,true);
+  assert.match(app.byId('bannerText').textContent,/重新提交/);
+  assert.equal(app.run('isEditorDirty()'),true);
+  assert.equal(app.run('committedWrite===sentWrite'),true);
+});
+
+test('after restart every quick draft is reachable, without replacing new typing', () => {
+  const app = queuedApp();
+  for (const text of ['甲','乙','丙']) {
+    app.byId('mobileQuickJotInput').value = text;
+    app.run("submitMobileQuickJot('note')");
+  }
+  app.finish(false);
+  const restored = app.restart();
+  assert.equal(restored.byId('mobileQuickJotInput').value,'甲');
+  restored.run('restoreNextJot()');
+  assert.equal(restored.byId('mobileQuickJotInput').value,'甲');
+  for (const text of ['乙','丙']) {
+    restored.run("submitMobileQuickJot('note')");
+    assert.equal(restored.byId('restoreJotBtn').hidden,false);
+    restored.run('restoreNextJot()');
+    assert.equal(restored.byId('mobileQuickJotInput').value,text);
+  }
+  restored.run("submitMobileQuickJot('note')");
+  assert.equal(restored.byId('restoreJotBtn').hidden,true);
+  assert.equal(restored.local.has(JOT_KEY),false);
+  assert.deepEqual(restored.calls.saved.at(-1).entries.map(e=>e.content),['丙','乙','甲']);
+});
+
+test('failed consecutive editor writes recover the latest fields against the original disk revision', () => {
+  const app=queuedApp(library([entry('a'),entry('b')]));
+  edit(app,'a',{fieldTitle:'新标题'});
+  app.run("saveCurrentEntry();byId('fieldContent').value='新正文';saveCurrentEntry();requestCloseTopModal()");
+  edit(app,'b',{fieldContent:'另一条'});
+  app.run("saveCurrentEntry()");
+  app.finish(false);
+  const restored=app.restart();
+  assert.equal(restored.byId('fieldContent').value,'新正文');
+  restored.run('saveCurrentEntry();requestCloseTopModal()');
+  assert.equal(find(restored,'a').title,'新标题');
+  assert.equal(find(restored,'a').content,'新正文');
+  assert.equal(restored.byId('restoreEditorBtn').hidden,false);
+  restored.run('restoreNextEditor()');
+  assert.equal(restored.byId('fieldContent').value,'另一条');
+  restored.run('saveCurrentEntry()');
+  assert.equal(restored.local.has(EDIT_KEY),false);
+});
+
+test('unfinished changes from the prior save survive ongoing editing and a partial commit', () => {
+  const app = queuedApp(library([entry('a')]));
+  edit(app,'a',{fieldTitle:'标题一'});
+  app.run("saveCurrentEntry();byId('fieldContent').value='正文二';saveCurrentEntry();byId('fieldTags').value='标签三';saveLocalWork()");
+  for (const disk of [undefined,app.writes[0].value,app.writes[1].value]) {
+    const restored=app.restart(disk);
+    restored.run('saveCurrentEntry()');
+    assert.equal(find(restored,'a').title,'标题一');
+    assert.equal(find(restored,'a').content,'正文二');
+    assert.equal(find(restored,'a').tags[0],'标签三');
+  }
+});
+
+test('an earlier receipt never reports a later delayed toggle as saved', () => {
+  const app=queuedApp(library([entry('a',{type:'todo'})]));
+  app.run("persistStore(true,true);toggleTodoDone('a')");
+  app.finish(true,0);
+  assert.doesNotMatch(app.byId('toastEl').textContent,/已标记/);
+  app.run('flushPendingStoreSave()');
+  app.finish(false);
+  assert.doesNotMatch(app.byId('toastEl').textContent,/已标记/);
+  app.run('retryStoreWrite()');
+  app.finish();
+  assert.match(app.byId('toastEl').textContent,/已标记/);
+});
+
+test('landscape search keeps its layout throughout blur, including resized keyboards', () => {
+  const app = boot();
+  app.run("openLibrarySearch(); byId('searchInput').tagName='INPUT'");
+  for (const height of [360,210]) {
+    app.run(`innerHeight=${height};document.activeElement=byId('searchInput');updateInputLayout()`);
+    const focused = app.run("document.documentElement.classList.contains('short-input')");
+    app.run("document.activeElement=null;updateInputLayout()");
+    assert.equal(app.run("document.documentElement.classList.contains('short-input')"), focused);
+    assert.equal(focused, height<270);
+  }
+  app.run("closeLibrarySearch()");
+  assert.equal(app.run("document.documentElement.classList.contains('short-input')"),false);
+});
+
+test('landscape save stays in the same place when the editor loses focus', () => {
+  const app=boot();
+  app.run("openEditorSheet('seed-note-1');byId('fieldContent').tagName='TEXTAREA'");
+  for (const height of [360,150]) {
+    app.run(`innerHeight=${height};document.activeElement=byId('fieldContent');updateInputLayout()`);
+    const focused = app.run("document.documentElement.classList.contains('short-input')");
+    app.run("document.activeElement=byId('dirtySaveBar');updateInputLayout()");
+    assert.equal(app.run("document.documentElement.classList.contains('short-input')"), focused);
+    assert.equal(focused, height<270);
+  }
+});
+
+test('old portrait WebViews use the available editor height even when focus moves to Save', () => {
+  const app=boot();
+  app.run("innerWidth=320;innerHeight=298;openEditorSheet('seed-note-1');updateInputLayout()");
+  assert.equal(app.run("document.documentElement.classList.contains('short-input')"),true);
+  app.run("document.activeElement=byId('dirtySaveBar');updateInputLayout()");
+  assert.equal(app.run("document.documentElement.classList.contains('short-input')"),true);
+  app.run("innerHeight=544;updateInputLayout()");
+  assert.equal(app.run("document.documentElement.classList.contains('short-input')"),false);
+});
+
+test('leaving an empty composer keeps rows stationary until pointer release or cancellation', () => {
+  for (const height of [360,720]) {
+    const app=boot();
+    app.run(`switchTab(1);innerHeight=${height};document.activeElement=byId('mobileQuickJotInput');
+      document.activeElement.tagName='TEXTAREA';updateInputLayout();
+      requestAnimationFrame=fn=>{window.onFrame=fn};
+      startJotPress({pointerId:5});document.activeElement=byId('entryList');updateInputLayout()`);
+    assert.equal(app.run("document.documentElement.classList.contains('writing-jot')"),true);
+    assert.equal(app.run("document.documentElement.classList.contains('short-input')"),height<400);
+    app.run("endJotPress({pointerId:5});startJotPress({pointerId:6});onFrame()");
+    assert.equal(app.run("document.documentElement.classList.contains('writing-jot')"),true);
+    app.run("endJotPress({pointerId:6});onFrame()");
+    assert.equal(app.run("document.documentElement.classList.contains('writing-jot')"),false);
+    assert.equal(app.run("document.documentElement.classList.contains('short-input')"),false);
+  }
+});
+
+test('the visible send label follows the draft type even under a different filter', () => {
+  const app=boot();
+  app.byId('mobileQuickJotInput').value='给明天的自己';
+  app.run("setJotKind('note',false);selectQuickKind('todo')");
+  assert.equal(app.byId('submitJot').textContent,'存为便签');
+  app.run("setJotKind('todo', false)");
+  assert.equal(app.byId('submitJot').textContent,'存为待办');
+});
+
+test('a transfer cannot acknowledge uncommitted POST results or carry its cursor to a new pairing', async () => {
+  for (const replace of [true, false]) {
+    const app = queuedApp(library([entry('a')]), {http: method => [200, {
+      ...library([entry('b')]), revision:method === 'GET' ? 7 : 8
+    }]});
+    Object.assign(app.prefs,{endpoint:'https://one.example',token:crypto.randomUUID()});
+    const sync = app.run('triggerCloudSync()');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.calls.http.length,1);
+    app.finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.calls.http.length,2);
+    assert.equal(app.calls.http[1].body.expectedRevision,7);
+    assert.equal(app.run('lastSyncedRevision'),7);
+    if (replace) {
+      app.prefs.endpoint='https://two.example';
+      app.prefs.token=crypto.randomUUID();
+      app.run('resetSyncedCursorForCreds(getSyncCredentials())');
+    }
+    app.finish();
+    await sync;
+    assert.equal(app.run('lastSyncedRevision'), replace ? null : 8);
+    assert.equal(app.run('lastSyncedMutationSeq'), replace ? -1 : 0);
+  }
+});
+
+test('a rejected batch cannot authorize deletions on the next launch', () => {
+  const app=queuedApp(library([entry('a',{type:'todo',isCompleted:true}),entry('x',{deletedAt:T1,updatedAt:T1})]));
+  app.run('clearCompletedTodos()');
+  app.finish(false);
+  assert.equal(app.restart().run('pendingAllowMassDelete'),false);
+  assert.equal(app.restart(app.writes[0].value).run('pendingAllowMassDelete'),true);
+});
+
+test('a draft quota failure leaves the visible input intact and no duplicate pending receipt', () => {
+  const app=queuedApp(library([]));
+  app.run("localStorage.setItem=()=>{throw new Error('full')};byId('mobileQuickJotInput').value='未写入';submitMobileQuickJot('note')");
+  assert.equal(app.writes.length,0);
+  assert.equal(app.run('store.entries.length'),0);
+  assert.equal(app.byId('mobileQuickJotInput').value,'未写入');
+  assert.match(app.byId('toastEl').textContent, /存储空间/);
+});
+
+test('version history stays bounded and does not rescan the library on each keystroke', () => {
+  const data=library([entry('a')]);
+  data.versions=Array.from({length:42},(_,i)=>({entryId:'a',id:'v'+i,title:'稿件 '+i,content:'多行'.repeat(8000)+'秘密尾部',versionNumber:i+1,createdAt:T0}));
+  const app=boot({ saved:data });
+  app.run("openEditorSheet('a')");
+  const list=app.byId('versionList');
+  assert.ok(list.innerHTML.length<26000);
+  assert.equal(list.innerHTML.includes('秘密尾部'),false);
+  assert.ok(list.innerHTML.includes('稿件 41'));
+  assert.ok(!list.innerHTML.includes('稿件 0<'));
+  app.run("versionsForEntry=()=>{throw new Error('重扫历史')};byId('fieldContent').value='写';onInlineDraftMutated()");
+  assert.match(app.byId('dirtySaveText').textContent,/v43/);
+  app.run("showMoreVersions()");
+  assert.ok(list.innerHTML.includes('稿件 30'));
+});
+
+test('compact mode omits long hidden bodies while detailed mode still renders complete context', () => {
+  const app=boot({saved:library([entry('a',{title:'简短标题',content:'很多正文'.repeat(1000),type:'note',tags:['标记']})])});
+  app.run("setListDensity('compact');render()");
+  const list=app.byId('entryList');
+  assert.equal(list.innerHTML.includes('很多正文'),false);
+  assert.equal(list.innerHTML.includes('entry-meta'),false);
+  app.run("setListDensity('detailed');render()");
+  assert.ok(list.innerHTML.includes('很多正文'));
+  assert.ok(list.innerHTML.includes('#标记'));
+});
+
+test('Android verifies migration before releasing old drafts and never resurrects stale WebView data', () => {
+  const values = new Map();
+  const bridge = {
+    loadDraft: key => values.get(key) || '',
+    saveDraft(key,value,expected) {
+      assert.equal(expected,values.get(key)||'');
+      values.set(key,value);
+      return true;
+    }
+  };
+  const legacy={ [JOT_KEY]:JSON.stringify({text:'从旧版找回',kind:'note'}) };
+  const app=queuedApp(library([]),{storage:legacy,bridge});
+  assert.equal(app.byId('mobileQuickJotInput').value,'从旧版找回');
+  assert.equal(app.local.has(JOT_KEY),false);
+  assert.equal(JSON.parse(values.get(JOT_KEY)).text,'从旧版找回');
+  app.run("submitMobileQuickJot('note')");
+  const pending=values.get(JOT_KEY);
+  assert.equal(JSON.parse(pending).pending.length,1);
+  assert.equal(app.writes.length,0);
+  app.run('flushPendingStoreSave()');
+  const fresh=queuedApp(app.writes[0].value,{storage:legacy,bridge});
+  assert.equal(fresh.byId('mobileQuickJotInput').value,'');
+  assert.equal(values.get(JOT_KEY),'{}');
+  const next=queuedApp(app.writes[0].value,{storage:legacy,bridge});
+  assert.equal(next.byId('mobileQuickJotInput').value,'');
+});
+
+test('a failed protected draft write never falls back to cleartext or hides the only copy', () => {
+  const bridge = {loadDraft:()=>'', saveDraft:()=>false};
+  const app = queuedApp(library([entry('a')]), {bridge});
+  edit(app,'a',{fieldContent:'留在编辑器里'});
+  app.run('saveEditorDraftNow();saveCurrentEntry()');
+  assert.equal(app.writes.length,0);
+  assert.equal(app.local.has(EDIT_KEY),false);
+  assert.equal(app.byId('fieldContent').value,'留在编辑器里');
+  assert.equal(app.run('isEditorDirty()'),true);
+  const legacy={ [JOT_KEY]:JSON.stringify({text:'迁移尚未完成',kind:'note'}) };
+  const other=queuedApp(library([]),{bridge,storage:legacy});
+  assert.equal(other.local.get(JOT_KEY),legacy[JOT_KEY]);
+});
+
+test('unreadable native drafts cannot be overwritten by pagehide, old WebView data or a new submission', () => {
+  let writes=0;
+  const app=queuedApp(library([]),{bridge:{loadDraft:()=>null, saveDraft:()=>{writes++;return true;}}});
+  app.run("byId('mobileQuickJotInput').value='暂时留在输入框';saveLocalWork();submitMobileQuickJot('note')");
+  assert.equal(writes,0);
+  assert.equal(app.writes.length,0);
+  assert.equal(app.byId('mobileQuickJotInput').value,'暂时留在输入框');
+});
+
+test('unrecognized draft formats stay intact through migration and backgrounding', () => {
+  const storage = {
+    [JOT_KEY]: JSON.stringify({pending:[{id:'a',draft:{message:'原本的速记'}}]}),
+    [EDIT_KEY]: JSON.stringify({base:{title:'原题'},fields:{content:'原本的修改'}})
+  };
+  const writes = [];
+  const app = queuedApp(library([]), {storage, bridge:{
+    loadDraft: () => '', saveDraft(k,v){writes.push([k,v]);return true;}
+  }});
+  app.run('saveLocalWork()');
+  assert.equal(writes.length,0);
+  for (const key of [JOT_KEY,EDIT_KEY]) assert.equal(app.local.get(key),storage[key]);
+});
+
+test('one coalesced commit cleans up multiple protected drafts in a single write', () => {
+  let onDisk = '';
+  let writes = 0;
+  const app = queuedApp(library([]), {bridge:{
+    loadDraft: () => '',
+    saveDraft(key,value,expected) {
+      assert.equal(key,JOT_KEY);
+      assert.equal(onDisk,expected);
+      onDisk=value;
+      writes++;
+      return true;
+    }
+  }});
+  app.run("for(let i=0;i<6;i++){byId('mobileQuickJotInput').value='便签 '+i;submitMobileQuickJot('note')}");
+  assert.equal(JSON.parse(onDisk).pending.length,6);
+  assert.equal(writes,6);
+  assert.equal(app.writes.length,0);
+  app.run('flushPendingStoreSave()');
+  assert.equal(app.writes.length,1);
+  assert.equal(app.writes[0].value.entries.length,6);
+  app.finish();
+  assert.equal(writes,7);
+  assert.equal(onDisk,'{}');
+  assert.equal(app.run("pendingDraftCommits.size"),0);
+});
+
+test('a successful resubmission removes the prior failure banner', () => {
+  let accept=false;
+  const app=boot({saved:library([entry('a')]),bridge:{saveStore:()=>accept}});
+  edit(app,'a',{fieldContent:'再试'});
+  app.run('saveCurrentEntry()');
+  assert.ok(app.byId('bannerStrip').classList.contains('visible'));
+  accept=true;
+  app.run('saveCurrentEntry()');
+  assert.equal(app.byId('bannerStrip').classList.contains('visible'),false);
+  assert.match(app.byId('toastEl').textContent,/已保存/);
+});
+
+test('disjoint tag edits merge additions and removals while preserving tags with spaces', () => {
+  const app=boot({saved:library([entry('a',{tags:['旧的','待删','code review']})])});
+  edit(app,'a',{fieldTags:'旧的，code review，来自手机'});
+  app.run("store.entries[0].tags=['待删','code review','来自电脑'];saveCurrentEntry()");
+  assert.deepEqual([...find(app,'a').tags],['code review','来自手机','来自电脑']);
+});
+
+test('same-field changes to grouping or type require confirmation before replacing the newer value', () => {
+  const app=boot({saved:library([entry('a')]),confirm:()=>false});
+  edit(app,'a',{fieldType:'todo'});
+  app.run("store.entries[0].type='code';saveCurrentEntry()");
+  assert.equal(find(app,'a').type,'code');
+  assert.equal(app.run('isEditorDirty()'),true);
+});
+
+test('clipboard creation outside the query also has a direct way back to the saved entry', () => {
+  const app=boot({saved:library([entry('a')]),bridge:{readClipboardText:()=> '  剪贴板独立样例  '}});
+  app.run("switchTab(0);openLibrarySearch();byId('searchInput').value='body';render();openClipboardMenuSheet();quickCreateFromClipboard('inbox','note')");
+  assert.equal(app.byId('bannerAction').textContent,'查看');
+  app.run("performBannerAction()");
+  assert.equal(app.byId('fieldContent').value,'  剪贴板独立样例  ');
+  assert.equal(app.byId('searchInput').value,'body');
+});
+
+test('undoing one swipe preserves the authorization for other outstanding deletions', () => {
+  const app=boot({saved:library([entry('a'),entry('b')])});
+  app.run("softDeleteEntryWithUndo('a');softDeleteEntryWithUndo('b');undoLastDeletedEntry()");
+  assert.equal(app.run('pendingAllowMassDelete'),true);
+  assert.equal(app.run("pendingDeleteAt"),find(app,'a').deletedAt);
+});
+
+test('keyboard resize reveals the focused body inside the editor without scrolling the library', () => {
+  const app=boot();
+  app.run(`const scrollingBody=byId('editorBody');
+    scrollingBody.getBoundingClientRect=()=>({top:72,bottom:272,height:200});
+    scrollingBody.clientHeight=200;
+    const focusedBody=byId('fieldContent');
+    focusedBody.closest=()=>scrollingBody;
+    focusedBody.tagName='TEXTAREA';
+    focusedBody.getBoundingClientRect=()=>({top:276-scrollingBody.scrollTop,bottom:444-scrollingBody.scrollTop,height:168});
+    document.activeElement=focusedBody;
+    byId('entryList').scrollTop=312;
+    revealFocusedField()`);
+  assert.ok(app.byId('editorBody').scrollTop>=172);
+  assert.equal(app.byId('entryList').scrollTop,312);
+  const first=app.byId('editorBody').scrollTop;
+  app.run('revealFocusedField()');
+  assert.equal(app.byId('editorBody').scrollTop,first);
 });

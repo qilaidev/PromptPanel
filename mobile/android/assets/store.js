@@ -372,8 +372,14 @@ let localMutationSeq = 0;
 let lastSyncedMutationSeq = -1;
 let lastSyncedRevision = null;
 let lastSyncedTargetId = null;
+let lastLocalCommit = null;
 let sessionCredentials = null;
 let pendingAllowMassDelete = false;
+let pendingDeleteAt = null;
+function authorizeDeletion(timestamp) {
+  pendingDeleteAt = timestamp;
+  pendingAllowMassDelete = !!timestamp;
+}
 let usageDirty = false;
 let syncAuthPaused = false;
 let lastSyncReportText = '';
@@ -388,8 +394,10 @@ function loadSyncRuntimeState() {
     if (typeof obj.lastSyncedMutationSeq === 'number') lastSyncedMutationSeq = obj.lastSyncedMutationSeq;
     if (typeof obj.lastSyncedRevision === 'number') lastSyncedRevision = obj.lastSyncedRevision;
     if (typeof obj.lastSyncedTargetId === 'string') lastSyncedTargetId = obj.lastSyncedTargetId;
+    if (typeof obj.lastLocalCommit === 'string') lastLocalCommit = obj.lastLocalCommit;
     if (typeof obj.usageDirty === 'boolean') usageDirty = obj.usageDirty;
     pendingAllowMassDelete = obj.pendingAllowMassDelete === true;
+    pendingDeleteAt = pendingAllowMassDelete ? obj.pendingDeleteAt || null : null;
     if (typeof obj.lastSyncReportText === 'string') lastSyncReportText = obj.lastSyncReportText;
   } catch (e) {}
 }
@@ -401,8 +409,9 @@ function saveSyncRuntimeState() {
       lastSyncedMutationSeq,
       lastSyncedRevision,
       lastSyncedTargetId,
+      lastLocalCommit,
       usageDirty,
-      pendingAllowMassDelete,
+      pendingAllowMassDelete, pendingDeleteAt,
       lastSyncReportText
     }));
   } catch (e) {}
@@ -428,23 +437,195 @@ function triggerHaptic(ms = 10) {
   } catch (e) {}
 }
 
-function flushPendingStoreSave() {
-  if (storageLocked || !hasPendingStoreFlush) return;
-  hasPendingStoreFlush = false;
-  clearTimeout(window.__storeFlushTimer);
+// A WebView bridge call only accepts a snapshot. SQLite confirmation comes later.
+// The native writer may skip intermediate snapshots, so a receipt covers all
+// earlier tickets for this page. Never interpret a previous WebView's callback.
+const writeSession = makeId('page-') + ':';
+// Stored only inside the encrypted local snapshot. A later change (such as
+// completing a to-do) can move updatedAt again before the first receipt arrives.
+const pendingDraftCommits = new Set();
+let diskDraftCommits = new Set();
+let sentWrite = 0;
+let committedWrite = 0;
+let writeFailed = false;
+let writeWaiters = [];
+let receiptTimer;
+let savingTimer;
+let timedOutWrite = 0;
+let storeTransfer = null;
+const STORE_PART_CHARS = 128 * 1024;
+
+function updateSaveStatus() {
+  const status = byId('saveIndicator');
+  clearTimeout(savingTimer);
+  if (writeFailed) {
+    status.textContent = '未保存 · 重试';
+    status.disabled = false;
+    status.hidden = byId('bannerStrip').classList.contains('visible');
+  } else if (committedWrite < sentWrite) {
+    status.disabled = true;
+    status.textContent = '保存中…';
+    savingTimer = setTimeout(() => { status.hidden = false; }, 300);
+  } else {
+    status.hidden = true;
+  }
+}
+
+function afterStoreCommit(committed, failed) {
+  if (committedWrite === sentWrite && !hasPendingStoreFlush) {
+    committed();
+  } else if (writeFailed && failed) {
+    failed();
+  } else {
+    // A delayed mutation belongs to the next snapshot, not one already in flight.
+    writeWaiters.push({ through: sentWrite + (hasPendingStoreFlush ? 1 : 0), committed, failed });
+  }
+}
+
+function reportWriteFailure(message) {
+  clearTimeout(receiptTimer);
+  hasPendingStoreFlush = true;
+  writeFailed = true;
+  lastSyncedRevision = null;
+  lastSyncedMutationSeq = -1;
+  saveSyncRuntimeState();
+  byId('toastEl').style.display = 'none';
+  // Releases sync without allowing POST. Drafts and their success callbacks
+  // are kept for a retry of this same in-memory library.
+  const waiting = writeWaiters;
+  writeWaiters = waiting.filter(item => !item.failed);
+  for (const item of waiting) if (item.failed) item.failed();
+  showBanner(message, false, false, 'retry');
+  updateSaveStatus();
+}
+
+window.__onStoreWrite = function(ticket, ok) {
+  if (typeof ticket !== 'string' || !ticket.startsWith(writeSession)) return;
+  const n = Number(ticket.slice(writeSession.length));
+  if (!Number.isInteger(n) || n <= committedWrite || n > sentWrite) return;
+  if (!ok) {
+    if (n === sentWrite) reportWriteFailure('本地写入失败，请重试或导出词库备份');
+    return;
+  }
+  if (n === timedOutWrite) hasPendingStoreFlush = false;
+  lastLocalCommit = ticket;
+  saveSyncRuntimeState();
+  confirmStoreWrite(n);
+};
+
+function confirmStoreWrite(n) {
+  committedWrite = n;
+  if (n === sentWrite) {
+    clearTimeout(receiptTimer);
+    if (writeFailed && !hasPendingStoreFlush) {
+      writeFailed = false;
+      dismissBanner();
+    }
+    updateSaveStatus();
+  }
+  const settled = writeWaiters.filter(item => item.through <= n);
+  writeWaiters = writeWaiters.filter(item => item.through > n);
+  for (const item of settled) item.committed();
+}
+
+function retryStoreWrite() {
+  if (!hasPendingStoreFlush) return;
+  const needsFeedback = !writeWaiters.length;
+  if (flushPendingStoreSave() && needsFeedback) {
+    afterStoreCommit(() => showToast('已保存到本机'));
+  }
+}
+
+// A large synchronous WebView bridge call can block input for hundreds of
+// milliseconds. Yield between parts. SQLite sees only the assembled snapshot.
+function sendStorePart(job) {
+  let end = Math.min(job.offset + STORE_PART_CHARS, job.raw.length);
+  if (end < job.raw.length && (job.raw.charCodeAt(end - 1) & 0xfc00) === 0xd800) end--;
+  const part = job.raw.slice(job.offset, end);
+  if (AndroidBridge.saveStorePart(part, job.ticket, job.offset, job.raw.length) !== true) {
+    throw new Error('词库传输中断');
+  }
+  job.offset = end;
+}
+
+function continueStoreTransfer(job, finishNow = false) {
+  if (storeTransfer !== job) return true;
+  clearTimeout(job.timer);
   try {
-    const raw = JSON.stringify(store);
-    if (window.AndroidBridge) {
-      if (!AndroidBridge.saveStore || AndroidBridge.saveStore(raw) === false) {
-        throw new Error('无法写入加密词库');
+    do { sendStorePart(job); } while (finishNow && job.offset < job.raw.length);
+  } catch (_) {
+    storeTransfer = null;
+    reportWriteFailure('本地词库传输中断，请重试或导出词库备份');
+    return false;
+  }
+  if (job.offset === job.raw.length) storeTransfer = null;
+  else job.timer = setTimeout(() => continueStoreTransfer(job), 0);
+  return true;
+}
+
+function flushPendingStoreSave(reversible = false, finishNow = false) {
+  if (storageLocked) return false;
+  if (!hasPendingStoreFlush) {
+    return !finishNow || !storeTransfer || continueStoreTransfer(storeTransfer, true);
+  }
+  const queued = !!(window.AndroidBridge && AndroidBridge.saveStoreWithAck);
+  const ticket = writeSession + (sentWrite + 1);
+  try {
+    const raw = JSON.stringify(queued
+      ? { ...store, _localCommit: { ticket, drafts: [...pendingDraftCommits] } } : store);
+    if (queued && !reversible && !finishNow && !storeTransfer && document.visibilityState !== 'hidden' &&
+        AndroidBridge.saveStorePart &&
+        raw.length > 2 * STORE_PART_CHARS && raw.length <= 16 * 1024 * 1024) {
+      const job = { raw, ticket, offset: 0 };
+      sendStorePart(job);
+      storeTransfer = job;
+      job.timer = setTimeout(() => continueStoreTransfer(job), 0);
+    } else if (queued) {
+      // A newer complete snapshot covers the unfinished one. Cancel the old
+      // transfer only after acceptance so a rejected operation is reversible.
+      if (AndroidBridge.saveStoreWithAck(raw, ticket) !== true) throw new Error('无法写入加密词库');
+      if (storeTransfer) {
+        clearTimeout(storeTransfer.timer);
+        storeTransfer = null;
       }
+    } else if (window.AndroidBridge) {
+      // Synchronous embedders only. Never fall back to a plaintext WebView library.
+      if (!AndroidBridge.saveStore || AndroidBridge.saveStore(raw) === false) throw new Error('无法写入加密词库');
     } else {
       localStorage.setItem('promptpanel_mobile_store_v2', raw);
     }
   } catch (e) {
-    hasPendingStoreFlush = true;
-    showBanner('本地保存失败：' + (e.message || '存储空间不足') + '，请先导出词库备份');
+    if (reversible) {
+      byId('toastEl').style.display = 'none';
+      showBanner('本地保存失败，本次操作未生效，请检查存储空间后重新提交');
+      if (!writeFailed) byId('bannerStrip').classList.add('rejected-save');
+    } else {
+      reportWriteFailure('本地保存失败，请重试或导出词库备份');
+    }
+    return false;
   }
+  clearTimeout(window.__storeFlushTimer);
+  window.__storeFlushTimer = null;
+  sentWrite++;
+  hasPendingStoreFlush = false;
+  timedOutWrite = 0;
+  if (writeFailed || (reversible && byId('bannerStrip').classList.contains('rejected-save'))) {
+    writeFailed = false;
+    dismissBanner();
+  }
+  if (queued) {
+    updateSaveStatus();
+    clearTimeout(receiptTimer);
+    receiptTimer = setTimeout(() => {
+      if (ticket === writeSession + sentWrite && committedWrite < sentWrite) {
+        if (!hasPendingStoreFlush) timedOutWrite = sentWrite;
+        reportWriteFailure('尚未确认本地保存，请重试或导出词库备份');
+      }
+    }, 30000);
+  } else {
+    confirmStoreWrite(sentWrite);
+  }
+  return true;
 }
 
 function loadPreferencesAndStore() {
@@ -481,8 +662,26 @@ function loadPreferencesAndStore() {
     if (raw && raw.trim()) {
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.projects)) throw new Error('词库结构无效');
+      const receipt = parsed._localCommit;
+      delete parsed._localCommit; // Never include local receipts in exports or sync.
+      if (receipt && Array.isArray(receipt.drafts)) diskDraftCommits = new Set(receipt.drafts);
+      const diskTicket = receipt && typeof receipt.ticket === 'string' ? receipt.ticket : null;
+      if (lastLocalCommit !== diskTicket) {
+        // SQLite and WebView preferences do not commit atomically. A stale
+        // cursor must not make a new local edit invisible to fast polling.
+        lastLocalCommit = diskTicket;
+        lastSyncedRevision = null;
+        lastSyncedMutationSeq = -1;
+        saveSyncRuntimeState();
+      }
       store = parsed;
       normalizeStore();
+      // Sync metadata can reach disk before SQLite. An interrupted deletion
+      // must not grant permission to bypass the server guard on a later run.
+      if (pendingAllowMassDelete && !store.entries.some(e => e.deletedAt && (!pendingDeleteAt || e.deletedAt === pendingDeleteAt))) {
+        authorizeDeletion(null);
+        saveSyncRuntimeState();
+      }
       if (status === 'recovered') {
         lastSyncedRevision = null;
         setTimeout(() => showBanner('主数据读取异常，已从最近的自动快照恢复'), 400);
@@ -502,6 +701,7 @@ function loadPreferencesAndStore() {
     storageLocked = true;
     return;
   }
+  authorizeDeletion(null);
   store = defaultSeedStore();
   normalizeStore();
   persistStore(false, true);
@@ -517,41 +717,194 @@ function restoreQuarantinedStore() {
     const stats = mergeRemoteEnvelope(JSON.parse(raw));
     persistStore(true, true);
     if (hasPendingStoreFlush) return;
-    bridge.clearQuarantinedStore();
-    setTimeout(() => showBanner(`已找回之前无法读取的本地数据：新增 ${stats.eNew} 条，更新 ${stats.eUpd} 条`), 400);
+    afterStoreCommit(() => {
+      bridge.clearQuarantinedStore();
+      setTimeout(() => showBanner(`已找回之前无法读取的本地数据：新增 ${stats.eNew} 条，更新 ${stats.eUpd} 条`), 400);
+    });
   } catch (e) {}
 }
 
-function persistStore(triggerAuto = false, flushImmediate = false, usageOnly = false) {
-  if (storageLocked) return;
+function persistStore(triggerAuto = false, flushImmediate = false, { usageOnly = false, reversible = false } = {}) {
+  if (storageLocked) return false;
+  const wasPending = hasPendingStoreFlush;
+  const exportedAt = store.exportedAt;
   store.exportedAt = new Date().toISOString();
-  if (triggerAuto) {
-    if (usageOnly) {
-      usageDirty = true;
-    } else {
-      localMutationSeq++;
+  hasPendingStoreFlush = true;
+  if (flushImmediate) {
+    if (!flushPendingStoreSave(reversible) && reversible) {
+      store.exportedAt = exportedAt;
+      hasPendingStoreFlush = wasPending;
+      return false;
     }
+  } else if (window.__storeFlushTimer == null) {
+    // One bounded batch. Continuous edits cannot keep extending the delay.
+    window.__storeFlushTimer = setTimeout(() => {
+      window.__storeFlushTimer = null;
+      flushPendingStoreSave();
+    }, 200);
+  }
+  timedOutWrite = 0;
+  if (triggerAuto) {
+    if (usageOnly) usageDirty = true;
+    else localMutationSeq++;
     saveSyncRuntimeState();
   }
-  hasPendingStoreFlush = true;
-  clearTimeout(window.__storeFlushTimer);
-  if (flushImmediate) {
-    flushPendingStoreSave();
-  } else {
-    window.__storeFlushTimer = setTimeout(flushPendingStoreSave, 200);
-  }
-
   if (triggerAuto && !usageOnly && isAutoSyncEnabled()) {
     clearTimeout(window.__autoSyncTimer);
     window.__autoSyncTimer = setTimeout(() => {
       triggerCloudSync(true);
     }, 1000);
   }
+  return !hasPendingStoreFlush;
 }
 
-// Keep creation and its first version together. If the storage handoff throws,
-// leave the source form intact so retrying cannot insert a second copy.
-function createLocalEntry(fields, changeNote, prefix = 'mob-') {
+// Drafts are separate from the full library. Android verifies the encrypted
+// draft synchronously before queuing a snapshot. A WebView storage update can
+// still be in memory when the process dies, even after removeItem returned.
+function draftSlot(key, validDraft) {
+  const bridge = window.AndroidBridge;
+  const protectedDraft = bridge && bridge.loadDraft && bridge.saveDraft;
+  let active = null;
+  let waiting = [];
+  let recovered = [];
+  let persisted = '';
+  let blocked = false;
+  let migrating = false;
+
+  function write() {
+    try {
+      if (blocked) throw new Error();
+      const value = JSON.stringify({
+        ...active, pending: waiting.length ? waiting : undefined,
+        recovered: recovered.length ? recovered : undefined
+      });
+      if (protectedDraft) {
+        if (value === persisted || (!persisted && value === '{}' && !migrating)) return true;
+        if (bridge.saveDraft(key, value, persisted) !== true) throw new Error();
+        persisted = value;
+        if (migrating) {
+          migrating = false;
+          try { localStorage.removeItem(key); } catch (_) {}
+        }
+      } else if (value === '{}') localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      return true;
+    } catch (_) {
+      showToast('无法暂存草稿，请保留当前页面并检查存储空间');
+      return false;
+    }
+  }
+
+  function load() {
+    let saved;
+    try {
+      if (protectedDraft) {
+        persisted = bridge.loadDraft(key);
+        if (typeof persisted !== 'string') throw new Error();
+      }
+      const raw = persisted || localStorage.getItem(key);
+      if (!raw) return null;
+      saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error();
+      // Parseable data may still be from another schema. Do not migrate it
+      // to an empty draft, or allow pagehide to replace the only copy.
+      const { pending, recovered, ...draft } = saved;
+      if (Object.keys(draft).length && !validDraft(draft)) throw new Error();
+      if (pending !== undefined && (!Array.isArray(pending) ||
+          !pending.every(item => item && item.id && validDraft(item.draft)))) throw new Error();
+      if (recovered !== undefined && (!Array.isArray(recovered) || !recovered.every(validDraft))) throw new Error();
+      migrating = !!protectedDraft && !persisted;
+    } catch (_) {
+      blocked = true;
+      showBanner('无法读取本机草稿，已保留原数据。请检查设备后重试');
+      return null;
+    }
+    const { pending, recovered: backlog, ...draft } = saved;
+    active = Object.keys(draft).length ? draft : null;
+    recovered = backlog || [];
+    // A process can die after COMMIT but before the UI sees the receipt.
+    // New row IDs are unique. Existing rows also need the submitted revision.
+    const missing = new Map();
+    for (const item of pending || []) {
+      const row = store.entries.find(e => e.id === item.id);
+      if (diskDraftCommits.has(item.token) || (row && (!item.draft.entryId || row.updatedAt === item.updatedAt))) {
+        missing.delete(item.id);
+        continue;
+      }
+      // If consecutive edits failed, the newest form must be compared against
+      // the first uncommitted base. Otherwise a title from edit 1 is lost when
+      // edit 2 changes only the body.
+      const first = missing.get(item.id);
+      if (first && first.base) item.draft.base = first.base;
+      missing.set(item.id, item.draft);
+    }
+    for (const [id, value] of missing) {
+      if (active && active.entryId === id) active.base = value.base;
+      else recovered.push(value);
+    }
+    if (!active) active = recovered.shift() || null;
+    if (pending || backlog || migrating) write();
+    return active;
+  }
+
+  function prepare(entry, draft) {
+    if (!(window.AndroidBridge && AndroidBridge.saveStoreWithAck)) return null;
+    const receipt = { id: entry.id, updatedAt: entry.updatedAt, token: makeId('draft-'), through: sentWrite + 1, draft };
+    waiting.push(receipt);
+    active = null;
+    if (!write()) {
+      waiting.pop();
+      active = draft;
+      return false;
+    }
+    pendingDraftCommits.add(receipt.token);
+    return accepted => {
+      if (!accepted) {
+        pendingDraftCommits.delete(receipt.token);
+        waiting.pop();
+        active = draft;
+        write();
+        return;
+      }
+      afterStoreCommit(() => {
+        // A coalesced write needs just one encrypted cleanup per slot.
+        if (!pendingDraftCommits.has(receipt.token)) return;
+        waiting = waiting.filter(item => {
+          if (item.through > committedWrite) return true;
+          pendingDraftCommits.delete(item.token);
+          return false;
+        });
+        write();
+      });
+    };
+  }
+  return {
+    load, prepare, durable: !!protectedDraft,
+    save(value) { active = value; write(); },
+    count() { return recovered.length; },
+    next() { if (!active) { active = recovered.shift() || null; write(); } return active; }
+  };
+}
+
+// Register the draft before crossing the bridge. A rejected handoff leaves the
+// form intact; an asynchronous failure retries the same ID, never a new row.
+function persistEntry(entry, protection) {
+  if (storageLocked) return false;
+  const settle = protection && protection.slot.prepare(entry, protection.draft);
+  if (settle === false) return false;
+  // A verified native draft is already recoverable. Leave the expensive
+  // library serialization outside the tap handler and batch adjacent edits.
+  if (settle && protection.slot.durable) {
+    persistStore(true);
+    settle(true);
+    return true;
+  }
+  const accepted = persistStore(true, true, { reversible: true });
+  if (settle) settle(accepted);
+  return accepted;
+}
+
+function createLocalEntry(fields, changeNote, prefix = 'mob-', protection = null) {
   const now = new Date().toISOString();
   const id = makeId(prefix);
   const entry = {
@@ -563,8 +916,7 @@ function createLocalEntry(fields, changeNote, prefix = 'mob-') {
     id: id + '-v1', entryId: id, versionNumber: 1, title: entry.title,
     content: entry.content, changeNote, createdAt: now
   });
-  persistStore(true, true);
-  if (!hasPendingStoreFlush) return entry;
+  if (persistEntry(entry, protection)) return entry;
   store.entries.shift();
   store.versions.pop();
   return null;

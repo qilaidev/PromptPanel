@@ -1,5 +1,14 @@
-function showBanner(msg, withUndo = false, withInstall = false) {
+function showBanner(msg, withUndo = false, withInstall = false, action = '', entryId = '') {
+  if (writeFailed && action !== 'retry' && byId('bannerStrip').classList.contains('visible')) return;
   const strip = document.getElementById('bannerStrip');
+  clearTimeout(window.__toastTimer);
+  byId('toastEl').style.display = 'none';
+  strip.classList.remove('rejected-save');
+  const actionBtn = byId('bannerAction');
+  actionBtn.hidden = !action;
+  actionBtn.dataset.actionName = action;
+  actionBtn.dataset.entryId = entryId;
+  actionBtn.textContent = action === 'retry' ? '重试' : '查看';
   const undoBtn = document.getElementById('bannerUndoBtn');
   const installBtn = document.getElementById('bannerInstallBtn');
   document.getElementById('bannerText').textContent = msg;
@@ -11,16 +20,28 @@ function showBanner(msg, withUndo = false, withInstall = false) {
   }
   strip.classList.add('visible');
   clearTimeout(window.__bannerTimer);
-  const timeoutMs = withInstall ? 15000 : (withUndo ? 6500 : 5000);
-  window.__bannerTimer = setTimeout(() => {
-    strip.classList.remove('visible');
-    if (undoBtn) undoBtn.style.display = 'none';
-    if (installBtn) installBtn.style.display = 'none';
-  }, timeoutMs);
+  if (action === 'retry') return;
+  const timeoutMs = withInstall ? 15000 : (withUndo || action ? 6500 : 5000);
+  window.__bannerTimer = setTimeout(dismissBanner, timeoutMs);
+}
+
+function performBannerAction() {
+  const { actionName, entryId } = byId('bannerAction').dataset;
+  if (actionName === 'retry') return retryStoreWrite();
+  if (actionName !== 'view') return;
+  if (sheetStack.length) return showToast('请先关闭当前窗口');
+  dismissBanner();
+  if (!store.entries.some(e => e.id === entryId && !e.deletedAt)) return showToast('词条已删除');
+  openEditorSheet(entryId);
 }
 
 function dismissBanner() {
-  document.getElementById('bannerStrip').classList.remove('visible');
+  clearTimeout(window.__bannerTimer);
+  byId('bannerAction').hidden = true;
+  byId('bannerAction').dataset.actionName = '';
+  byId('bannerStrip').classList.remove('visible');
+  byId('bannerStrip').classList.remove('rejected-save');
+  if (writeFailed) updateSaveStatus();
   const undoBtn = document.getElementById('bannerUndoBtn');
   const installBtn = document.getElementById('bannerInstallBtn');
   if (undoBtn) undoBtn.style.display = 'none';
@@ -161,11 +182,37 @@ window.__onAppResume = function() {
   triggerSilentUpdateCheckIfNeeded(false);
 };
 
+// Never replace work in progress when recovering a queue of interrupted saves.
+function updateDraftActions() {
+  for (const [id, slot, kind] of [['restoreJotBtn', jotDrafts, '速记'], ['restoreEditorBtn', editorDrafts, '词条']]) {
+    const button = byId(id);
+    button.hidden = !slot.count();
+    button.textContent = '恢复' + kind + '草稿 (' + slot.count() + ')';
+  }
+}
+
+function restoreNextJot() {
+  if (!jotDrafts.count() || sheetStack.length) return;
+  if (searchOpen) closeLibrarySearch();
+  if (currentTab !== 1) switchTab(1);
+  if (byId('mobileQuickJotInput').value) return showToast('请先处理当前速记');
+  restoreJotDraft(jotDrafts.next());
+  resizeJot();
+  updateDraftActions();
+}
+
+function restoreNextEditor() {
+  if (!editorDrafts.count() || sheetStack.length) return;
+  restoreEditorDraft(editorDrafts.next());
+  updateDraftActions();
+}
+
 function saveLocalWork() {
   if (storageLocked) return;
   saveJotDraft();
   saveEditorDraftNow();
-  flushPendingStoreSave();
+  // Background WebViews can suspend timers before the remaining parts run.
+  flushPendingStoreSave(false, true);
 }
 
 document.addEventListener('visibilitychange', function() {
@@ -182,6 +229,7 @@ const entryListScrollEl = document.getElementById('entryList');
 if (entryListScrollEl) {
   entryListScrollEl.addEventListener('scroll', function() {
     lastListScrollTimeMs = Date.now();
+    queueListUpdate();
   }, { passive: true });
 }
 
@@ -213,6 +261,7 @@ function hydrateSafeAreaInsets() {
       if (typeof insets.top === 'number') st.setProperty('--safe-top', insets.top + 'px');
       if (typeof insets.bottom === 'number') st.setProperty('--safe-bottom', insets.bottom + 'px');
       if (typeof insets.ime === 'number') st.setProperty('--ime-bottom', insets.ime + 'px');
+      queueFieldReveal();
     }
   } catch (e) {}
 }
@@ -253,6 +302,8 @@ document.addEventListener('click', function(event) {
     if (byId('searchInput').value.trim()) searchCompletedExpanded = !searchCompletedExpanded;
     else completedExpanded = !completedExpanded;
     render();
+  } else if (action === 'expand-version') {
+    toggleVersionText(el);
   } else if (action === 'copy-version') {
     copyVersionContent(el.dataset.versionId);
   } else if (action === 'rollback-version') {
@@ -269,19 +320,76 @@ function setSystemAppearance(dark) {
   document.documentElement.setAttribute('data-system-theme', dark ? 'dark' : 'light');
 }
 
+// Android may focus the textarea before the keyboard or the save bar has
+// resized the sheet. Scroll only its own container, never the library behind it.
+let revealFrame = 0;
+function queueFieldReveal() {
+  if (revealFrame) return;
+  revealFrame = requestAnimationFrame(() => {
+    revealFrame = 0;
+    revealFocusedField();
+  });
+}
+
+function revealFocusedField() {
+  const active = document.activeElement;
+  if (!active || !active.closest || !['TEXTAREA', 'INPUT'].includes(active.tagName)) return;
+  const scroller = active.closest('.sheet-body, .settings-body');
+  if (!scroller || !scroller.clientHeight) return;
+  if (scroller.id === 'editorBody') {
+    scroller.style.setProperty('--field-room', Math.max(44, scroller.clientHeight - 16) + 'px');
+  }
+  const view = scroller.getBoundingClientRect();
+  const field = active.getBoundingClientRect();
+  if (field.top < view.top + 6 || field.height > view.height - 12) {
+    scroller.scrollTop += field.top - view.top - 6;
+  } else if (field.bottom > view.bottom - 6) {
+    scroller.scrollTop += field.bottom - view.bottom + 6;
+  }
+}
+
+// An empty quick composer collapses on blur. Do not move the list between
+// pointerdown and the click that follows pointerup. No default gestures are
+// intercepted, so scrolling and keyboard navigation keep their normal focus.
+let jotPress = null;
+function startJotPress(event) {
+  if (event.isPrimary === false) return;
+  jotPress = document.documentElement.classList.contains('writing-jot') ? event : null;
+}
+function endJotPress(event) {
+  const press = jotPress;
+  if (!press || press.pointerId !== event.pointerId) return;
+  requestAnimationFrame(() => {
+    if (jotPress !== press) return;
+    jotPress = null;
+    updateInputLayout();
+  });
+}
+document.addEventListener('pointerdown', startJotPress, true);
+document.addEventListener('pointerup', endJotPress, true);
+document.addEventListener('pointercancel', endJotPress, true);
+window.addEventListener('blur', () => { jotPress = null; updateInputLayout(); });
+
 // Modern hosts send IME insets. Older ones resize the WebView itself.
 function updateInputLayout() {
+  if (jotPress && !sheetStack.length && currentTab === 1 && !searchOpen) return;
   const active = document.activeElement;
   const root = document.documentElement;
   const editing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
-  root.classList.toggle('short-input', !!editing && window.innerHeight < 400);
+  // A press can blur an input before the click. Keep results and sheet
+  // controls stationary throughout the press, even with a hardware keyboard.
   const withinTools = active && active.closest && active.closest('.composer-tools');
-  root.classList.toggle('writing-jot', active === byId('mobileQuickJotInput') ||
-    (!!withinTools && root.classList.contains('writing-jot')));
+  const writing = active === byId('mobileQuickJotInput') ||
+    (!!withinTools && root.classList.contains('writing-jot'));
+  const fixedLayout = sheetStack.length || (searchOpen && mainSegment === 'library');
+  // On older WebViews a portrait phone can shrink to 320 × 298 with the IME.
+  const constrained = window.innerHeight < 270 || (window.innerWidth < 520 && window.innerHeight < 400);
+  root.classList.toggle('short-input', fixedLayout ? constrained : !!(editing || writing) && window.innerHeight < 400);
+  root.classList.toggle('writing-jot', writing);
 }
 byId('searchInput').addEventListener('compositionend', () => onSearchInput());
 byId('refSearchInput').addEventListener('compositionend', () => onRefSearchInput());
-document.addEventListener('focusin', updateInputLayout);
+document.addEventListener('focusin', () => { updateInputLayout(); queueFieldReveal(); });
 document.addEventListener('focusout', () => requestAnimationFrame(updateInputLayout));
 
 if (window.matchMedia) {
@@ -299,6 +407,8 @@ for (const id of ['syncEndpoint', 'syncToken']) {
   });
 }
 window.addEventListener('resize', () => {
+  queueListUpdate();
+  queueFieldReveal();
   updateInputLayout();
   if (currentTab === 1) resizeJot();
   if (byId('editorModal').classList.contains('open')) resizeTitle();
@@ -319,6 +429,7 @@ if (storageLocked) {
   render();
   resizeJot();
   restoreEditorDraft();
+  updateDraftActions();
   if (isAutoSyncEnabled() && getSyncCredentials().ep) {
     setTimeout(function() { triggerCloudSync(true); }, 900);
   }

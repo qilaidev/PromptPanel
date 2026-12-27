@@ -38,7 +38,7 @@ keytool -genkeypair -alias tests -keystore "$WORK/test.p12" -keyalg RSA -keysize
     -storepass:env PP_TEST_PASSWORD -keypass:env PP_TEST_PASSWORD -dname 'CN=Storage Tests' >/dev/null 2>&1
 "$TOOLS/apksigner" sign --ks "$WORK/test.p12" --ks-pass env:PP_TEST_PASSWORD "$WORK/tests.apk"
 unset PP_TEST_PASSWORD
-device install "$WORK/tests.apk"
+device install --no-incremental "$WORK/tests.apk"
 INSTALLED=1
 for phase in migrate restart; do
     device shell am force-stop "$APP"

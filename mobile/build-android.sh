@@ -300,7 +300,8 @@ echo "[android-build] Linking APK resources and assets..."
     "${WORK_DIR}/compiled_res.zip"
 
 echo "[android-build] Compiling Java sources..."
-javac -source 1.8 -target 1.8 \
+# Build Tools 34 needs parameter names on the synthetic ValueCallback bridge emitted by JDK 21.
+javac -parameters -source 1.8 -target 1.8 \
     -bootclasspath "$PLATFORM_JAR" \
     -encoding UTF-8 \
     -d "$CLASSES_DIR" \

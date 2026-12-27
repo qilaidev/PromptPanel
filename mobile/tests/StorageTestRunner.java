@@ -45,6 +45,7 @@ public final class StorageTestRunner extends Instrumentation {
                 rollback();
                 fullDatabase();
                 legacy();
+                recordCompatibility();
                 largeStore();
             } else {
                 restart();
@@ -186,6 +187,29 @@ public final class StorageTestRunner extends Instrumentation {
             blocked(new SecureStorage(db, sp, unavailable));
             check(!unavailable.attemptedCreation && raw.equals(field(db, SecureStorage.STORE)));
 
+            stage = "draft isolation, encryption and optimistic concurrency";
+            String draft = "{\"text\":\"未发送的便签\"}";
+            check(retry.readDraft(SecureStorage.JOT_DRAFT).isEmpty());
+            retry.saveDraft(SecureStorage.JOT_DRAFT, draft, "");
+            retry.saveDraft(SecureStorage.EDITOR_DRAFT, "{}", "");
+            check(!field(db, SecureStorage.JOT_DRAFT).contains("未发送的便签"));
+            check(draft.equals(retry.readDraft(SecureStorage.JOT_DRAFT)));
+            boolean rejectedWrite = false;
+            try { retry.saveDraft(SecureStorage.JOT_DRAFT, "{}", ""); }
+            catch (java.io.IOException expected) { rejectedWrite = true; }
+            check(rejectedWrite && draft.equals(retry.readDraft(SecureStorage.JOT_DRAFT)));
+            rejectedWrite = false;
+            try { retry.saveDraft(SecureStorage.CONFIG, "{}", ""); }
+            catch (java.io.IOException expected) { rejectedWrite = true; }
+            check(rejectedWrite && token.equals(retry.config().token));
+            db.execSQL("CREATE TRIGGER fail_draft BEFORE INSERT ON kv_store WHEN NEW.k='promptpanel_jot_draft_v1' "
+                    + "BEGIN SELECT RAISE(ABORT,'fixture'); END");
+            rejectedWrite = false;
+            try { retry.saveDraft(SecureStorage.JOT_DRAFT, "{}", draft); }
+            catch (Exception expected) { rejectedWrite = true; }
+            db.execSQL("DROP TRIGGER fail_draft");
+            check(rejectedWrite && draft.equals(retry.readDraft(SecureStorage.JOT_DRAFT)));
+
             stage = "credential write rollback";
             String original = field(db, SecureStorage.CONFIG);
             db.execSQL("CREATE TRIGGER fail_config BEFORE INSERT ON kv_store WHEN NEW.k='sync_config_v2' "
@@ -304,6 +328,36 @@ public final class StorageTestRunner extends Instrumentation {
         }
     }
 
+    private void recordCompatibility() throws Exception {
+        stage = "v2 record boundaries and legacy readers";
+        LocalCipher local = LocalCipher.open(localOnly, false, true);
+        // Includes the 16-byte GCM tag. Exercise padding on both sides of
+        // the chunk boundary and compare with the original one-shot reader.
+        StringBuilder plain = new StringBuilder("好🌐");
+        for (int i = 7; i < 48 * 1024 - 17; i++) plain.append('a');
+        for (int i = 0; i < 5; i++) {
+            String value = plain.toString();
+            String raw = local.seal("library", value);
+            String body = raw.substring(raw.indexOf(':', LocalCipher.PRIVATE_FILE.length()) + 1);
+            byte[] bytes = Base64.decode(body, Base64.NO_WRAP);
+            check(bytes.length == 48 * 1024 - 1 + i && base64(bytes).equals(body));
+            check(value.equals(local.openValue("library", raw)));
+            plain.append('a');
+        }
+        stage = "malformed library remains untouched";
+        int index = 0;
+        for (String value : new String[]{"{\"entries\":[]}", "{\"projects\":[],\"entries\":{}}",
+                SAMPLE.replace("\"versions\":[]", "\"versions\":null"), SAMPLE + "{}",
+                "{\"projects\":[],\"entries\":[{\"id\":}]}"}) {
+            String name = "malformed" + index++;
+            try (SQLiteDatabase db = database(name)) {
+                seed(db, SecureStorage.STORE, value);
+                blocked(new SecureStorage(db, prefs(name), localOnly));
+                check(value.equals(field(db, SecureStorage.STORE)));
+            }
+        }
+    }
+
     private void largeStore() throws Exception {
         stage = "multi-window library and snapshot-only recovery";
         StringBuilder text = new StringBuilder();
@@ -314,6 +368,11 @@ public final class StorageTestRunner extends Instrumentation {
             SecureStorage store = new SecureStorage(db, sp, localOnly);
             check(store.open().isEmpty());
             store.saveLibrary(large, 32, true);
+            try (Cursor c = db.rawQuery("SELECT typeof(v),substr(v,1,5),typeof(payload),v=payload " +
+                    "FROM kv_store CROSS JOIN store_snapshots WHERE k=?", new String[]{SecureStorage.STORE})) {
+                check(c.moveToFirst() && "text".equals(c.getString(0)) && LocalCipher.PRIVATE_FILE.equals(c.getString(1)));
+                check("text".equals(c.getString(2)) && c.getInt(3) == 1);
+            }
             check(large.equals(new SecureStorage(db, sp, localOnly).open()));
             db.execSQL("DELETE FROM kv_store WHERE k=?", new Object[]{SecureStorage.STORE});
             SecureStorage restored = new SecureStorage(db, sp, localOnly);
@@ -338,6 +397,8 @@ public final class StorageTestRunner extends Instrumentation {
                     + "SELECT substr(payload,1,5) FROM store_snapshots", null)) {
                 while (c.moveToNext()) check(prefix.equals(c.getString(0)));
             }
+            check(store.readDraft(SecureStorage.JOT_DRAFT).contains("未发送的便签"));
+            check("{}".equals(store.readDraft(SecureStorage.EDITOR_DRAFT)));
             String before = field(db, SecureStorage.CONFIG);
             if (!legacy) {
                 boolean stale = false;

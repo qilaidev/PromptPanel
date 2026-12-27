@@ -276,7 +276,7 @@ select { cursor: pointer; min-height: 44px; max-width: 100%; }
   overscroll-behavior: contain;
   min-height: 0;
 }
-#entryList { padding-bottom: 20px; }
+#entryList { position: relative; padding-bottom: 20px; overflow-anchor: none; }
 .entry-swipe-wrap { position: relative; overflow: hidden; touch-action: pan-y; }
 .swipe-bg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; color: #fff; padding: 0 8px; font-size: 13px; visibility: hidden; }
 .swiping-left { visibility: visible; justify-content: flex-end; background: #b93139; }
@@ -410,7 +410,7 @@ mark { background: var(--selected); color: var(--accent); font-weight: 600; text
 .composer textarea::placeholder { color: inherit; opacity: .82; }
 .composer-tools { margin-top: 3px; gap: 0; }
 .composer button { color: inherit; border-radius: 8px; }
-.kind-picker { gap: 3px; margin-right: auto; }
+.kind-picker { flex: none; gap: 3px; margin-right: auto; white-space: nowrap; }
 .kind-picker button { position: relative; isolation: isolate; min-width: 44px; padding-inline: 9px; font-size: 14px; opacity: .78; }
 .kind-picker button[aria-pressed="true"] { opacity: 1; }
 .kind-picker button[aria-pressed="true"]::before, .composer button:active::before {
@@ -430,9 +430,13 @@ mark { background: var(--selected); color: var(--accent); font-weight: 600; text
   flex: none;
   color: var(--accent);
   background: var(--on-accent);
-  width: 44px; height: 44px;
+  min-width: 72px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0 9px;
   margin-left: 6px;
-  border-radius: 50%;
+  border-radius: 12px;
 }
 .composer .send-btn:disabled { opacity: .68; }
 /* Keep both capture modes and paste available before typing. Expanding
@@ -448,7 +452,9 @@ mark { background: var(--selected); color: var(--accent); font-weight: 600; text
 :root:not(.writing-jot) .composer:not(.has-text) .jot-tag,
 :root:not(.writing-jot) .composer:not(.has-text) .send-btn,
 :root:not(.writing-jot) .composer:not(.has-text) .kind-picker svg { display: none; }
-.send-btn svg { stroke-width: 2.1; }
+@media (max-width: 425px) {
+  .composer .kind-picker svg { display: none; }
+}
 .bottom-nav {
   border-top: 1px solid var(--rule);
   height: var(--nav-height);
@@ -619,7 +625,7 @@ mark { background: var(--selected); color: var(--accent); font-weight: 600; text
 .picker svg:last-of-type { width: 14px; height: 14px; }
 #draftPinPill { margin-left: auto; }
 #draftDonePill { margin-right: -8px; }
-#fieldTitle { font-size: 26px; font-weight: 600; line-height: 36px; min-height: 36px; max-height: 144px; }
+#fieldTitle { font-size: 26px; font-weight: 600; line-height: 36px; min-height: 44px; max-height: 144px; }
 .tag-row { gap: 6px; font-size: 13px; color: var(--text-muted); border-bottom: 1px solid var(--rule); }
 #fieldTags { min-height: 48px; font-size: 14px; color: var(--text-sub); }
 #charCountLabel { flex: none; }
@@ -635,6 +641,7 @@ mark { background: var(--selected); color: var(--accent); font-weight: 600; text
 .tag-row:focus-within, #fieldTitle:focus { box-shadow: inset 0 -1px var(--accent); }
 #fieldContent.code:focus { box-shadow: inset 0 0 0 1px var(--accent); }
 #fieldTitle:focus, #fieldTags:focus, #fieldContent:focus { outline: none; }
+#fieldContent:not(.code):focus-visible { box-shadow: inset 0 -1px var(--accent); }
 .detail-info { display: flex; gap: 8px; padding: 12px 0; }
 #versionPillBadge { flex: none; font-weight: 600; }
 #dirtySaveBar { display: none; }
@@ -661,7 +668,7 @@ summary { padding: 14px 0; font-size: 15px; color: var(--text-sub); }
   -webkit-user-select: text;
   user-select: text;
 }
-.version-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.version-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .ref-selects { display: flex; gap: 16px; }
 .ref-selects label { flex: 1; font-size: 14px; color: var(--text-muted); }
 .ref-selects select { min-height: 44px; font-size: 15px; }
@@ -699,10 +706,26 @@ summary { padding: 14px 0; font-size: 15px; color: var(--text-sub); }
   color: var(--surface);
   box-shadow: var(--shadow);
 }
-#bannerStrip { top: calc(var(--safe-top) + 8px); align-items: center; gap: 8px; padding: 4px 4px 4px 16px; }
-#bannerStrip.visible { display: flex; }
-#bannerStrip button { color: inherit; flex: none; min-width: 44px; }
-#bannerText { flex: 1; max-height: 28vh; overflow-y: auto; padding-block: 8px; }
+.draft-actions { display: flex; justify-content: center; }
+.draft-actions button { font-size: 14px; }
+#saveIndicator {
+  position: fixed;
+  right: calc(var(--safe-right) + 16px);
+  bottom: calc(var(--bottom) + var(--nav-height) + 8px);
+  z-index: 10;
+  padding: 0 12px;
+  font-size: 14px;
+  color: var(--surface);
+  background: var(--danger);
+  box-shadow: var(--shadow);
+}
+#saveIndicator:disabled { opacity: .95; background: var(--text); pointer-events: none; }
+#bannerStrip { bottom: calc(var(--bottom) + var(--nav-height) + 8px); align-items: center; gap: 8px; padding: 4px 4px 4px 16px; }
+#bannerStrip.visible { display: flex; pointer-events: none; }
+#bannerStrip.visible ~ #toastEl { top: calc(var(--safe-top) + 8px); bottom: auto; }
+#saveIndicator:not([hidden]) ~ #toastEl { display: none !important; }
+#bannerStrip button { pointer-events: auto; color: inherit; flex: none; min-width: 44px; }
+#bannerText { pointer-events: auto; overflow-wrap: anywhere; flex: 1; max-height: 28vh; overflow-y: auto; padding-block: 8px; }
 #toastEl { bottom: calc(var(--bottom) + var(--nav-height) + 8px); width: fit-content; max-width: min(86%, 480px); text-align: center; pointer-events: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) {
@@ -759,6 +782,13 @@ summary { padding: 14px 0; font-size: 15px; color: var(--text-sub); }
   .entry-meta .tags .extra-tag { display: none; }
   .list-bar { gap: 4px; }
   .btn-row > button { padding-inline: 4px; }
+}
+/* Keep both kinds on one line at large text sizes, including WebViews
+   without logical padding or flex gap. Let tools wrap before labels do. */
+@media (max-width: 360px) {
+  .composer-tools { flex-wrap: wrap; }
+  .composer .kind-picker button { padding: 0 3px; }
+  .composer .send-btn { padding: 0 4px; margin-left: auto; }
 }
 @media (max-width: 339px) {
   #quickTabs small { display: none; }
@@ -822,6 +852,10 @@ summary { padding: 14px 0; font-size: 15px; color: var(--text-sub); }
 }
 :root.keyboard .topbar, :root.keyboard .bottom-nav,
 :root.short-input .topbar, :root.short-input .bottom-nav { display: none; }
+:root.keyboard #bannerStrip, :root.keyboard #saveIndicator, :root.keyboard #toastEl,
+:root.short-input #bannerStrip, :root.short-input #saveIndicator, :root.short-input #toastEl {
+  bottom: calc(var(--bottom) + 8px);
+}
 :root.keyboard #librarySearch, :root.short-input #librarySearch { margin-top: 0; }
 :root.keyboard .app-shell, :root.short-input .app-shell { padding: 4px 0 0; }
 :root.keyboard .composer, :root.short-input .composer { margin-block: 4px; padding-block: 8px; }
@@ -833,4 +867,30 @@ summary { padding: 14px 0; font-size: 15px; color: var(--text-sub); }
 @media (orientation: landscape) {
   :root.keyboard .list-bar { display: none; }
   :root.keyboard .sheet-header, :root.keyboard #dirtySaveBar { padding-block: 0; min-height: 44px; }
+}
+
+:root.keyboard #fieldContent, :root.short-input #fieldContent {
+  flex: none;
+  min-height: 44px;
+  height: var(--field-room, 168px);
+  padding-block: 8px;
+}
+/* A landscape IME can leave room for only one action bar. Keep Back,
+   Discard and Save reachable together while the body scrolls independently. */
+@media (orientation: landscape) and (min-width: 520px), (max-height: 269px) {
+  :root.keyboard #editorModal.dirty .sheet, :root.short-input #editorModal.dirty .sheet { position: relative; }
+  :root.keyboard #editorModal.dirty .sheet-header button:not(:first-child),
+  :root.short-input #editorModal.dirty .sheet-header button:not(:first-child) { display: none; }
+  :root.keyboard #dirtySaveBar.visible, :root.short-input #dirtySaveBar.visible {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 var(--edge) 0 0;
+    border: none;
+    background: var(--surface);
+  }
+  :root.short-input #editorModal .sheet-header { min-height: 44px; padding: 0 var(--edge); }
+  :root.keyboard #editorBody, :root.short-input #editorBody { padding-top: 0; padding-bottom: 8px; }
 }

@@ -18,10 +18,10 @@ enum HashtagExtractor {
             while index < line.endIndex {
                 let character = line[index]
                 let isTokenStart = output.last?.isWhitespace ?? true
-                if character == "#", isTokenStart {
+                if isTokenStart, character == "#" || character == "＃" {
                     let end = line[index...].firstIndex(where: \.isWhitespace) ?? line.endIndex
                     let body = line[line.index(after: index)..<end].trimmingCharacters(in: trailingPunctuation)
-                    if !body.isEmpty, !body.hasPrefix("#") {
+                    if !body.isEmpty, !body.hasPrefix("#"), !body.hasPrefix("＃") {
                         tags.append(body)
                         removedAny = true
                         // 标签前后各有空白时只保留前面那段，避免留下双空格。

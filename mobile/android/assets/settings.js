@@ -279,15 +279,9 @@ window.__onInstallPermissionDenied = function() {
   showBanner('尚未授予「允许安装未知应用」权限，请在系统设置开启后再次点击「立即安装」');
 };
 
-window.__onStorageError = function(msg) {
-  // The native writer reports errors after accepting a snapshot. Keep the latest
-  // in-memory library pending for the next lifecycle flush, without a retry loop.
-  hasPendingStoreFlush = true;
-  lastSyncedRevision = null;
-  lastSyncedMutationSeq = -1;
-  saveSyncRuntimeState();
-  byId('toastEl').style.display = 'none';
-  showBanner('本地数据库写入失败，请先导出词库备份。' + (msg || '请检查存储空间'));
+// Older hosts report write errors without an acknowledgement ticket.
+window.__onStorageError = function() {
+  reportWriteFailure('本地数据库写入失败，请重试或导出词库备份');
 };
 
 function onTapTopbarSync() {
@@ -660,7 +654,7 @@ function confirmImportJson() {
     closeModals();
     renderSettingsView();
     render();
-    showBanner(`导入完成：新增分组 ${s.pNew}，新增词条 ${s.eNew}，更新 ${s.eUpd}`);
+    afterStoreCommit(() => showBanner(`导入完成：新增分组 ${s.pNew}，新增词条 ${s.eNew}，更新 ${s.eUpd}`));
   } catch (e) {
     showToast('导入失败：' + e.message);
   }

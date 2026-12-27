@@ -357,7 +357,10 @@ enum ReliabilityRegressionSuite {
         let result = HashtagExtractor.extract(from: "  if a  ==  b #todo\n\n    return #x1 done\n#only")
         try expect(result.text == "if a  ==  b\n\n    return done", "缩进与连续空格必须保留：\(result.text)")
         try expect(result.tags == ["todo", "x1", "only"], "标签解析错误：\(result.tags)")
-        try expect(HashtagExtractor.extract(from: "a#b ## 标题").tags.isEmpty, "词中井号与 Markdown 标题不是标签")
+        let mobile = HashtagExtractor.extract(from: "跟进 ＃PromptPanelAndroid #PromptPanelDesktop ＃123456789🌱成长")
+        try expect(mobile.text == "跟进", "全角标签不应留在正文里")
+        try expect(mobile.tags == ["PromptPanelAndroid", "PromptPanelDesktop", "123456789🌱成长"], "跨端保留完整的长标签")
+        try expect(HashtagExtractor.extract(from: "a#b ## 标题 ＃＃ 小标题").tags.isEmpty, "词中井号与 Markdown 标题不是标签")
     }
 
     /// 与真实服务端联调：设置 `PROMPTPANEL_E2E_SYNC_URL` 后才运行，见 server/README.md。
@@ -447,5 +450,51 @@ struct ReliabilityRegressionSwiftTestingSuite {
     @Test func unreadableStore() throws { try ReliabilityRegressionSuite.unreadableStoreIsNotReplaced() }
     @Test func hashtagExtraction() throws { try ReliabilityRegressionSuite.hashtagExtractionKeepsFormatting() }
     @Test func twoDevicesAgainstRealServer() async throws { try await ReliabilityRegressionSuite.twoDevicesAgainstRealServer() }
+
+    #if PROMPTPANEL_ANDROID_INTEROP
+    // Invoked only by the isolated Android harness. Start with a fresh Mac
+    // database at every step so that no assertion can pass from cached data.
+    @Test func androidPeer() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let step = try require(env["PP_PEER_STEP"])
+        let runID = try require(env["PP_PEER_RUN"])
+        let port = try require(env["PP_PEER_PORT"].flatMap(UInt16.init))
+        try expect(runID.count == 32 && runID.allSatisfy(\.isHexDigit), "测试编号无效")
+        let endpoint = "http://127.0.0.1:\(port)/v1/sync"
+        let token = "interop-" + runID
+        let mac = try Device()
+        _ = try await mac.sync.syncNow(endpoint: endpoint, apiKey: token)
+        let rows = try mac.entries.fetchAll().filter { $0.tags.contains("PromptPanelAndroid") }
+        try expect(rows.count == 1, "应该只收到一条带测试标签的便签")
+        let row = try require(rows.first)
+        try expect(row.tags == ["PromptPanelAndroid", "PromptPanelDesktop", "123456789🌱成长"], "长标签跨端应保持完整")
+        let title: String
+        let body: String
+        switch step {
+        case "pairStart":
+            try expect(row.title == "跨端原文" && row.content == "跨端原文", "手机改标题前的快照不符")
+            title = row.title
+            body = "电脑先改正文"
+        case "pairBody":
+            try expect(row.title == "手机先改标题" && row.content == "电脑先改正文", "手机标题和电脑正文应同时保留")
+            title = "电脑再改标题"
+            body = row.content
+        case "pairTitle":
+            try expect(row.title == "电脑再改标题" && row.content == "手机再改正文", "电脑标题和手机正文应同时保留")
+            let history = try mac.entries.fetchVersions(forEntryId: row.id)
+            for text in ["跨端原文", "电脑先改正文", "手机再改正文"] {
+                try expect(history.contains { $0.content == text }, "历史缺少一版正文")
+            }
+            print("PASS Mac " + step)
+            return
+        default:
+            throw ExpectationFailure(message: "未知联调步骤", line: #line)
+        }
+        _ = try mac.entries.updateEditableFields(id: row.id, title: title, content: body, type: row.type,
+                                                 projectId: row.projectId, tags: row.tags, isPinned: row.isPinned)
+        _ = try await mac.sync.syncNow(endpoint: endpoint, apiKey: token)
+        print("PASS Mac " + step)
+    }
+    #endif
 }
 #endif
