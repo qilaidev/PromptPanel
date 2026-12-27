@@ -654,7 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ?? (try? projectRepository.fetchById(Constants.inboxProjectId))?.id
             ?? (try? projectRepository.fetchDefault())?.id
             ?? Constants.inboxProjectId
-        let title = MainWindowViewModel.deriveEntryTitle(from: rawText, fallback: "剪贴板便签")
+        let title = Entry.deriveTitle(from: rawText, fallback: "剪贴板便签")
         let entry = Entry(
             projectId: targetProjectId,
             title: title,

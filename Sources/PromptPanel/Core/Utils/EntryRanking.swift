@@ -1,44 +1,9 @@
 import Foundation
 import GRDB
 
-/// How entries are ranked in the quick panel and the library.
-///
-/// The original PRD order was `是否置顶 → 手动排序值 → 最近使用时间 → 使用次数`, and it had
-/// two problems that only showed up against a real library:
-///
-/// 1. `use_count` could never fire. It sat behind `last_used_at`, which is a
-///    second-precision timestamp — two entries practically never share one, so the
-///    tiebreaker below it was unreachable. Usage frequency had *no* effect on the order.
-/// 2. `sort_order` outranked everything but pinning, and nothing in the UI ever wrote it
-///    (`updateSortOrder` was only ever called from tests). Entries that picked up a value
-///    from an import were nailed above the list forever, no matter how little they were
-///    used, with no way to clear them.
-///
-/// The order is now `是否完成(未完成优先) → 是否置顶 → frecency → 最近使用时间 → 使用次数 → …`, where frecency decays
-/// an entry's use count by how long it has been sitting untouched:
-///
-///     score = use_count × 2 ^ (−age_in_days / halfLifeDays)
-///
-/// One parameter with one meaning: after `halfLifeDays` without use, an entry counts for
-/// half as much. A prompt used 600 times this week outranks one used 3 times in July, and a
-/// once-hot prompt nobody has touched in a year sinks on its own instead of holding the top
-/// slot forever on historical volume alone.
-///
-/// A continuous curve rather than coarse age buckets, because buckets have cliffs: an entry
-/// that crossed a boundary overnight jumped several places for no reason the user could see,
-/// and the boundaries themselves were six unexplainable magic numbers.
-///
-/// **SQL and Swift run the same code.** `databaseFunction` registers `score(useCount:…)` with
-/// SQLite, so the repository's `ORDER BY` and the panel's in-memory comparator apply the same
-/// formula — not "generated from one table", literally the same function. That also keeps the
-/// ordering independent of whether this SQLite was built with the optional math extension
-/// (`pow`/`exp` are not guaranteed to exist).
-///
-/// The one thing that is not bit-identical between the two is `now`: SQL binds it through
-/// GRDB, which round-trips a `Date` at millisecond precision, while the in-memory sort passes
-/// a full-precision `Date`. That shifts every score by the same sub-millisecond factor, so it
-/// can only reorder entries whose scores already agree to ~10 significant digits — entries
-/// that are interchangeable to the user by construction.
+/// The quick panel uses the repository order as its shortcut order.
+/// Each 90 days without use halves an entry's effective use count.
+/// SQLite calls this Swift implementation even when built without math extensions.
 enum EntryRanking {
     /// Days without use after which an entry counts for half as much.
     ///
@@ -56,25 +21,15 @@ enum EntryRanking {
     /// Name of the SQL function that exposes `score` to `ORDER BY`.
     static let sqlFunctionName = "pp_frecency"
 
-    static func ageInDays(from lastUsedAt: Date, to now: Date) -> Double {
-        now.timeIntervalSince(lastUsedAt) / 86_400
-    }
-
     static func score(useCount: Int, lastUsedAt: Date?, now: Date) -> Double {
-        guard useCount > 0, let lastUsedAt else {
-            return neverUsedScore
-        }
-        // A negative age (a clock that moved backwards, or an imported future timestamp)
-        // is clamped rather than amplified: without this, a timestamp a year in the future
-        // would score 4× its use count and park itself at the top.
-        let ageDays = max(ageInDays(from: lastUsedAt, to: now), 0)
-        return Double(useCount) * pow(2, -ageDays / halfLifeDays)
+        score(useCount: useCount, lastUsedAt: lastUsedAt, nowTimestamp: now.timeIntervalSince1970)
     }
 
     static func score(useCount: Int, lastUsedAt: Date?, nowTimestamp: TimeInterval) -> Double {
         guard useCount > 0, let lastUsedAt else {
             return neverUsedScore
         }
+        // Future timestamps and clock drift must never amplify an entry’s use count.
         let ageDays = max((nowTimestamp - lastUsedAt.timeIntervalSince1970) / 86_400, 0)
         return Double(useCount) * pow(2, -ageDays / halfLifeDays)
     }
@@ -105,13 +60,8 @@ enum EntryRanking {
         return score(useCount: useCount, lastUsedAt: lastUsedAt, now: now)
     }
 
-    /// `ORDER BY` for every list the user reads, so the four repository queries stay in step.
-    ///
-    /// The clause carries exactly one bind parameter — `now`, for `pp_frecency` — which the
-    /// caller must append after its own arguments.
-    ///
-    /// `sort_order` is deliberately absent; see the type documentation. The column is kept so
-    /// import/export round-trips stay compatible, but nothing ranks by it any more.
+    /// Append a single timestamp after the scope and search arguments.
+    /// Manual sort_order is retained only for import/export compatibility.
     static func sqlOrderByClause(includeProjectPriority: Bool) -> String {
         let projectPriority = includeProjectPriority ? "\n    project_priority ASC," : ""
         return """
@@ -124,55 +74,5 @@ enum EntryRanking {
                 entries.updated_at DESC,
                 entries.id ASC
             """
-    }
-
-    /// The comparator behind `sqlOrderByClause`, for the panel's in-memory re-sort.
-    static func isOrderedBefore(_ lhs: Entry, _ rhs: Entry, currentProjectId: String?, now: Date) -> Bool {
-        let lhsScore = score(useCount: lhs.useCount, lastUsedAt: lhs.lastUsedAt, now: now)
-        let rhsScore = score(useCount: rhs.useCount, lastUsedAt: rhs.lastUsedAt, now: now)
-        return isOrderedBeforeWithPrecomputedScore(
-            lhs,
-            lhsScore: lhsScore,
-            rhs,
-            rhsScore: rhsScore,
-            currentProjectId: currentProjectId
-        )
-    }
-
-    static func isOrderedBeforeWithPrecomputedScore(
-        _ lhs: Entry,
-        lhsScore: Double,
-        _ rhs: Entry,
-        rhsScore: Double,
-        currentProjectId: String?
-    ) -> Bool {
-        if lhs.isCompleted != rhs.isCompleted {
-            return !lhs.isCompleted
-        }
-        if lhs.isPinned != rhs.isPinned {
-            return lhs.isPinned
-        }
-        if lhsScore != rhsScore {
-            return lhsScore > rhsScore
-        }
-        let lhsLastUsedAt = lhs.lastUsedAt ?? .distantPast
-        let rhsLastUsedAt = rhs.lastUsedAt ?? .distantPast
-        if lhsLastUsedAt != rhsLastUsedAt {
-            return lhsLastUsedAt > rhsLastUsedAt
-        }
-        if lhs.useCount != rhs.useCount {
-            return lhs.useCount > rhs.useCount
-        }
-        if let currentProjectId {
-            let lhsCurrent = lhs.projectId == currentProjectId
-            let rhsCurrent = rhs.projectId == currentProjectId
-            if lhsCurrent != rhsCurrent {
-                return lhsCurrent
-            }
-        }
-        if lhs.updatedAt != rhs.updatedAt {
-            return lhs.updatedAt > rhs.updatedAt
-        }
-        return lhs.id < rhs.id
     }
 }

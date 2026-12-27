@@ -106,9 +106,7 @@ final class DatabaseManager {
 
         var config = Configuration()
         config.prepareDatabase { db in
-            // Ranking runs through a Swift function rather than a SQL expression so the
-            // repository's ORDER BY and the panel's in-memory sort cannot drift apart.
-            // It has to be registered on every connection, not just the first.
+            // All search scopes use these Swift functions on each connection.
             db.add(function: EntryRanking.databaseFunction)
             db.add(function: EntryRepository.icontainsDatabaseFunction)
             // Opt-in rather than on for every debug build: tracing emits a log line

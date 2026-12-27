@@ -1,18 +1,40 @@
 import Foundation
 import GRDB
+import os
+
+/// Only visible rows need a preview. Copies share the memoized line until a
+/// write replaces the text, including when a background task still holds a copy.
+@propertyWrapper
+struct EntryText: Encodable, Equatable, Sendable {
+    private var preview = OSAllocatedUnfairLock<String?>(initialState: nil)
+    var wrappedValue: String {
+        didSet { preview = OSAllocatedUnfairLock(initialState: nil) }
+    }
+
+    init(wrappedValue: String) { self.wrappedValue = wrappedValue }
+
+    var previewLine: String {
+        preview.withLock { cached in
+            if let cached { return cached }
+            let line = Entry.makePreviewLine(from: wrappedValue)
+            cached = line
+            return line
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.wrappedValue == rhs.wrappedValue }
+
+    func encode(to encoder: Encoder) throws {
+        try wrappedValue.encode(to: encoder)
+    }
+}
 
 /// Represents an entry (prompt, snippet, todo, or scratchpad note) that can be quickly executed via the panel.
 struct Entry: Identifiable, Codable, Equatable {
     var id: String
     var projectId: String
     var title: String
-    var content: String {
-        didSet {
-            if content != oldValue {
-                previewLine = Entry.makePreviewLine(from: content)
-            }
-        }
-    }
+    @EntryText var content: String
     var type: String
     var isPinned: Bool
     var isCompleted: Bool
@@ -25,8 +47,7 @@ struct Entry: Identifiable, Codable, Equatable {
     var sourceEntryId: String?
     /// Free-form short labels. Stored as JSON array of strings in the `tags` column.
     var tags: [String]
-    /// Cached single-line preview of `content` for list rows (O(1) read during SwiftUI diffing/scrolling).
-    private(set) var previewLine: String
+    var previewLine: String { _content.previewLine }
 
     init(
         id: String = UUID().uuidString,
@@ -60,7 +81,6 @@ struct Entry: Identifiable, Codable, Equatable {
         self.deletedAt = deletedAt
         self.sourceEntryId = sourceEntryId
         self.tags = Entry.normalizeTags(tags)
-        self.previewLine = Entry.makePreviewLine(from: content)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -97,7 +117,6 @@ struct Entry: Identifiable, Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let camelContainer = try decoder.container(keyedBy: CamelCodingKeys.self)
-        let decodedContent = try container.decode(String.self, forKey: .content)
         self.id = try container.decode(String.self, forKey: .id)
 
         let snakeUpdatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
@@ -177,7 +196,7 @@ struct Entry: Identifiable, Codable, Equatable {
 
         self.projectId = try resolveRequiredString(.projectId, .projectId)
         self.title = try container.decode(String.self, forKey: .title)
-        self.content = decodedContent
+        self.content = try container.decode(String.self, forKey: .content)
         self.type = (try? container.decodeIfPresent(String.self, forKey: .type)) ?? Constants.EntryType.prompt.rawValue
         self.isPinned = resolveBool(.isPinned, .isPinned, default: false)
         self.isCompleted = resolveBool(.isCompleted, .isCompleted, default: false)
@@ -207,7 +226,6 @@ struct Entry: Identifiable, Codable, Equatable {
         self.deletedAt = resolveOptionalDate(.deletedAt, .deletedAt)
         self.sourceEntryId = resolveOptionalString(.sourceEntryId, .sourceEntryId)
         self.tags = Entry.normalizeTags((try? container.decode([String].self, forKey: .tags)) ?? [])
-        self.previewLine = Entry.makePreviewLine(from: decodedContent)
     }
 
     /// How much of `content` a one-line preview is allowed to look at.
@@ -218,7 +236,9 @@ struct Entry: Identifiable, Codable, Equatable {
     /// (Mac) / 28 (Android) characters. Leave ordinary word prefixes alone.
     var listSummary: String {
         // Both lists already use the first line in place of a missing title.
-        guard !title.isEmpty, !previewLine.isEmpty else { return "" }
+        guard !title.isEmpty else { return "" }
+        let previewLine = self.previewLine
+        guard !previewLine.isEmpty else { return "" }
         let heading = Self.makePreviewLine(from: title)
         guard !heading.isEmpty, previewLine.hasPrefix(heading) else { return previewLine }
         if previewLine == heading { return "" }
@@ -228,6 +248,17 @@ struct Entry: Identifiable, Codable, Equatable {
         guard Self.makePreviewLine(from: String(firstLine)) == heading
             || [28, 36].contains(title.prefix(37).count) else { return previewLine }
         return String(previewLine.dropFirst(heading.count).drop(while: \.isWhitespace))
+    }
+
+    /// Only the first nonblank line is needed, even for a large paste.
+    static func deriveTitle(from content: String, fallback: String = "未命名词条") -> String {
+        guard let start = content.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted)?.lowerBound else {
+            return String(fallback.prefix(36))
+        }
+        let end = content.rangeOfCharacter(from: .newlines, range: start..<content.endIndex)?.lowerBound
+            ?? content.endIndex
+        let firstLine = content[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(firstLine.prefix(36))
     }
 
     static func makePreviewLine(from content: String) -> String {
@@ -286,11 +317,10 @@ extension Entry: FetchableRecord, PersistableRecord {
     }
 
     init(row: Row) throws {
-        let rowContent: String = row["content"]
         self.id = row["id"]
         self.projectId = row["project_id"]
         self.title = row["title"]
-        self.content = rowContent
+        self.content = row["content"]
         self.type = row["type"]
         self.isPinned = row["is_pinned"]
         self.isCompleted = row["is_completed"] ?? false
@@ -302,7 +332,6 @@ extension Entry: FetchableRecord, PersistableRecord {
         self.deletedAt = row["deleted_at"]
         self.sourceEntryId = row["source_entry_id"]
         self.tags = EntryTagsCodec.decode(row["tags"])
-        self.previewLine = Entry.makePreviewLine(from: rowContent)
     }
 
     func encode(to container: inout PersistenceContainer) throws {

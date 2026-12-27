@@ -23,13 +23,30 @@ final class EntryRepository: @unchecked Sendable {
              ELSE ? END
         """
 
+    private static let basicHan: ClosedRange<UInt32> = 0x4E00...0x9FFF
+    private static let punctuation = CharacterSet.punctuationCharacters
+    private static let canPrefilterHan: Bool = {
+        let locale = Locale.current
+        return locale.collation.identifier == "standard"
+            && ["zh", "en", "ja"].contains(locale.language.languageCode?.identifier ?? "")
+    }()
+
     static let icontainsDatabaseFunction = DatabaseFunction("pp_icontains", argumentCount: 2, pure: true) { dbValues in
         guard let haystack = String.fromDatabaseValue(dbValues[0]),
               let needle = String.fromDatabaseValue(dbValues[1]) else {
             return false
         }
-        if needle.isEmpty {
-            return true
+        guard !needle.isEmpty else { return true }
+        // Reject obvious misses before invoking the locale-aware search on a
+        // long body. A compatibility ideograph, combining mark or other script
+        // can match a different scalar, so always let Foundation decide there.
+        if canPrefilterHan, let required = needle.unicodeScalars.last, basicHan.contains(required.value) {
+            let possible = haystack.unicodeScalars.contains { scalar in
+                if scalar == required { return true }
+                if scalar.isASCII || basicHan.contains(scalar.value) { return false }
+                return !punctuation.contains(scalar)
+            }
+            if !possible { return false }
         }
         return haystack.localizedStandardContains(needle)
     }
@@ -47,84 +64,18 @@ final class EntryRepository: @unchecked Sendable {
         try fetchByProjects([projectId])
     }
 
-    /// Fetch entries across one or more projects with the standard ordering.
     func fetchByProjects(_ projectIds: [String], limit: Int? = nil) throws -> [Entry] {
-        let ids = projectIds.uniqued()
-        guard !ids.isEmpty else {
-            return []
-        }
-
-        return try dbQueue.read { db in
-            let placeholders = ids.map { _ in "?" }.joined(separator: ", ")
-            let limitClause = (limit.map { $0 > 0 } == true) ? "\nLIMIT ?" : ""
-            let sql = """
-                SELECT entries.*
-                FROM entries
-                WHERE entries.deleted_at IS NULL
-                  AND entries.project_id IN (\(placeholders))
-                \(EntryRanking.sqlOrderByClause(includeProjectPriority: false))\(limitClause)
-                """
-            var arguments = StatementArguments(ids)
-            arguments += [Date().timeIntervalSince1970] // pp_frecency's `now`, appended after the WHERE binds
-            if let limit, limit > 0 {
-                arguments += [limit]
-            }
-            return try Entry.fetchAll(db, sql: sql, arguments: arguments)
-        }
+        try search(query: "", projectIds: projectIds, limit: limit)
     }
 
-    /// Fetch all non-deleted entries for management and all-projects views.
     func fetchAll(excludeArchivedProjects: Bool = true, limit: Int? = nil) throws -> [Entry] {
-        try dbQueue.read { db in
-            let archiveClause = excludeArchivedProjects
-                ? "\n  AND entries.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL AND is_archived = 0)"
-                : ""
-            let limitClause = (limit.map { $0 > 0 } == true) ? "\nLIMIT ?" : ""
-            let sql = """
-                SELECT entries.*
-                FROM entries
-                WHERE entries.deleted_at IS NULL\(archiveClause)
-                \(EntryRanking.sqlOrderByClause(includeProjectPriority: false))\(limitClause)
-                """
-            var arguments: StatementArguments = [Date().timeIntervalSince1970]
-            if let limit, limit > 0 {
-                arguments += [limit]
-            }
-            return try Entry.fetchAll(db, sql: sql, arguments: arguments)
-        }
+        try searchAll(query: "", excludeArchivedProjects: excludeArchivedProjects, limit: limit)
     }
 
-    /// Fetch entries for the current project + default project, mixed and sorted per PRD.
-    /// Current project entries rank above default project entries when all other sort keys are equal.
     func fetchMixed(currentProjectId: String, defaultProjectId: String, limit: Int? = nil) throws -> [Entry] {
-        try dbQueue.read { db in
-            let limitClause = (limit.map { $0 > 0 } == true) ? "\nLIMIT ?" : ""
-            let sql = """
-                SELECT entries.*,
-                       CASE WHEN entries.project_id = ? THEN 0 ELSE 1 END AS project_priority
-                FROM entries
-                WHERE entries.deleted_at IS NULL
-                  AND entries.project_id IN (?, ?)
-                \(EntryRanking.sqlOrderByClause(includeProjectPriority: true))\(limitClause)
-                """
-            var arguments: StatementArguments = [
-                currentProjectId,
-                currentProjectId,
-                defaultProjectId,
-                Date().timeIntervalSince1970,
-            ]
-            if let limit, limit > 0 {
-                arguments += [limit]
-            }
-            return try Entry.fetchAll(
-                db,
-                sql: sql,
-                arguments: arguments
-            )
-        }
+        try search(query: "", currentProjectId: currentProjectId, defaultProjectId: defaultProjectId, limit: limit)
     }
 
-    /// Full-text search across title and content, limited to specific projects.
     func search(
         query: String,
         currentProjectId: String,
@@ -132,255 +83,126 @@ final class EntryRepository: @unchecked Sendable {
         tag: String? = nil,
         limit: Int? = nil
     ) throws -> [Entry] {
-        let normalizedTag = Self.normalizedTag(tag)
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else {
-            guard let normalizedTag else {
-                return try fetchMixed(
-                    currentProjectId: currentProjectId,
-                    defaultProjectId: defaultProjectId,
-                    limit: limit
-                )
-            }
-            return try dbQueue.read { db in
-                let limitClause = (limit.map { $0 > 0 } == true) ? "\nLIMIT ?" : ""
-                let sql = """
-                    SELECT entries.*,
-                           CASE WHEN entries.project_id = ? THEN 0 ELSE 1 END AS project_priority
-                    FROM entries
-                    WHERE entries.deleted_at IS NULL
-                      AND entries.project_id IN (?, ?)
-                      AND EXISTS (
-                          SELECT 1 FROM entry_tags
-                          WHERE entry_tags.entry_id = entries.id AND entry_tags.tag_lower = ?
-                      )
-                    \(EntryRanking.sqlOrderByClause(includeProjectPriority: true))\(limitClause)
-                    """
-                var arguments: StatementArguments = [
-                    currentProjectId,
-                    currentProjectId,
-                    defaultProjectId,
-                    normalizedTag.lowercased(),
-                    Date().timeIntervalSince1970,
-                ]
-                if let limit, limit > 0 {
-                    arguments += [limit]
-                }
-                return try Entry.fetchAll(
-                    db,
-                    sql: sql,
-                    arguments: arguments
-                )
-            }
-        }
-
-        return try search(
+        try search(
             query: query,
             projectIds: [currentProjectId, defaultProjectId],
             currentProjectId: currentProjectId,
-            tag: normalizedTag,
+            tag: tag,
             limit: limit
         )
     }
 
-    /// Full-text search across title and content across all projects.
     func searchAll(
         query: String,
         tag: String? = nil,
         excludeArchivedProjects: Bool = true,
         limit: Int? = nil
     ) throws -> [Entry] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedTag = Self.normalizedTag(tag)
-        let archiveClause = excludeArchivedProjects
-            ? "\n  AND entries.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL AND is_archived = 0)"
-            : ""
-        let limitClause = (limit.map { $0 > 0 } == true) ? "\nLIMIT ?" : ""
-
-        guard !trimmed.isEmpty else {
-            guard let normalizedTag else {
-                return try fetchAll(excludeArchivedProjects: excludeArchivedProjects, limit: limit)
-            }
-            return try dbQueue.read { db in
-                let sql = """
-                    SELECT entries.*
-                    FROM entries
-                    WHERE entries.deleted_at IS NULL\(archiveClause)
-                      AND EXISTS (
-                          SELECT 1 FROM entry_tags
-                          WHERE entry_tags.entry_id = entries.id AND entry_tags.tag_lower = ?
-                      )
-                    \(EntryRanking.sqlOrderByClause(includeProjectPriority: false))\(limitClause)
-                    """
-                var arguments: StatementArguments = [
-                    normalizedTag.lowercased(),
-                    Date().timeIntervalSince1970,
-                ]
-                if let limit, limit > 0 {
-                    arguments += [limit]
-                }
-                return try Entry.fetchAll(db, sql: sql, arguments: arguments)
-            }
-        }
-
-        return try dbQueue.read { db in
-            let queryPredicate = Self.makeSearchPredicate(from: trimmed)
-            let tagClause = normalizedTag != nil
-                ? "\n  AND EXISTS (SELECT 1 FROM entry_tags WHERE entry_tags.entry_id = entries.id AND entry_tags.tag_lower = ?)"
-                : ""
-            let sql = """
-                SELECT entries.*
-                FROM entries
-                WHERE entries.deleted_at IS NULL\(archiveClause)\(tagClause)
-                  AND (\(queryPredicate.sql))
-                \(EntryRanking.sqlOrderByClause(includeProjectPriority: false))\(limitClause)
-                """
-            var arguments = StatementArguments()
-            if let normalizedTag {
-                arguments += [normalizedTag.lowercased()]
-            }
-            arguments += queryPredicate.arguments
-            arguments += [Date().timeIntervalSince1970]
-            if let limit, limit > 0 {
-                arguments += [limit]
-            }
-            return try Entry.fetchAll(db, sql: sql, arguments: arguments)
-        }
+        try rankedEntries(query: query, projectIds: nil, currentProjectId: nil, tag: tag,
+                          excludeArchivedProjects: excludeArchivedProjects, limit: limit)
     }
 
-    /// Full-text search across title and content for arbitrary project IDs.
     func search(
         query: String,
         projectIds: [String],
         currentProjectId: String? = nil,
         tag: String? = nil,
+        excludeArchivedProjects: Bool = false,
         limit: Int? = nil
     ) throws -> [Entry] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ids = projectIds.uniqued()
-        let normalizedTag = Self.normalizedTag(tag)
-        let limitClause = (limit.map { $0 > 0 } == true) ? "\nLIMIT ?" : ""
+        guard !projectIds.isEmpty else { return [] }
+        return try rankedEntries(query: query, projectIds: projectIds.uniqued(), currentProjectId: currentProjectId,
+                                 tag: tag, excludeArchivedProjects: excludeArchivedProjects, limit: limit)
+    }
 
-        guard !ids.isEmpty else {
-            return []
+    /// All scopes use the same search and ranking rules. The tag index has one
+    /// row per (entry, normalized tag), so the join cannot duplicate results.
+    private func rankedEntries(
+        query: String,
+        projectIds: [String]?,
+        currentProjectId: String?,
+        tag: String?,
+        excludeArchivedProjects: Bool,
+        limit: Int?
+    ) throws -> [Entry] {
+        // GRDB binds strings as NUL-terminated text. A pasted NUL must not turn a
+        // literal search or exact tag into a match for just the preceding prefix.
+        guard !query.utf8.contains(0), tag?.utf8.contains(0) != true else { return [] }
+        var sql = "SELECT entries.*"
+        var arguments = StatementArguments()
+        if let currentProjectId {
+            sql += ", CASE WHEN entries.project_id = ? THEN 0 ELSE 1 END AS project_priority"
+            arguments += [currentProjectId]
         }
-
-        guard !trimmed.isEmpty else {
-            guard let normalizedTag else {
-                return try fetchByProjects(ids, limit: limit)
-            }
-            return try dbQueue.read { db in
-                let placeholders = ids.map { _ in "?" }.joined(separator: ", ")
-                let sql = """
-                    SELECT entries.*,
-                           CASE
-                               WHEN ? IS NOT NULL AND entries.project_id = ? THEN 0
-                               ELSE 1
-                           END AS project_priority
-                    FROM entries
-                    WHERE entries.deleted_at IS NULL
-                      AND entries.project_id IN (\(placeholders))
-                      AND EXISTS (
-                          SELECT 1 FROM entry_tags
-                          WHERE entry_tags.entry_id = entries.id AND entry_tags.tag_lower = ?
-                      )
-                    \(EntryRanking.sqlOrderByClause(includeProjectPriority: currentProjectId != nil))\(limitClause)
-                    """
-                var arguments: StatementArguments = [currentProjectId, currentProjectId]
-                arguments += StatementArguments(ids)
-                arguments += [normalizedTag.lowercased(), Date().timeIntervalSince1970]
-                if let limit, limit > 0 {
-                    arguments += [limit]
-                }
-                return try Entry.fetchAll(db, sql: sql, arguments: arguments)
-            }
+        sql += "\nFROM entries"
+        if let tag = tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+            // A correlated EXISTS lets SQLite run pp_icontains on every body first.
+            sql += "\nJOIN entry_tags AS selected_tag ON selected_tag.entry_id = entries.id AND selected_tag.tag_lower = ?"
+            arguments += [tag.lowercased()]
         }
-
+        sql += "\nWHERE entries.deleted_at IS NULL"
+        if let projectIds {
+            let placeholders = projectIds.map { _ in "?" }.joined(separator: ", ")
+            sql += "\n  AND entries.project_id IN (\(placeholders))"
+            arguments += StatementArguments(projectIds)
+        }
+        if excludeArchivedProjects {
+            sql += "\n  AND entries.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL AND is_archived = 0)"
+        }
+        let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init).uniqued()
+        if !tokens.isEmpty {
+            let predicate = try Self.makeSearchPredicate(tokens)
+            sql += "\n  AND (\(predicate.sql))"
+            arguments += predicate.arguments
+        }
+        sql += "\n" + EntryRanking.sqlOrderByClause(includeProjectPriority: currentProjectId != nil)
+        arguments += [Date().timeIntervalSince1970]
+        if let limit, limit > 0 {
+            sql += "\nLIMIT ?"
+            arguments += [limit]
+        }
         return try dbQueue.read { db in
-            let queryPredicate = Self.makeSearchPredicate(from: trimmed)
-            let placeholders = ids.map { _ in "?" }.joined(separator: ", ")
-            let tagClause = normalizedTag != nil
-                ? "\n  AND EXISTS (SELECT 1 FROM entry_tags WHERE entry_tags.entry_id = entries.id AND entry_tags.tag_lower = ?)"
-                : ""
-            let sql = """
-                SELECT entries.*,
-                       CASE
-                           WHEN ? IS NOT NULL AND entries.project_id = ? THEN 0
-                           ELSE 1
-                       END AS project_priority
-                FROM entries
-                WHERE entries.deleted_at IS NULL
-                  AND entries.project_id IN (\(placeholders))\(tagClause)
-                  AND (\(queryPredicate.sql))
-                \(EntryRanking.sqlOrderByClause(includeProjectPriority: currentProjectId != nil))\(limitClause)
-                """
-            var arguments: StatementArguments = [currentProjectId, currentProjectId]
-            arguments += StatementArguments(ids)
-            if let normalizedTag {
-                arguments += [normalizedTag.lowercased()]
-            }
-            arguments += queryPredicate.arguments
-            arguments += [Date().timeIntervalSince1970] // pp_frecency's `now`
-            if let limit, limit > 0 {
-                arguments += [limit]
-            }
-            return try Entry.fetchAll(db, sql: sql, arguments: arguments)
+            try Entry.fetchAll(db, sql: sql, arguments: arguments)
         }
     }
 
-    private static func normalizedTag(_ tag: String?) -> String? {
-        guard let trimmed = tag?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else {
-            return nil
-        }
-        return trimmed
-    }
-
-    private static func searchTokens(from rawQuery: String) -> [String] {
-        rawQuery
-            .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
-            .filter { !$0.isEmpty }
-    }
-
-    private static func makeTrigramFTS5Query(fromTokens tokens: [String]) -> String {
-        tokens
-            .map { token in
-                let escapedToken = token.replacingOccurrences(of: "\"", with: "\"\"")
-                return "\"\(escapedToken)\""
+    private static func makeSearchPredicate(_ tokens: [String]) throws -> (sql: String, arguments: StatementArguments) {
+        var indexed: [String] = []
+        var substrings: [String] = []
+        for token in tokens {
+            // Search actual tag values for characters escaped in stored JSON.
+            let needsLiteral = token.unicodeScalars.contains { $0 == "\"" || $0 == "\\" }
+            if token.unicodeScalars.count >= 3 && !needsLiteral {
+                indexed.append("\"\(token)\"")
+            } else {
+                substrings.append(token)
             }
-            .joined(separator: " ")
-    }
-
-    private static func makeSearchPredicate(from rawQuery: String) -> (sql: String, arguments: StatementArguments) {
-        let tokens = searchTokens(from: rawQuery)
-        guard !tokens.isEmpty else {
-            return ("0", StatementArguments())
         }
-
-        let trigramTokens = tokens.filter { $0.unicodeScalars.count >= 3 }
-        let shortTokens = tokens.filter { $0.unicodeScalars.count < 3 }
 
         var clauses: [String] = []
         var arguments = StatementArguments()
-
-        if !trigramTokens.isEmpty {
-            clauses.append(
-                "entries.rowid IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)"
-            )
-            arguments += [makeTrigramFTS5Query(fromTokens: trigramTokens)]
+        if !indexed.isEmpty {
+            clauses.append("entries.rowid IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)")
+            arguments += [indexed.joined(separator: " ")]
         }
-
-        if !shortTokens.isEmpty {
-            let shortClauses = Array(
-                repeating: "(pp_icontains(entries.title, ?) OR pp_icontains(entries.content, ?) OR pp_icontains(entries.tags, ?))",
-                count: shortTokens.count
-            ).joined(separator: " AND ")
-            clauses.append("(\(shortClauses))")
-            for token in shortTokens {
-                arguments += [token, token, token]
+        if let first = substrings.first {
+            // Keep the common single-term path direct. A pasted list must not
+            // expand into an unbounded SQL expression or exceed the bind limit.
+            let single = substrings.count == 1
+            let term = single ? "?" : "term.value"
+            let matches = """
+                (pp_icontains(entries.title, \(term)) OR pp_icontains(entries.content, \(term)) OR EXISTS (
+                    SELECT 1 FROM entry_tags AS t WHERE t.entry_id = entries.id AND pp_icontains(t.tag_lower, \(term))
+                ))
+                """
+            if single {
+                clauses.append(matches)
+                arguments += [first, first, first]
+            } else {
+                clauses.append("NOT EXISTS (SELECT 1 FROM json_each(?) AS term WHERE NOT \(matches))")
+                arguments += [String(decoding: try JSONEncoder().encode(substrings), as: UTF8.self)]
             }
         }
-
         return (clauses.joined(separator: " AND "), arguments)
     }
 

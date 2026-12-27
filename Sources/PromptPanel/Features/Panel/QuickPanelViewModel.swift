@@ -121,6 +121,7 @@ final class QuickPanelViewModel: ObservableObject {
 
     @Published var query: String = "" {
         didSet {
+            quickCaptureDraft = Self.parseQuickCapture(from: query)
             guard !isSuppressingQueryDidSet, query != oldValue else { return }
             if !query.isEmpty, transientStatus != nil {
                 clearTransientStatus(reapplyBase: true)
@@ -131,7 +132,8 @@ final class QuickPanelViewModel: ObservableObject {
             if isScopeDropdownOpen {
                 isScopeDropdownOpen = false
             }
-            let trimmedCount = query.trimmingCharacters(in: .whitespacesAndNewlines).count
+            let trimmedCount = isQuickCaptureMode ? 0
+                : query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(3).count
             let debounceMs = (1...2).contains(trimmedCount) ? 45 : Constants.panelSearchDebounceMs
             scheduleEntriesRefresh(delayMs: debounceMs, reason: .scopeChanged)
         }
@@ -139,6 +141,7 @@ final class QuickPanelViewModel: ObservableObject {
     @Published var activeKindFilter: KindFilter = .all {
         didSet {
             guard !isSuppressingFilterDidSet, activeKindFilter != oldValue else { return }
+            deferredExecutionRequest = nil
             let filtered = Self.filterEntries(unfilteredEntries, by: activeKindFilter)
             if entries != filtered {
                 entries = filtered
@@ -264,9 +267,8 @@ final class QuickPanelViewModel: ObservableObject {
         return entries[selectedIndex]
     }
 
-    var quickCaptureDraft: QuickCaptureDraft? {
-        Self.parseQuickCapture(from: query)
-    }
+    // Derived once per edit, including silent clears after saving or dismissing.
+    private(set) var quickCaptureDraft: QuickCaptureDraft?
 
     var isQuickCaptureMode: Bool {
         quickCaptureDraft != nil
@@ -662,7 +664,7 @@ final class QuickPanelViewModel: ObservableObject {
         let targetType: Constants.EntryType = (type == .todo) ? .todo : .note
         let prefix = targetType == .todo ? "t " : "; "
         if let draft = quickCaptureDraft {
-            let leadingTrimmed = String(query.drop(while: { $0 == " " || $0 == "\t" }))
+            let leadingTrimmed = query.drop(while: { $0 == " " || $0 == "\t" })
             let remainder = String(leadingTrimmed.dropFirst(draft.matchedPrefix.count))
                 .drop(while: { $0 == " " || $0 == "\t" })
             query = remainder.isEmpty ? prefix : "\(prefix)\(remainder)"
@@ -696,11 +698,7 @@ final class QuickPanelViewModel: ObservableObject {
             return
         }
 
-        let firstLine = clipboardText
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? "剪贴板便签"
-        let title = String(firstLine.prefix(36))
+        let title = Entry.deriveTitle(from: clipboardText, fallback: "剪贴板便签")
         let newEntry = Entry(
             projectId: targetProjectId,
             title: title,
@@ -770,11 +768,7 @@ final class QuickPanelViewModel: ObservableObject {
             return
         }
 
-        let firstLine = rawContent
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? "快捷新建"
-        let title = String(firstLine.prefix(36))
+        let title = Entry.deriveTitle(from: rawContent, fallback: "快捷新建")
 
         let newEntry = Entry(
             projectId: targetProjectId,
@@ -786,9 +780,7 @@ final class QuickPanelViewModel: ObservableObject {
 
         do {
             try entryRepository.create(newEntry, changeNote: "快捷面板新建")
-            isSuppressingQueryDidSet = true
-            query = ""
-            isSuppressingQueryDidSet = false
+            clearQuerySilently()
             isPreviewPresented = false
 
             let isInboxCapture = (resolvedType == .todo || resolvedType == .note)
@@ -922,25 +914,14 @@ final class QuickPanelViewModel: ObservableObject {
         return entries.filter { filter.matches($0) }
     }
 
-    private nonisolated static func entriesMetadataMatches(_ lhs: [Entry], _ rhs: [Entry]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        for (a, b) in zip(lhs, rhs) {
-            if a.id != b.id
-                || a.updatedAt != b.updatedAt
-                || a.useCount != b.useCount
-                || a.isPinned != b.isPinned
-                || a.isCompleted != b.isCompleted {
-                return false
-            }
-        }
-        return true
-    }
-
     private func scheduleEntriesRefresh(delayMs: Int, reason: EntriesRefreshReason) {
         pendingSearchWorkItem?.cancel()
         pendingSearchWorkItem = nil
+        // Quick capture and an empty scope also supersede work already running.
+        searchGeneration += 1
+        let generation = searchGeneration
 
-        if Self.parseQuickCapture(from: self.query) != nil {
+        if isQuickCaptureMode {
             isLoadingEntries = false
             isScopeSearchInFlight = false
             deferredExecutionRequest = nil
@@ -962,7 +943,6 @@ final class QuickPanelViewModel: ObservableObject {
         let (cleanedQuery, tagFilter) = Self.extractTagFilter(from: self.query)
         let query = cleanedQuery
         let searchService = self.searchService
-        let searchQueue = self.searchQueue
 
         if reason == .scopeChanged {
             isScopeSearchInFlight = true
@@ -977,123 +957,115 @@ final class QuickPanelViewModel: ObservableObject {
         if isLoadingEntries != shouldShowLoading {
             isLoadingEntries = shouldShowLoading
         }
-        searchGeneration += 1
-        let generation = searchGeneration
-
-        let runSearch: @Sendable () -> Void = { [weak self] in
-            searchQueue.async {
-                let result: Result<(entries: [Entry], isGlobalFallback: Bool), Error>
-                do {
-                    let searchOutcome = try searchService.searchWithScopeFallback(
-                        query: query,
-                        currentProjectId: effectiveCurrentProjectId,
-                        defaultProjectId: defaultProjectId,
-                        tag: tagFilter
-                    )
-                    let sortedEntries = Self.applyPanelRankingSort(
-                        searchOutcome.entries,
-                        currentProjectId: effectiveCurrentProjectId
-                    )
-                    result = .success((sortedEntries, searchOutcome.isGlobalFallback))
-                } catch {
-                    result = .failure(error)
-                }
-
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.searchGeneration == generation else {
-                        return
-                    }
-
-                    self.isScopeSearchInFlight = false
-                    let pendingExecution = self.deferredExecutionRequest
-                    self.deferredExecutionRequest = nil
-
-                    switch result {
-                    case .success(let (sortedEntries, isGlobalFallback)):
-                        if self.isLoadingEntries {
-                            self.isLoadingEntries = false
-                        }
-                        let resultQuery = EntrySearchPreview.Query(query, tag: tagFilter)
-                        if self.resultQuery != resultQuery { self.resultQuery = resultQuery }
-                        self.rawSearchReturnedGlobalFallback = isGlobalFallback
-                        let previousSelectionId = self.selectedEntry?.id
-                        if !Self.entriesMetadataMatches(self.unfilteredEntries, sortedEntries) {
-                            self.unfilteredEntries = sortedEntries
-                        }
-                        let visibleEntries = Self.filterEntries(sortedEntries, by: self.activeKindFilter)
-                        if !Self.entriesMetadataMatches(self.entries, visibleEntries) {
-                            self.entries = visibleEntries
-                        }
-                        let effectiveGlobalFallback = isGlobalFallback && !visibleEntries.isEmpty
-                        if self.isShowingGlobalFallback != effectiveGlobalFallback {
-                            self.isShowingGlobalFallback = effectiveGlobalFallback
-                        }
-                        if visibleEntries.isEmpty || reason == .scopeChanged {
-                            if self.selectedIndex != 0 {
-                                self.selectedIndex = 0
-                            }
-                            self.scrollSelectionRevision += 1
-                        } else if let previousSelectionId,
-                                  let index = visibleEntries.firstIndex(where: { $0.id == previousSelectionId }) {
-                            if self.selectedIndex != index {
-                                self.selectedIndex = index
-                            }
-                        } else {
-                            let clamped = min(self.selectedIndex, visibleEntries.count - 1)
-                            if self.selectedIndex != clamped {
-                                self.selectedIndex = clamped
-                            }
-                        }
-                        if visibleEntries.isEmpty, self.isPreviewPresented {
-                            self.isPreviewPresented = false
-                        }
-                        if isGlobalFallback, visibleEntries.isEmpty, !sortedEntries.isEmpty, self.activeKindFilter != .all {
-                            self.setTransientStatus(
-                                "当前类型筛选无匹配，请切回「全部」查看 \(sortedEntries.count) 条跨项目匹配结果",
-                                tone: .info
-                            )
-                        } else {
-                            self.applyBaseStatus()
-                        }
-                        if let pendingExecution, !visibleEntries.isEmpty {
-                            switch pendingExecution.target {
-                            case .selected:
-                                self.executeSelection(
-                                    force: pendingExecution.force,
-                                    triggerSource: pendingExecution.triggerSource
-                                )
-                            case .index(let targetIndex):
-                                guard visibleEntries.indices.contains(targetIndex) else {
-                                    break
-                                }
-                                self.selectedIndex = targetIndex
-                                self.executeSelection(
-                                    force: pendingExecution.force,
-                                    triggerSource: pendingExecution.triggerSource
-                                )
-                            }
-                        }
-                    case .failure(let error):
-                        PPLogger.search.error("Panel search failed: \(error.localizedDescription)")
-                        self.isLoadingEntries = false
-                        self.rawSearchReturnedGlobalFallback = false
-                        self.isShowingGlobalFallback = false
-                        self.unfilteredEntries = []
-                        self.entries = []
-                        self.selectedIndex = 0
-                        self.isPreviewPresented = false
-                        self.setStatus("搜索失败，请稍后重试。", tone: .error)
-                    }
-                }
+        let resetSelection = isScopeSearchInFlight
+        let previous = unfilteredEntries
+        let workItem = DispatchWorkItem { [weak self] in
+            let result = Result {
+                let outcome = try searchService.searchWithScopeFallback(
+                    query: query,
+                    currentProjectId: effectiveCurrentProjectId,
+                    defaultProjectId: defaultProjectId,
+                    tag: tagFilter
+                )
+                // SQL already returns the final shortcut order. Compare complete values here:
+                // sync can replace text without changing a timestamp or a ranking key.
+                return (outcome, outcome.entries != previous)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.searchGeneration == generation else { return }
+                self.pendingSearchWorkItem = nil
+                self.applySearchResult(result, searchQuery: .init(query, tag: tagFilter), resetSelection: resetSelection)
             }
         }
+        pendingSearchWorkItem = workItem
+        searchQueue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: workItem)
+    }
 
-        if delayMs <= 0 {
-            runSearch()
-        } else {
-            let workItem = DispatchWorkItem(block: runSearch)
-            pendingSearchWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: workItem)
+    private func applySearchResult(
+        _ result: Result<(EntrySearchService.SearchResult, Bool), Error>,
+        searchQuery: EntrySearchPreview.Query,
+        resetSelection: Bool
+    ) {
+        isScopeSearchInFlight = false
+        let pendingExecution = deferredExecutionRequest
+        deferredExecutionRequest = nil
+
+        switch result {
+        case .success(let (outcome, changed)):
+            let sortedEntries = outcome.entries
+            let isGlobalFallback = outcome.isGlobalFallback
+            if isLoadingEntries {
+                isLoadingEntries = false
+            }
+            if resultQuery != searchQuery { resultQuery = searchQuery }
+            rawSearchReturnedGlobalFallback = isGlobalFallback
+            let previousSelectionId = selectedEntry?.id
+            if changed {
+                unfilteredEntries = sortedEntries
+            }
+            let visibleEntries = Self.filterEntries(unfilteredEntries, by: activeKindFilter)
+            if changed || entries != visibleEntries {
+                entries = visibleEntries
+            }
+            let effectiveGlobalFallback = isGlobalFallback && !visibleEntries.isEmpty
+            if isShowingGlobalFallback != effectiveGlobalFallback {
+                isShowingGlobalFallback = effectiveGlobalFallback
+            }
+            if visibleEntries.isEmpty || resetSelection {
+                if selectedIndex != 0 {
+                    selectedIndex = 0
+                }
+                scrollSelectionRevision += 1
+            } else if let previousSelectionId,
+                      let index = entryIndexById[previousSelectionId] {
+                if selectedIndex != index {
+                    selectedIndex = index
+                }
+            } else {
+                let clamped = min(selectedIndex, visibleEntries.count - 1)
+                if selectedIndex != clamped {
+                    selectedIndex = clamped
+                }
+            }
+            if visibleEntries.isEmpty, isPreviewPresented {
+                isPreviewPresented = false
+            }
+            if isGlobalFallback, visibleEntries.isEmpty, !sortedEntries.isEmpty, activeKindFilter != .all {
+                setTransientStatus(
+                    "当前类型筛选无匹配，请切回「全部」查看 \(sortedEntries.count) 条跨项目匹配结果",
+                    tone: .info
+                )
+            } else {
+                applyBaseStatus()
+            }
+            if let pendingExecution, !visibleEntries.isEmpty {
+                switch pendingExecution.target {
+                case .selected:
+                    executeSelection(
+                        force: pendingExecution.force,
+                        triggerSource: pendingExecution.triggerSource
+                    )
+                case .index(let targetIndex):
+                    guard visibleEntries.indices.contains(targetIndex) else {
+                        break
+                    }
+                    selectedIndex = targetIndex
+                    executeSelection(
+                        force: pendingExecution.force,
+                        triggerSource: pendingExecution.triggerSource
+                    )
+                }
+            }
+        case .failure(let error):
+            PPLogger.search.error("Panel search failed: \(error.localizedDescription)")
+            isLoadingEntries = false
+            rawSearchReturnedGlobalFallback = false
+            isShowingGlobalFallback = false
+            unfilteredEntries = []
+            entries = []
+            selectedIndex = 0
+            isPreviewPresented = false
+            setStatus("搜索失败，请稍后重试。", tone: .error)
         }
     }
 
@@ -1184,50 +1156,6 @@ final class QuickPanelViewModel: ObservableObject {
         }
     }
 
-    /// Order panel results by the same stable keys as the repository so shortcut
-    /// numbers do not drift between browsing, searching, and project switching.
-    /// Completed items always sink below incomplete items.
-    nonisolated static func applyPanelRankingSort(
-        _ entries: [Entry],
-        currentProjectId: String,
-        now: Date = Date()
-    ) -> [Entry] {
-        guard entries.count > 1 else { return entries }
-        let priorityProjectId: String? = (currentProjectId == allProjectsScopeId || currentProjectId.isEmpty)
-            ? nil
-            : currentProjectId
-        let scores = entries.map {
-            EntryRanking.score(useCount: $0.useCount, lastUsedAt: $0.lastUsedAt, now: now)
-        }
-        var alreadySorted = true
-        for index in 0..<(entries.count - 1) {
-            if EntryRanking.isOrderedBeforeWithPrecomputedScore(
-                entries[index + 1],
-                lhsScore: scores[index + 1],
-                entries[index],
-                rhsScore: scores[index],
-                currentProjectId: priorityProjectId
-            ) {
-                alreadySorted = false
-                break
-            }
-        }
-        if alreadySorted {
-            return entries
-        }
-        var indices = Array(entries.indices)
-        indices.sort { i, j in
-            EntryRanking.isOrderedBeforeWithPrecomputedScore(
-                entries[i],
-                lhsScore: scores[i],
-                entries[j],
-                rhsScore: scores[j],
-                currentProjectId: priorityProjectId
-            )
-        }
-        return indices.map { entries[$0] }
-    }
-
     /// Extracts the first `#tag` token from the query, returning the remaining
     /// query text and the extracted tag (without the `#`). Used by the panel to
     /// mirror the design's `#tag` search syntax.
@@ -1255,12 +1183,13 @@ final class QuickPanelViewModel: ObservableObject {
 
     /// Detects instant note / todo capture prefixes in the panel search query.
     nonisolated static func parseQuickCapture(from query: String) -> QuickCaptureDraft? {
-        let leadingTrimmed = String(query.drop(while: { $0 == " " || $0 == "\t" }))
+        let leadingTrimmed = query.drop(while: { $0 == " " || $0 == "\t" })
         guard !leadingTrimmed.isEmpty else {
             return nil
         }
 
-        let lowercased = leadingTrimmed.lowercased()
+        // The longest case-insensitive prefixes are “todo:” and “note:”.
+        let lowercased = leadingTrimmed.prefix(5).lowercased()
         let prefixRules: [(prefix: String, type: Constants.EntryType, caseInsensitive: Bool)] = [
             ("[ ] ", .todo, false),
             ("[] ", .todo, false),
@@ -1288,11 +1217,7 @@ final class QuickPanelViewModel: ObservableObject {
             let rawBody = String(leadingTrimmed.dropFirst(rule.prefix.count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let (cleanedContent, tags) = extractAllTags(from: rawBody)
-            let firstLine = cleanedContent
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first(where: { !$0.isEmpty }) ?? ""
-            let title = String(firstLine.prefix(36))
+            let title = Entry.deriveTitle(from: cleanedContent, fallback: "")
 
             return QuickCaptureDraft(
                 type: rule.type,

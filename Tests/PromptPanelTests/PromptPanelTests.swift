@@ -258,7 +258,19 @@ public enum CoreTestSuite {
             }
 
             let original = String(repeating: "前文👩🏽‍💻", count: 500) + "  保存  \n最小修复 步骤。"
+            let emojiHeading = String(repeating: "👩🏽‍💻", count: 36)
+            try check(Entry.deriveTitle(from: " \n\t\r\n  \(emojiHeading)标题 \t\n\(original)") == emojiHeading)
+            try check(Entry.deriveTitle(from: " \r\n 第一行 \u{2028}\(original)") == "第一行")
+            try check(Entry.deriveTitle(from: "\t\n", fallback: "空白") == "空白")
             let long = Entry(projectId: workProject.id, title: "代码审查", content: original, tags: ["Review"])
+            var copy = long
+            let encodedBeforePreview = try JSONEncoder().encode(copy)
+            try check(copy.previewLine == String(original.prefix(Entry.previewScanLimit)))
+            try check(copy == long && (try JSONDecoder().decode(Entry.self, from: encodedBeforePreview)) == long)
+            let encoded = try unwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(copy)) as? [String: Any])
+            try check(encoded["content"] as? String == original && encoded["previewLine"] == nil)
+            copy.content = "修改副本\n保留原文"
+            try check(copy.previewLine == "修改副本 保留原文" && long.previewLine == String(original.prefix(Entry.previewScanLimit)))
             let match = EntrySearchPreview.Query("代码 修复").preview(for: long)
             try check(match.title?.match == "代码")
             try check(match.detail?.match == "修复")
@@ -428,6 +440,37 @@ public enum CoreTestSuite {
             )
             let slashTagSearch = try entryRepo.searchAll(query: "ci/cd")
             try check(slashTagSearch.map(\.id) == [deepTaggedEntry.id])
+
+            let mixed = try entryRepo.search(query: "Ru", currentProjectId: activeProject.id,
+                                             defaultProjectId: defaultProject.id, tag: "TARGET-sql", limit: 1)
+            try check(mixed.map(\.id) == [deepTaggedEntry.id])
+            try check(try entryRepo.search(query: "", projectIds: [], tag: "ops").isEmpty)
+            try check(try entryRepo.search(query: "", projectIds: [activeProject.id, activeProject.id],
+                                           tag: "target-sql", limit: 1).map(\.id) == [deepTaggedEntry.id])
+            try check(try entryRepo.searchAll(query: String(repeating: "Ru ", count: 1100), tag: "target-sql")
+                .map(\.id) == [deepTaggedEntry.id], "重复关键词不应导致 SQL 表达式过深")
+
+            // JSON syntax is not searchable content. Real punctuation in code or tags still matches.
+            let punctuation = Entry(projectId: activeProject.id, title: "示例", content: "list[0]",
+                                    tags: ["a\"b", "x,y", "c\\d"])
+            try entryRepo.create(punctuation)
+            for term in ["[", "]", ",", "\"", "a\"b", "c\\d", "x,y"] {
+                try check(try entryRepo.searchAll(query: term).map(\.id) == [punctuation.id],
+                          "仅匹配实际标题、正文和标签中的符号 \(term)")
+            }
+            try check(try entryRepo.searchAll(query: #"",""#).isEmpty)
+            // The prefix before a pasted NUL really exists. A truncated bind would match it.
+            try check(try entryRepo.searchAll(query: "list\u{0}missing").isEmpty)
+            try check(try entryRepo.searchAll(query: "示例 \u{0}missing").isEmpty)
+            try check(try entryRepo.searchAll(query: "", tag: "x,y\u{0}missing").isEmpty)
+
+            let characters = (0..<1100).compactMap { UnicodeScalar(0x4E00 + $0).map(String.init) }
+            let longQuery = characters.joined(separator: " ")
+            let many = Entry(projectId: activeProject.id, title: "词表", content: characters.joined(), tags: ["many"])
+            try entryRepo.create(many)
+            try check(try entryRepo.searchAll(query: longQuery, tag: "many").map(\.id) == [many.id])
+            try check(try entryRepo.searchAll(query: longQuery + " 空", tag: "many").isEmpty,
+                      "长查询的末尾条件仍然生效")
 
             let migrationsApplied = try manager.dbQueue.read { db in
                 try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations")
@@ -826,6 +869,25 @@ public enum CoreTestSuite {
             try check(didClosePanel)
             let updatedBeta = try unwrap(entryRepo.fetchById(entryB.id))
             try check(updatedBeta.useCount >= 6)
+
+            // Equal-timestamp sync resolution may replace text without changing ranking fields.
+            viewModel.query = "Alpha"
+            await waitUntilAsync { !viewModel.isScopeSearchInFlight }
+            try check(viewModel.selectedEntry?.content == "Alpha body")
+            try await manager.dbQueue.write { db in
+                try db.execute(sql: "UPDATE entries SET content = ? WHERE id = ?", arguments: ["新正文", entryA.id])
+            }
+            viewModel.query = "新正文"
+            await waitUntilAsync { !viewModel.isScopeSearchInFlight }
+            try check(viewModel.selectedEntry?.content == "新正文", "同一时间戳的同步修改必须更新面板正文")
+
+            let copies = spyClipboard.writtenTexts
+            viewModel.query = "Beta"
+            _ = viewModel.handlePanelKeyCommand(.executeEntry(number: 1))
+            viewModel.activeKindFilter = .prompt
+            await waitUntilAsync { !viewModel.isScopeSearchInFlight }
+            try check(spyClipboard.writtenTexts == copies, "切换类型后不得执行上一组结果的编号")
+            viewModel.activeKindFilter = .all
 
             // Verify global search fallback when current project + default project have no match
             let otherProject = Project(id: "proj-other", name: "后端专项", groupKind: .project)
@@ -1580,10 +1642,7 @@ public enum CoreTestSuite {
             try entryRepo.create(activeCompleted)
             try entryRepo.create(archivedEntry)
 
-            // 1. EntryRanking in-memory & SQL order: unfinished always ranks before completed (even pinned + newer)
-            try check(EntryRanking.isOrderedBefore(unfinishedTodo, completedPinnedNote, currentProjectId: inbox.id, now: now))
-            try check(!EntryRanking.isOrderedBefore(completedPinnedNote, unfinishedTodo, currentProjectId: inbox.id, now: now))
-
+            // Unfinished always ranks before completed, even if pinned and newer.
             let inboxFetched = try entryRepo.fetchByProject(inbox.id)
             try check(inboxFetched.map(\.id) == [unfinishedTodo.id, completedPinnedNote.id])
 
@@ -1602,8 +1661,10 @@ public enum CoreTestSuite {
 
             let reFetchedInbox = try entryRepo.fetchByProject(inbox.id)
             try check(reFetchedInbox.first?.id == secondUnfinished.id, "Toggling completion must sink item below unfinished entries")
-            let panelSorted = QuickPanelViewModel.applyPanelRankingSort(reFetchedInbox, currentProjectId: inbox.id, now: Date())
-            try check(panelSorted.first?.id == secondUnfinished.id)
+            let panelSorted = try EntrySearchService(entryRepository: entryRepo).search(
+                query: "", currentProjectId: inbox.id, defaultProjectId: projectRepo.fetchDefault()?.id
+            )
+            try check(panelSorted.map(\.id) == reFetchedInbox.map(\.id))
 
             // 2. fetchAll(excludeArchivedProjects:)
             let allIncludingArchived = try entryRepo.fetchAll(excludeArchivedProjects: false)
@@ -1745,6 +1806,11 @@ public enum CoreTestSuite {
 
             try check(QuickPanelViewModel.parseQuickCapture(from: "n 会议纪要 #sync")?.type == .note)
             try check(QuickPanelViewModel.parseQuickCapture(from: "todo: 修复样式细节 #ui")?.type == .todo)
+            viewModel.query = "\tToDo：   首行 #QA\n" + String(repeating: "长正文👋\n", count: 300)
+            try check(viewModel.quickCaptureDraft?.title == "首行" && viewModel.quickCaptureDraft?.tags == ["QA"])
+            try check(viewModel.quickCaptureDraft?.matchedPrefix == "ToDo：")
+            viewModel.query = "普通查询"
+            try check(viewModel.quickCaptureDraft == nil)
 
             viewModel.query = "; 周五发版检查清单 #release #mac"
             try check(viewModel.isQuickCaptureMode)
@@ -1754,7 +1820,7 @@ public enum CoreTestSuite {
             viewModel.executeSelection(triggerSource: .keyboardSubmit)
             await waitUntilAsync(timeout: 1.5) { !viewModel.isScopeSearchInFlight }
             try check(spyClipboard.writtenTexts.count == clipboardWritesBeforeCapture, "Enter in quick-capture mode must save note, not execute/copy stale entry")
-            try check(viewModel.query.isEmpty)
+            try check(viewModel.query.isEmpty && viewModel.quickCaptureDraft == nil)
             try check(viewModel.currentProjectId == projectAlpha.id, "Quick capture into inbox must keep current project scope unchanged")
             let savedQuickNote = try unwrap(
                 entryRepo.fetchByProject(inboxProject.id).first(where: { $0.content.contains("周五发版检查清单") })
@@ -2734,6 +2800,19 @@ public enum CoreTestSuite {
             try check(accentMatches.contains(where: { $0.title == "Café Menu" }))
             let cjkMatches = try entryRepo.search(query: "中", projectIds: [defaultProj.id])
             try check(cjkMatches.contains(where: { $0.title == "中文提示词" }))
+
+            // Fast rejection of Han misses must agree with Foundation, including
+            // compatibility characters, variation selectors and mixed scripts.
+            try manager.dbQueue.read { db in
+                let texts = ["普通文字，句末。", "ABC，测试", "👩🏽‍💻 结果", "A神B", "神",
+                             "e\u{301}中", "中\u{FE00}文", "中\u{200B}文", "aＣ中", "Café", "神経", "伽"]
+                for text in texts {
+                    for term in ["普通", "中", "中文", "c中", "神", "仮", "果", "语", "é", "A"] {
+                        let actual = try Bool.fetchOne(db, sql: "SELECT pp_icontains(?, ?)", arguments: [text, term])
+                        try check(actual == text.localizedStandardContains(term), "短词匹配不一致 \(text) / \(term)")
+                    }
+                }
+            }
         }
     }
 
