@@ -1,0 +1,38 @@
+## ADDED Requirements
+
+### Requirement: Search context
+
+The result list SHALL show why a result matched without changing saved or copied text.
+
+#### Scenario: A term occurs beyond the first line
+
+- **WHEN** a search matches a later line of a long entry
+- **THEN** the row shows a bounded excerpt near the match even in compact mode
+- **AND** clearing the query restores the selected density.
+
+#### Scenario: A different query has no matches within the selected filters
+
+- **WHEN** the user edits a query while a type or tag is selected
+- **THEN** the selected filters stay visible even at zero results
+- **AND** clearing those filters can recover results without retyping the query.
+
+### Requirement: Local appearance
+
+The application SHALL keep color palette separate from appearance and density.
+
+#### Scenario: Switching between light and dark
+
+- **WHEN** the system appearance or selected theme changes
+- **THEN** the selected palette is retained with legible foregrounds
+- **AND** missing or unknown palette preferences use monochrome.
+
+### Requirement: Mobile navigation
+
+The mobile library SHALL preserve the current context when users inspect results and filters.
+
+#### Scenario: Combined filters and nested sheets
+
+- **WHEN** a user combines a type with a tag
+- **THEN** each count reflects the other active condition
+- **AND** closing a child sheet returns control to the parent
+- **AND** dismissing a search preserves the original filters and quick draft.

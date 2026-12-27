@@ -214,7 +214,7 @@ GitHub Releases는 현재 소스/문서 릴리스 노트만 담고 있으며, �
 | `#sql migrate` | 태그 `sql` **그리고** 텍스트 `migrate` 일치 |
 | *(비움)* | 현재 프로젝트와 `Universal`을 고정 → frecency → 최근순 → 사용 횟수로 정렬해 표시 |
 
-참고: 태그 필터로 사용되는 것은 첫 번째 `#tag` 토큰뿐이며 대소문자를 구분하지 않는 정확 일치입니다(`#SQL`도 `sql` 태그에 일치함). 검색 결과는 최대 100건이고, FTS5 `trigram` 인덱스와 부분 문자열 매칭을 결합하여 단어 중간이나 CJK 문자열 중간 조각도 일치합니다.
+참고: 태그 필터로 사용되는 것은 첫 번째 `#tag` 토큰뿐이며 대소문자를 구분하지 않는 정확 일치입니다(`#SQL`도 `sql` 태그에 일치함). FTS5 `trigram` 인덱스와 부분 문자열 매칭을 결합하여 단어 중간이나 CJK 문자열 중간 조각도 일치합니다.
 
 메인 창을 열지 않고도 패널 안에서 활성 프로젝트를 전환할 수 있습니다 — 키보드만으로, 우회 없이. `⌘1`–`⌘9`는 상위 9개 항목을 바로 실행하고, `⌘C`는 붙여넣기 없이 복사, `⌘P`는 패널 고정, `Esc`는 닫기입니다.
 
@@ -224,6 +224,7 @@ GitHub Releases는 현재 소스/문서 릴리스 노트만 담고 있으며, �
 |---|---|---|
 | 전역 단축키 | `设置 → 快捷键 → 呼出快捷面板` | 동작마다 단축키를 최대 3개까지 지정할 수 있습니다. 같은 키를 다시 누르면 닫힙니다. |
 | 테마 | `设置 → 通用 → 主题` | 라이트 / 다크 / 시스템 따르기 |
+| 색상 | `设置 → 通用 → 界面配色` | 흑백(기본값), 바다색, 소나무색, 호박색 중에서 선택합니다. 기기에 저장되며 테마를 바꿔도 유지됩니다. |
 | 로그인 시 실행 | `设置 → 通用 → 登录时启动` | `SMAppService` 사용 |
 | 업데이트 채널 | GitHub Releases (수동) | Sparkle 2가 연결되어 있으나 서명된 appcast가 호스팅되기 전까지는 비활성. 릴리스 알림을 구독하고 `.app`을 교체하세요 |
 | 데이터베이스 위치 | `~/Library/Application Support/PromptPanel/promptpanel.db` | 단일 파일 SQLite, 백업이 쉬움 |
@@ -301,7 +302,7 @@ PromptPanel/
 │   │   └── MainWindow/   # Library + Settings
 │   └── Resources/        # Info.plist, entitlements, AppIcon, Assets
 ├── Tests/PromptPanelTests/
-├── frontend-draft/       # UI source-of-truth (HTML/JSX mockups)
+├── frontend-draft/       # UI source-of-truth (HTML/CSS/JS mockups)
 ├── scripts/              # build-app.sh, notarize, release readiness, restore
 ├── docs/                 # public architecture, FAQ, PRD, release, ops, handoff docs
 ├── .github/              # contribution, security, conduct, issue/PR templates, CI
@@ -400,7 +401,7 @@ PromptPanel은 **의도적으로 작은** 로드맵을 따릅니다. PRD에는 �
 
 PR을 환영합니다 — 먼저 [CONTRIBUTING.md](.github/CONTRIBUTING.md)를 읽어 주세요. 명확하지 않은 규칙 두 가지:
 
-1. **UI 변경은 `frontend-draft/`와 일치해야 합니다.** 그 디렉터리가 시각적 요소의 기준(source of truth)입니다. JSX 목업과 모순되는 Swift 뷰를 배포하지 마세요.
+1. Swift 화면을 변경하기 전에 `frontend-draft/`의 [오프라인 미리보기](frontend-draft/index.html)를 먼저 업데이트하세요.
 2. **PRD의 범위 안에 머무세요.** 제안이 제품을 클라우드 / 팀 / 워크플로 쪽으로 밀어붙인다면, 얼마나 잘 구현되었든 "아니오"입니다. 이는 문지기 노릇이 아니라 — 이 도구가 빠르고 신뢰할 수 있는 이유입니다.
 
 ## 감사의 말

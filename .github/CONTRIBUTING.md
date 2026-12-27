@@ -69,14 +69,10 @@ If you're proposing changes to packaging, signing, or notarization, run this and
 
 ## UI changes — `frontend-draft/` is the source of truth
 
-This repo has an unusual rule: **`frontend-draft/` is the visual source of truth.** Before changing a SwiftUI view, the corresponding HTML/JSX mockup in `frontend-draft/` should already reflect the change. This keeps Swift views and design intent from drifting.
-
-If you propose a UI change:
-
-1. Update `frontend-draft/components/<view>.jsx` (or `index.html` if it's a layout-level change) with the new structure.
-2. Make the visual change visible in the mockup itself, and run `./scripts/capture-ui-qa.sh` to update the tracked screenshots under `docs/ui-qa/latest/`.
-3. Then update the Swift view to match.
-4. In the PR, mention the JSX file your Swift change is aligning to.
+1. Update the relevant files in `frontend-draft/components/`, `preview.css` or `index.html` before changing a SwiftUI view.
+2. Open [the offline preview](../frontend-draft/index.html) in a browser and check keyboard navigation, empty results and narrow windows with the sample library. Run `node --test frontend-draft/tests/ mobile/tests/` for both clients.
+3. Update the Swift view and check the built Mac app. Use `./scripts/capture-ui-qa.sh --output-dir dist/ui-review` for local screenshots in both appearances.
+4. Mention the matching preview files in the PR. Keep local QA captures out of the commit.
 
 ## Coding style
 

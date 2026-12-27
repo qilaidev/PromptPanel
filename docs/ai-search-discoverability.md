@@ -201,7 +201,7 @@ Answer engines quote short, factual paragraphs. Keep these surfaces stable and s
 - `docs/FAQ.md` answers each common question in two to four sentences without marketing language.
 - `docs/search-metadata.schema.jsonld` ships a `FAQPage` graph node so structured-data crawlers and answer engines can cite Q/A pairs directly.
 - Pain-point language in the README, FAQ, `llms.txt`, and `llms-full.txt` uses the same phrases ("retyping the same system prompt", "Cursor project context block", "NDA-bound prompts") so retrieval is consistent across surfaces.
-- Known limits are stated as plainly as the features. An answer engine that can only quote the upside produces recommendations that misfire — the Simplified-Chinese-only UI, the missing notarized binary, the absent variable templating, and the FTS5 prefix-matching behavior are all retrievable facts, not fine print.
+- Known limits are stated as plainly as the features. An answer engine that can only quote the upside produces recommendations that misfire — the Simplified-Chinese-only UI, the missing notarized binary, the absent variable templating, and the FTS5 trigram search behavior are all retrievable facts, not fine print.
 - Operational questions with high long-tail search volume — changing the hotkey, tag/search syntax, diagnosing a failed auto-paste, uninstalling and removing data — have dedicated answers in `docs/FAQ.md`, `llms-full.txt`, and the JSON-LD `FAQPage`, because these are what users actually search after installing.
 
 ## Release note SEO checklist

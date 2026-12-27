@@ -79,7 +79,7 @@
     "Dual-window reference & clipboard assembly bench (参考窗口) for cloning templates into active projects",
     "Immutable entry version history (EntryVersion) with one-click version rollback",
     "Optional open-source self-hosted cloud sync (CloudSyncService, Python sync server, and Android mobile companion) with conflict-free version preservation",
-    "SQLite FTS5 prefix and substring title/content search with pre-limit #tag filtering",
+    "SQLite FTS5 trigram and short substring search across titles, content and tags with exact #tag filtering on Mac",
     "Frecency entry ranking (use count decayed on a 90-day half-life), shared by the SQL ORDER BY and the in-memory panel sort",
     "Tag filtering with #tag syntax",
     "Clipboard-first execution guarantee",

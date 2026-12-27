@@ -119,7 +119,7 @@ If "I copy and paste the same multiline prompt twenty times a day" describes you
 
 - 🔥 **Global hotkey** — summon the panel from any foreground app, configurable shortcut
 - ⚡ **< 300 ms time-to-input** — `NSPanel`-based, pre-warmed at launch, no Electron, no web runtime, no cold start
-- 🔍 **Instant hybrid search** across title, body, and tags (SQLite FTS5 prefix match + case-insensitive substring fallback + pre-limit `#tag` filter), no submit step
+- 🔍 **Instant hybrid search** across title, body, and tags (SQLite FTS5 trigrams, short substring matches, and a `#tag` filter), no submit step
 - 🗂️ **Three-tier workspace & project archiving** — organize content into `速记与待办` (built-in Inbox for todos & quick scratchpad notes), `常用类型` (long-lived reusable categories including `通用项目`), and `项目` (client/repo projects that can be archived with one click when finished)
 - 🪟 **Dual-window reference & clipboard assembly bench (`参考词库`)** — open a companion window alongside the main library to preview the system clipboard or clone reusable category templates directly into a target project without polluting universal templates
 - 🕰️ **Immutable version history & rollback (`EntryVersion`)** — every edit to an entry's title or content automatically snapshots `v1`, `v2`, … so you can inspect or restore any historical version with one click
@@ -235,13 +235,15 @@ Assuming the app is built and running (menu-bar icon visible):
 
 | You type | What happens |
 |---|---|
-| `review` | SQLite **FTS5 trigram index + short-token substring match (`INSTR`)** over entry title, content, and tags |
+| `review` | SQLite **FTS5 trigram index + short-token substring match** over entry title, content, and tags |
 | `code rev` | Every whitespace-separated token is combined with AND — matches mid-word and CJK substrings alike |
-| `#sql` | Filters to entries tagged `sql` case-insensitively (evaluated inside SQL before the 100-row limit); the `#tag` token is stripped from the text query |
+| `#sql` | Finds entries tagged `sql` regardless of case. The body need not contain `#sql`. |
 | `#sql migrate` | Tag filter `sql` **and** text match `migrate` |
 | *(empty)* | Browses the current project plus `Universal`, sorted by pin → frecency → recency → use count |
 
-Notes: only the first `#tag` token in a query is used as a tag filter, and `#tag` matching is **exact and case-insensitive** (`#SQL` matches a `sql` tag); search results are capped at 100 rows; combining the FTS5 `trigram` index (for ≥3-character tokens) with `INSTR` short-token matching ensures both fast indexed lookup and reliable mid-word / CJK recall.
+Try `review ＃sql`. Full-width `＃` works like `#`, and the tag can come before or after the words. Even in Compact mode, a match deep in the body shows a short underlined excerpt. Copying or executing still uses the full text.
+
+Only the first `#tag` in a query acts as a tag filter. On Mac, tags match the **whole tag regardless of case** (`#SQL` matches `sql`). Ordinary keywords can match part of a word or a CJK phrase.
 
 Use the row below the quick-panel search field to switch groups and filter by type. Press `Tab` to cycle through groups. Use `速记` to save notes or to-dos. Open the `⋯` menu for the Library, Settings, or the close command.
 
@@ -274,6 +276,7 @@ In `内容库` (Library), choose the default quick-panel group at the bottom of 
 |---|---|---|
 | Global hotkey | `设置 → 快捷键 → 呼出快捷面板` | Up to three shortcuts per action. Press again to dismiss. Default `⌥2` |
 | Theme | `设置 → 通用 → 主题` | Light / dark / follow system |
+| Color palette | `设置 → 通用 → 界面配色` | Monochrome (default), Ocean Blue, Pine Green or Amber. The selection stays on this device when you switch appearance. |
 | Entry sort order | `设置 → 通用 → 默认排序` | By use count, by level tier, by recency, or alphabetical |
 | List density | `设置 → 通用` | Choose Compact, Standard, or Detailed separately for the Library and quick panel. The Library’s sort menu and the panel’s `⋯` menu also offer these options. |
 | Panel behavior | `设置 → 通用 → 快捷面板` | Pin panel open, key-hint bar, exact panel width/height |
@@ -359,7 +362,7 @@ PromptPanel/
 ├── Tests/PromptPanelTests/
 ├── server/               # Optional self-hosted sync server (Python, SQLite, cryptography)
 ├── mobile/               # Optional Android mobile companion app
-├── frontend-draft/       # UI source-of-truth (HTML/JSX mockups)
+├── frontend-draft/       # UI source-of-truth (HTML/CSS/JS mockups)
 ├── scripts/              # build-app.sh, notarize, release readiness, restore
 ├── docs/                 # public architecture, FAQ, PRD, release, ops, handoff docs
 ├── .github/              # contribution, security, conduct, issue/PR templates, CI
@@ -482,7 +485,7 @@ Use `设置 → 备份与维护 → 导入 JSON` (Settings → Backup & Maintena
 
 PRs welcome — please read [CONTRIBUTING.md](.github/CONTRIBUTING.md) first. Two non-obvious rules:
 
-1. **UI changes must align with `frontend-draft/`.** That directory is the source of truth for visuals; don't ship a Swift view that contradicts the JSX mockup.
+1. Match Swift views to the [offline preview](frontend-draft/index.html) in `frontend-draft/`.
 2. **Stay inside the PRD's scope.** If a proposal would push the product toward cloud / teams / workflows, it's a "no" regardless of how well-implemented it is. This isn't gatekeeping — it's the reason the tool is fast and trustworthy.
 
 ## Acknowledgments
@@ -509,7 +512,7 @@ PromptPanel stands on:
 | Native macOS AI prompt manager | `macOS prompt manager`, `NSPanel prompt launcher Mac` | Floating `NSPanel` (`⌥2` configurable hotkey) built with Swift 5.10, AppKit, and SwiftUI |
 | Keyboard-first auto-paste utility | `global hotkey paste prompt macOS`, `Raycast snippets open source alternative` | Clipboard-first guarantee + best-effort `CGEvent` `⌘V` auto-paste into the active app |
 | Offline & NDA-safe prompt storage | `local-first AI prompt library offline`, `private ChatGPT Claude Cursor prompts` | Local SQLite database + immutable `EntryVersion` rollback + `0` telemetry + JSON/MD export |
-| Hybrid FTS5 & tag retrieval | `sqlite fts5 prompt launcher macOS`, `frecency ranked snippet picker` | SQLite FTS5 prefix match + substring fallback + `#tag` filter + pin & frecency ranking |
+| Hybrid FTS5 & tag retrieval | `sqlite fts5 prompt launcher macOS`, `frecency ranked snippet picker` | SQLite FTS5 trigrams + short substring matches + `#tag` filter + pin & frecency ranking |
 | Developer IDE & terminal speed | `Cursor Copilot prompt snippet launcher`, `TextExpander Espanso alternative` | Native `NSPanel` pre-warmed at launch (`< 300 ms` focus, `< 50 ms` search targets; no Electron) |
 
 </details>

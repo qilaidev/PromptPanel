@@ -215,7 +215,7 @@ GitHub Releases には現在、ソース/ドキュメントのリリースノー
 | `#sql migrate` | タグ `sql` **かつ** テキストが `migrate` に一致 |
 | *(空)* | 現在のプロジェクトと `Universal` を、ピン → frecency → 最近使用 → 使用回数 の順で一覧表示 |
 
-注意：タグフィルタとして使われるのは最初の `#tag` トークンのみで、大文字小文字を区別しない完全一致です（`#SQL` でも `sql` タグに一致します）。検索結果は最大 100 件で、FTS5 `trigram` インデックスと部分文字列照合を併用するため、単語や CJK 文字列の途中の語句にも一致します。
+注意：タグフィルタとして使われるのは最初の `#tag` トークンのみで、大文字小文字を区別しない完全一致です（`#SQL` でも `sql` タグに一致します）。FTS5 `trigram` インデックスと部分文字列照合を併用するため、単語や CJK 文字列の途中の語句にも一致します。
 
 メインウィンドウを開かずに、パネル内からアクティブなプロジェクトを切り替えられます。キーボードのみで、回り道はありません。`⌘1`–`⌘9` で上位 9 件を直接実行、`⌘C` は貼り付けずにコピー、`⌘P` はパネルを固定、`Esc` で閉じます。
 
@@ -225,6 +225,7 @@ GitHub Releases には現在、ソース/ドキュメントのリリースノー
 |---|---|---|
 | グローバルホットキー | `设置 → 快捷键 → 呼出快捷面板` | 各操作に最大 3 つまで設定可能。同じキーをもう一度押すと閉じます。 |
 | テーマ | `设置 → 通用 → 主题` | ライト / ダーク / システムに追従 |
+| 配色 | `设置 → 通用 → 界面配色` | モノクロ（初期設定）、海の青、松葉色、琥珀色。端末ごとに保存され、ライトとダークを切り替えても維持されます。 |
 | ログイン時に起動 | `设置 → 通用 → 登录时启动` | `SMAppService` を使用 |
 | アップデートチャネル | GitHub Releases（手動） | Sparkle 2 は組み込み済みだが、署名済み appcast がホストされるまで無効。リリース通知を購読し、`.app` を差し替える |
 | データベースの場所 | `~/Library/Application Support/PromptPanel/promptpanel.db` | 単一ファイルの SQLite、バックアップが容易 |
@@ -302,7 +303,7 @@ PromptPanel/
 │   │   └── MainWindow/   # Library + Settings
 │   └── Resources/        # Info.plist, entitlements, AppIcon, Assets
 ├── Tests/PromptPanelTests/
-├── frontend-draft/       # UI source-of-truth (HTML/JSX mockups)
+├── frontend-draft/       # UI source-of-truth (HTML/CSS/JS mockups)
 ├── scripts/              # build-app.sh, notarize, release readiness, restore
 ├── docs/                 # public architecture, FAQ, PRD, release, ops, handoff docs
 ├── .github/              # contribution, security, conduct, issue/PR templates, CI
@@ -401,7 +402,7 @@ PromptPanel ライブラリを丸ごと移行するには `Settings → Backup &
 
 PR を歓迎します — まず [CONTRIBUTING.md](.github/CONTRIBUTING.md) をお読みください。分かりにくい 2 つのルール:
 
-1. **UI の変更は `frontend-draft/` と一致させること。** そのディレクトリがビジュアルの信頼できる情報源です。JSX モックアップと矛盾する Swift ビューを出荷しないでください。
+1. Swift の画面を変更する前に、`frontend-draft/` の[オフラインプレビュー](frontend-draft/index.html)を更新してください。
 2. **PRD のスコープ内に留まること。** 提案がプロダクトをクラウド / チーム / ワークフローの方向へ押しやるなら、どれほどよく実装されていても「no」です。これはゲートキーピングではなく、このツールが高速で信頼できる理由そのものです。
 
 ## 謝辞 / Acknowledgments

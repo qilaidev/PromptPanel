@@ -215,7 +215,7 @@ En supposant que l'app est compilée et lancée (icône visible dans la barre de
 | `#sql migrate` | Filtre d'étiquette `sql` **et** correspondance textuelle `migrate` |
 | *(vide)* | Parcourt le projet courant plus `Universal`, trié par épinglage → frecency → récence → nombre d'utilisations |
 
-Remarques : seul le premier jeton `#tag` sert de filtre d'étiquette, en correspondance exacte insensible à la casse (`#SQL` correspond aussi à `sql`) ; les résultats sont plafonnés à 100 lignes ; la recherche combine l'index FTS5 `trigram` et la recherche de sous-chaînes, y compris au milieu d'un mot ou d'une séquence CJK.
+Remarques : seul le premier jeton `#tag` sert de filtre d'étiquette, en correspondance exacte insensible à la casse (`#SQL` correspond aussi à `sql`). La recherche combine l'index FTS5 `trigram` et la recherche de sous-chaînes, y compris au milieu d'un mot ou d'une séquence CJK.
 
 Vous pouvez changer de projet actif depuis l'intérieur du panneau sans ouvrir la fenêtre principale — au clavier uniquement, sans détour. `⌘1`–`⌘9` exécutent directement les neuf premières lignes ; `⌘C` copie sans coller ; `⌘P` épingle le panneau ; `Esc` le ferme.
 
@@ -225,6 +225,7 @@ Vous pouvez changer de projet actif depuis l'intérieur du panneau sans ouvrir l
 |---|---|---|
 | Raccourci global | `设置 → 快捷键 → 呼出快捷面板` | Jusqu’à trois raccourcis par action. Répétez le raccourci pour fermer le panneau. |
 | Thème | `设置 → 通用 → 主题` | Clair / sombre / suivre le système |
+| Palette de couleurs | `设置 → 通用 → 界面配色` | Noir et blanc (par défaut), bleu océan, vert pin ou ambre. La sélection reste enregistrée sur cet appareil lorsque le thème change. |
 | Lancement à l'ouverture de session | `设置 → 通用 → 登录时启动` | Utilise `SMAppService` |
 | Canal de mise à jour | GitHub Releases (manuel) | Sparkle 2 est intégré mais désactivé tant qu'un appcast signé n'est pas hébergé ; abonnez-vous aux notifications de version et remplacez le `.app` |
 | Emplacement de la base de données | `~/Library/Application Support/PromptPanel/promptpanel.db` | SQLite mono-fichier, facile à sauvegarder |
@@ -302,7 +303,7 @@ PromptPanel/
 │   │   └── MainWindow/   # Library + Settings
 │   └── Resources/        # Info.plist, entitlements, AppIcon, Assets
 ├── Tests/PromptPanelTests/
-├── frontend-draft/       # UI source-of-truth (HTML/JSX mockups)
+├── frontend-draft/       # UI source-of-truth (HTML/CSS/JS mockups)
 ├── scripts/              # build-app.sh, notarize, release readiness, restore
 ├── docs/                 # public architecture, FAQ, PRD, release, ops, handoff docs
 ├── .github/              # contribution, security, conduct, issue/PR templates, CI
@@ -401,7 +402,7 @@ Utilisez `Settings → Backup & Maintenance → Import JSON` pour les transferts
 
 Les PR sont les bienvenues — merci de lire d'abord [CONTRIBUTING.md](.github/CONTRIBUTING.md). Deux règles peu évidentes :
 
-1. **Les changements d'interface doivent s'aligner sur `frontend-draft/`.** Ce répertoire est la source de vérité pour le visuel ; ne livrez pas une vue Swift qui contredit le mockup JSX.
+1. Avant de modifier les vues Swift, mettez à jour l’[aperçu hors ligne](frontend-draft/index.html) dans `frontend-draft/`.
 2. **Restez dans le périmètre du PRD.** Si une proposition pousse le produit vers le cloud / les équipes / les workflows, c'est un « non » quelle que soit la qualité de son implémentation. Ce n'est pas du gatekeeping — c'est la raison pour laquelle l'outil est rapide et digne de confiance.
 
 ## Remerciements

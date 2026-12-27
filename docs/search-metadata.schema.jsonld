@@ -73,7 +73,7 @@
         "Dual-window reference & clipboard assembly bench (参考窗口) for cloning templates into active projects",
         "Immutable entry version history (EntryVersion) with one-click rollback",
         "Optional open-source self-hosted cloud sync (CloudSyncService, Python sync server, and Android mobile companion) with conflict-free version preservation",
-        "SQLite FTS5 prefix and substring title/content search with pre-limit #tag filtering",
+        "SQLite FTS5 trigram and short substring search across titles, content and tags with exact #tag filtering on Mac",
         "Frecency entry ranking with a 90-day half-life on use count",
         "Tag filtering with #tag syntax",
         "Clipboard-first execution guarantee",
@@ -218,7 +218,7 @@
           "name": "How do I search or filter prompts in the PromptPanel quick panel?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Type in the search field; there is no submit step. Plain text runs a SQLite FTS5 prefix match over entry title and content, with each whitespace-separated token combined using AND. A #tag token filters by tag and is removed from the text query, so '#sql migrate' means tagged sql and matching migrate. Only the first #tag token is used, results are capped at 100 rows, and matching is prefix-based."
+            "text": "On Mac, type migrate ＃sql to find entries tagged sql that also match migrate. The first separate #tag or ＃tag token filters by the full tag name, ignoring case. The other words can match across the title, body and tags."
           }
         },
         {

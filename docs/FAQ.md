@@ -51,13 +51,13 @@ Type in the search field; there is no submit step.
 
 | Input | Behavior |
 | --- | --- |
-| `review` | SQLite FTS5 `trigram` index + short-token substring match (`INSTR`) over entry title, content, and tags |
+| `review` | SQLite FTS5 `trigram` index + short-token substring match over entry title, content, and tags |
 | `code rev` | Each whitespace-separated token is combined with AND |
-| `#sql` | Filters to entries tagged `sql` case-insensitively (evaluated inside SQL before the 100-row limit); the `#tag` token is removed from the text query |
+| `#sql` | Finds entries tagged `sql` regardless of case. The tag need not appear in the body. |
 | `#sql migrate` | Tag filter `sql` **and** text match `migrate` |
 | *(empty)* | Browses the current project plus the universal project |
 
-Only the first `#tag` token is treated as a tag filter and it matches exact tag names case-insensitively (`#SQL` matches a `sql` tag). Results are capped at 100 rows, and combining the FTS5 `trigram` index with short-token `INSTR` matching ensures mid-word and mid-CJK-run terms (such as searching `安全` inside `并发安全`) are matched reliably.
+On Mac, type `migrate ＃sql` to find entries tagged `sql` that also match `migrate`. The first separate `#tag` or `＃tag` token filters by the full tag name, ignoring case. The other words can match across the title, body and tags. You can match part of a word, such as `安全` in `并发安全`.
 
 ## Why do entries change position in the list? / 词条顺序为什么会变？
 
@@ -205,7 +205,7 @@ On machines with only Command Line Tools, `xctest` may be unavailable. In that c
 
 ## How should UI changes be made?
 
-Update `frontend-draft/` first because it is the visual source of truth. Then align the SwiftUI/AppKit implementation and regenerate `docs/ui-qa/latest/*.png` via `./scripts/capture-ui-qa.sh`.
+Update the [offline preview](../frontend-draft/index.html) first. Then align the SwiftUI and AppKit views. Run `./scripts/capture-ui-qa.sh --output-dir dist/ui-review` to review local screenshots without replacing the images used by the READMEs.
 
 ## Where is the roadmap?
 

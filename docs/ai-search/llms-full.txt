@@ -50,7 +50,7 @@ PromptPanel turns each of these into the same loop: press the global hotkey, typ
 - Dual-window reference & clipboard assembly bench (`参考窗口`) for cloning reusable templates or system clipboard text into an active project.
 - Automatic immutable version history (`EntryVersion`) on every edit with one-click version rollback.
 - Local SQLite database using GRDB.
-- Instant title/body/tag search combining SQLite FTS5 `trigram` indexing with short-token case-insensitive substring matching (`INSTR`) and SQL pre-limit case-insensitive `#tag` filtering.
+- Instant title/body/tag search combining SQLite FTS5 `trigram` indexing with short-token case-insensitive substring matching and SQL pre-limit case-insensitive `#tag` filtering.
 - Optional user-controlled cross-device sync (`CloudSyncService` + self-hosted `server/` + Android `mobile/` companion) over HTTPS with conflict-free version preservation; 100% offline by default.
 - Clipboard-first execution guarantee.
 - Best-effort automatic paste with Accessibility permission.
@@ -92,7 +92,7 @@ These are permanent product boundaries, not missing v1 features.
 - macOS 14 Sonoma or later only; there is no Windows or Linux build.
 - The application interface is Simplified Chinese only. The bundle declares `CFBundleDevelopmentRegion = zh-Hans`, UI strings are hard-coded in Swift, and there are no localization resources or in-app language switch. Documentation is bilingual and published in eight languages, and `README.md` includes a Chinese-to-English UI label map. Stored prompt content is language-agnostic. An English or multi-language UI is not currently on the roadmap.
 - No variable or placeholder templating; entry content is pasted verbatim. Variable templates are roadmap-conditional, allowed only if they do not slow the main link.
-- Search combines SQLite FTS5 prefix matching with case-insensitive substring matching (`INSTR`) over title, content, and tags, plus pre-limit `#tag` filtering, capped at 100 results.
+- Mac search uses SQLite FTS5 trigrams for longer terms and case-insensitive substring matching for short terms. Each word must match in the title, body or tags. The quick panel and library have no fixed result cap.
 - Current GitHub Releases do not attach a notarized binary asset yet. The supported public install path is building from source with `./scripts/build-app.sh`.
 - Automatic paste needs macOS Accessibility permission. Without it, PromptPanel still writes the selected entry to the clipboard and asks the user to paste manually.
 - Sparkle is bundled, but update checks are disabled unless a feed URL and public key are configured.
@@ -106,7 +106,7 @@ These are permanent product boundaries, not missing v1 features.
 - Menu bar: `NSStatusItem`.
 - Hotkey: KeyboardShortcuts.
 - Storage: SQLite via GRDB.
-- Search: SQLite FTS5 prefix matching over entry title and content, plus project filtering, `#tag` filtering, and a 100-row result cap.
+- Search supports project scopes, keyword combinations and an exact, case-insensitive tag filter on Mac.
 - Ranking: pinned entries first, then a frecency score `use_count * 2^(-days_idle / 90)` shared by the SQL `ORDER BY` and the panel's in-memory comparator, then recency, then raw use count.
 - Paste automation: `CGEvent` Command-V after restoring the target app.
 - Login item: `SMAppService`.
@@ -231,7 +231,7 @@ Q: How do I change the global hotkey if it conflicts with another app?
 A: Open `设置 → 快捷键 → 呼出快捷面板` (Settings → Shortcuts → Toggle quick panel) and record a new combination. Each action supports up to three shortcuts. Press `⌥2` by default to open the panel and press it again to dismiss it. If a recorded shortcut does nothing, another app or a macOS system shortcut is claiming it first.
 
 Q: How do I search or filter entries in the quick panel?
-A: Type in the search field with no submit step. Plain text runs a SQLite FTS5 prefix match plus case-insensitive substring fallback (`INSTR`) over title, content, and tags, with each whitespace-separated token ANDed. A leading `#tag` token filters by tag before the 100-row limit and is removed from the text query, so `#sql migrate` means "tagged sql AND matching migrate". Only the first `#tag` token is used and it matches exactly and case-sensitively.
+A: On Mac, type `migrate ＃sql` to find entries tagged `sql` that also match `migrate`. The first separate `#tag` or `＃tag` token filters by the full tag name, ignoring case. The other words can match across the title, body and tags.
 
 Q: Does PromptPanel support variables or template placeholders?
 A: Not today. Entry content is pasted verbatim. Variable templates are roadmap-conditional and will only be added if they do not slow the hotkey-to-paste main link.

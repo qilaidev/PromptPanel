@@ -215,7 +215,7 @@ Vorausgesetzt, die App ist gebaut und läuft (Menüleisten-Symbol sichtbar):
 | `#sql migrate` | Tag-Filter `sql` **und** Texttreffer `migrate` |
 | *(leer)* | Durchsucht das aktuelle Projekt plus `Universal`, sortiert nach Anheften → Frecency → Aktualität → Nutzungshäufigkeit |
 
-Hinweise: Nur das erste `#tag`-Token wirkt als Tag-Filter, exakt aber unabhängig von Groß-/Kleinschreibung (`#SQL` trifft auch ein `sql`-Tag); Suchergebnisse sind auf 100 Zeilen begrenzt; durch die Kombination aus FTS5-`trigram`-Index und Teilstring-Abgleich treffen auch Wortbestandteile und CJK-Teilfolgen.
+Hinweise: Nur das erste `#tag`-Token wirkt als Tag-Filter, exakt aber unabhängig von Groß-/Kleinschreibung (`#SQL` trifft auch ein `sql`-Tag). Durch die Kombination aus FTS5-`trigram`-Index und Teilstring-Abgleich treffen auch Wortbestandteile und CJK-Teilfolgen.
 
 Du kannst das aktive Projekt direkt im Panel wechseln, ohne das Hauptfenster zu öffnen — nur mit der Tastatur, ohne Umweg. `⌘1`–`⌘9` führen die ersten neun Zeilen direkt aus; `⌘C` kopiert ohne Einfügen; `⌘P` fixiert das Panel; `Esc` schließt es.
 
@@ -225,6 +225,7 @@ Du kannst das aktive Projekt direkt im Panel wechseln, ohne das Hauptfenster zu 
 |---|---|---|
 | Globales Tastenkürzel | `设置 → 快捷键 → 呼出快捷面板` | Bis zu drei Kürzel pro Aktion. Dasselbe Kürzel schließt das Panel wieder. |
 | Theme | `设置 → 通用 → 主题` | Hell / Dunkel / System folgen |
+| Farbpalette | `设置 → 通用 → 界面配色` | Schwarzweiß (Standard), Meeresblau, Tannengrün oder Bernstein. Die Auswahl bleibt beim Wechsel des Designs auf diesem Gerät erhalten. |
 | Start bei der Anmeldung | `设置 → 通用 → 登录时启动` | Nutzt `SMAppService` |
 | Update-Kanal | GitHub Releases (manuell) | Sparkle 2 ist eingebaut, aber deaktiviert, bis ein signierter Appcast gehostet wird; abonniere Release-Benachrichtigungen und ersetze die `.app` |
 | Datenbank-Speicherort | `~/Library/Application Support/PromptPanel/promptpanel.db` | Einzeldatei-SQLite, einfach zu sichern |
@@ -302,7 +303,7 @@ PromptPanel/
 │   │   └── MainWindow/   # Library + Settings
 │   └── Resources/        # Info.plist, entitlements, AppIcon, Assets
 ├── Tests/PromptPanelTests/
-├── frontend-draft/       # UI source-of-truth (HTML/JSX mockups)
+├── frontend-draft/       # UI source-of-truth (HTML/CSS/JS mockups)
 ├── scripts/              # build-app.sh, notarize, release readiness, restore
 ├── docs/                 # public architecture, FAQ, PRD, release, ops, handoff docs
 ├── .github/              # contribution, security, conduct, issue/PR templates, CI
@@ -401,7 +402,7 @@ Nutze `Settings → Backup & Maintenance → Import JSON` für vollständige Pro
 
 PRs willkommen — bitte lies zuerst [CONTRIBUTING.md](.github/CONTRIBUTING.md). Zwei nicht offensichtliche Regeln:
 
-1. **UI-Änderungen müssen mit `frontend-draft/` übereinstimmen.** Dieses Verzeichnis ist die maßgebliche Quelle für die Optik; liefere keine Swift-View aus, die dem JSX-Mockup widerspricht.
+1. Aktualisiere bei Änderungen an der Swift-Oberfläche zuerst die [Offline-Vorschau](frontend-draft/index.html) in `frontend-draft/`.
 2. **Bleibe innerhalb des PRD-Umfangs.** Wenn ein Vorschlag das Produkt in Richtung Cloud / Teams / Workflows drängen würde, ist er ein „Nein", egal wie gut er umgesetzt ist. Das ist kein Gatekeeping — es ist der Grund, warum das Tool schnell und vertrauenswürdig ist.
 
 ## Danksagungen
